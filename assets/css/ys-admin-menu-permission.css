@@ -413,7 +413,9 @@
     overflow-y: auto;
     padding: 4px 0;
     position: absolute;
-    width: 320px;
+    /* v1.12.0：跟搜尋框同寬（外層 .ys-ec-user-search-wrap 是 position: relative、搜尋框寬 100%）。以前寫死 320px，窄手機上超出畫面。 */
+    box-sizing: border-box;
+    width: 100%;
     z-index: 100;
 }
 
