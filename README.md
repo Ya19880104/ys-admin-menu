@@ -85,7 +85,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 ### 跟 YS CART 一起使用（v1.11.0 補充說明）
 
 - **選單路由由本外掛負責**：外掛主檔載入時宣告 `YS_ADMIN_MENU_OWNS_MENU_ROUTING`，YS CART（2.56.3 起）看到就不套用自己的選單路由；側欄的排序、隱藏、改名、各項顏色、分組標籤、「誰看得到」與直接網址的防護都照本外掛的設定。
-- **側欄的外觀由 YS CART 負責**：站上有 YS CART 時，本外掛的「原生選單樣式」（皮膚與點箭頭收放的子選單）整個不載入，側欄的配色、字級、留白由 YS CART 的「原生選單樣式」頁設定。本外掛那一頁照樣能存，但「啟用」「顏色」「文字大小」「選單項留白」「子選單項」不會套用，停用 YS CART 後才生效；頁首下方有提醒與前往 YS CART 那一頁的連結（v1.11.0）。「分組標籤樣式」不在皮膚裡，照樣套用。
+- **側欄的外觀由 YS CART 負責**：站上有 YS CART 時，本外掛的「原生選單樣式」（皮膚與點箭頭收放的子選單）整個不載入，側欄的配色、字級、留白由 YS CART 的「原生選單樣式」頁設定。本外掛那一頁照樣能存，但「啟用」「顏色」「文字大小」「選單項留白」「子選單項」不會套用，停用 YS CART 後才生效；頁首下方有提醒與前往 YS CART 那一頁的連結（v1.11.0）。「分組標籤樣式」：YS CART 的選單樣式套用的頁面，分組標籤與子選單標題的字色、字級和行高跟著 YS CART 的子選單設定（v1.12.0）；其他頁面與停用 YS CART 後照本外掛的設定。
 - 主選單分頁設的「顏色」只管平常的樣子，滑過去與目前所在的選單照 YS CART「原生選單樣式」的 hover 字色（v1.11.0）。
 - 本外掛每次存檔、停用時把選單設定同步到 `ys_ec_menu_config`，停用本外掛時 YS CART 讀那一份（見下面「給其他外掛的介面」）。刪除本外掛時，除非確定沒裝 YS CART（外掛目錄與每個子目錄都讀得到、硬碟上沒有 YS CART 的檔、外掛清單與啟用中清單都沒有），否則保留這一份（v1.11.0 起；以前 YS CART 沒啟用時會一起刪）。
 
@@ -265,7 +265,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 | `YSMenuRouter::url_allows( string $page, array $config, int $user_id ): bool`、`YSMenuRouter::get_config(): array`、`YSMenuRouter::current_user_can_access_admin_slug( string $slug, ?int $user_id = null, ?string $parent = null ): bool`、`YSAccess::can_manage(): bool`、`YSLoginPage::is_enabled(): bool` | 供 YS CART 直接呼叫（其中 `YSLoginPage::is_enabled()` YS CART 3.0.1 起就在呼叫），簽章與意思不改；新寫的程式請改用 `YSAdminMenuApi` |
 | `url_allows()` 的頁面寫法 | `admin.php?page=X` 的 X、`.php` 檔名、`edit.php?post_type=X`；分類列表頁是 `edit-tags.php?taxonomy=X`，自訂文章類型的分類另帶 `&post_type=Y`（`YSMenuRouter::taxonomy_page_key()`） |
 | 「白牌設定 › 登入頁」 | `admin.php?page=ys-admin-menu-whitelabel&tab=login`（`YSMenuPage::SLUG_SETTINGS`） |
-| `ys_ec_menu_config` | 本外掛每次存檔與停用時，把 `ys_admin_menu_config` 原樣寫進這一份；停用本外掛時 YS CART 讀它。刪除本外掛時，除非確定沒裝 YS CART，否則保留（讀不到外掛目錄、不確定時也保留） |
+| 選單上的字串 `ys-ec-sep-`、`ys-am-subhead`、`ys-am-newtab` | 帶標題的分組標籤，選單代稱以 `ys-ec-sep-` 開頭；子選單標題的 class 是 `ys-am-subhead`（選單代稱 `ys-am-subhead-…`）；設了開新分頁的項目 class 是 `ys-am-newtab`（class 都在 `$menu`／`$submenu` 的第 5 欄）。YS CART 3.0.2 起的選單畫布認這三個字串（v1.12.0 起列為穩定，改名要兩邊一起改） |
+| `ys_ec_menu_config` | 本外掛每次存檔與停用時，把 `ys_admin_menu_config` 原樣寫進這一份；停用本外掛時 YS CART 讀它，本外掛啟用中 YS CART（3.0.2 起）的選單畫布也讀這一份的各項顏色。刪除本外掛時，除非確定沒裝 YS CART，否則保留（讀不到外掛目錄、不確定時也保留） |
 
 **本外掛讀 YS CART 的（YS CART 改這些時，本外掛要一起改）**
 
@@ -274,6 +275,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 | `YS_ECOMMERCE_VERSION` | 有沒有 YS CART：原生選單樣式讓位、解除安裝保留 `ys_ec_menu_config`、「電商工具箱」的名稱 |
 | `YangSheep\Ecommerce\Frontend\YSAdminThemeRenderer`（類別在不在） | 有它時本外掛的原生選單樣式讓位 |
 | `YangSheep\Ecommerce\Admin\YSAdminThemeAdmin::PAGE_SLUG` | 「原生選單樣式」頁的提醒連結（v1.11.0） |
+| body class `ys-theme-active` 與 YS CART「原生選單樣式」印的 CSS 變數 `--ys-theme-submenu-text`、`--ys-theme-submenu-font-size`、`--ys-theme-submenu-line-height`、`--ys-theme-menu-item-x` | 有 YS CART 時分組標籤與子選單標題的外觀（v1.12.0） |
 | `YangSheep\Ecommerce\Permission\YSMenuRouter::is_ys_cart_admin_slug()` | 「僅允許存取受保護的管理選單」 |
 | `YSAdminNavigationRegistry::moves()`、`YSAdminNavigationMigration::MOVES_MARKER`、`BACKUP_PREFIX` | 配合 YS CART V3 的選單分組（v1.5.0） |
 | 外掛目錄、外掛清單與啟用中清單裡的 YS CART（主檔 `ys-cart.php`、名稱 YS CART 或 Text Domain `ys-cart`） | 解除安裝時判斷要不要保留 `ys_ec_menu_config`（v1.11.0：確定沒裝才刪） |
