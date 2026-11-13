@@ -1331,7 +1331,7 @@ class YSPermissionAdmin {
 					<strong><?php echo esc_html( $title ); ?></strong>
 					<code><?php echo esc_html( null !== $copy ? $copy['slug'] : ( null !== $custom ? (string) $custom['url'] : $slug ) ); ?></code>
 					<span class="level-badge<?php echo $is_sub ? ' level-sub' : ''; ?>"><?php echo $is_sub ? '子頁' : '頂層'; ?></span>
-					<?php echo self::follows_parent_badge( [ 'level' => $level, 'parent_slug' => $parent_slug, 'access' => $saved['access'] ?? null ], self::$cascading_parents ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串 ?>
+					<?php echo self::follows_parent_badge( [ 'level' => $level, 'parent_slug' => $parent_slug ] + $saved, self::$cascading_parents ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串（這一列存的設定整份帶進去，access 與舊 roles 都看得到） ?>
 					<?php if ( $is_promoted_top ) : ?>
 						<span class="level-badge level-promoted" title="此項由「全部選單（含子選單）」的子頁提升而來；到該分頁取消勾選「升頂層」即可還原">已提升</span>
 					<?php endif; ?>
