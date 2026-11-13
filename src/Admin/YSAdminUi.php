@@ -17,8 +17,8 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSAdminUi {
 
-	/** 內附的中央樣式版本（assets/ys-admin-ui/ys-admin-ui.css 檔頭的 @version）。本外掛 1.11.0 起內附 1.1.1（1.1.0 字級、1.1.1 窄螢幕）。 */
-	public const VERSION = '1.1.1';
+	/** 內附的中央樣式版本（assets/ys-admin-ui/ys-admin-ui.css 檔頭的 @version）。本外掛 1.12.0 起內附 1.1.2（1.1.0 字級、1.1.1 窄螢幕、1.1.2 檔頭註解）。 */
+	public const VERSION = '1.1.2';
 
 	public static function register(): void {
 		add_action( 'admin_enqueue_scripts', [ self::class, 'register_styles' ], 1 );
