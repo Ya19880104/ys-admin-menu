@@ -500,6 +500,28 @@
         return null;
     }
 
+    // v1.12.0：本外掛自己的頁面（跟 PHP YSMenuRouter::is_own_page() 同一套；新增欄位已經把 admin.php?page= 換成代稱）。
+    // 「誰看得到」對它不作用，跟主表格、候選列一樣只給角色面板。
+    function isOwnPage( slug ) {
+        slug = String( slug || '' );
+        return 'ys-admin-menu' === slug || 0 === slug.indexOf( 'ys-admin-menu-' );
+    }
+
+    // v1.12.0：只有角色的面板（跟 PHP YSPermissionAdmin::role_picker_html() 同一套；JS 新增的本外掛頁面用）。
+    function rolePickerHtml( roles ) {
+        var picked = roles || [];
+        var opts = Array.isArray( cfg.roles ) && cfg.roles.length ? cfg.roles : [ [ 'administrator', '管理員' ], [ 'editor', '編輯' ] ];
+        var labels = [];
+        var boxes = opts.map( function ( o ) {
+            var key = String( o[0] );
+            var on = picked.indexOf( key ) >= 0;
+            if ( on ) { labels.push( o[1] ); }
+            return '<label><input type="checkbox" class="ys-ec-role-cb" data-role="' + escHtml( key ) + '"' + ( on ? ' checked' : '' ) + '> ' + escHtml( o[1] ) + '</label>';
+        } ).join( '' );
+        return '<details class="ys-ec-roles"><summary class="ys-ec-roles__sum" title="沒有勾選＝不限角色">' + escHtml( roleSummary( labels ) ) + '</summary>'
+            + '<div class="ys-ec-roles__panel">' + boxes + '</div></details>';
+    }
+
     // v1.12.0：自己新增的頁面一列（存成頂層、沒有上層；跟候選列同一套控制項，另有 × 拿掉）。
     function buildUnlistedRow( slug ) {
         var row = document.createElement( 'tr' );
@@ -511,7 +533,7 @@
         row.innerHTML = '<td><div class="menu-line"><code>' + escHtml( slug ) + '</code><span class="level-badge">頂層</span>'
             + '<span class="ys-ec-preview-badges" aria-live="polite"></span></div>'
             + '<p class="description">' + escHtml( '你新增的頁面（還沒儲存）。設定「誰看得到」或「隱藏」後按「儲存設定」；兩個都沒設定的不會存。' ) + '</p></td>'
-            + '<td><div class="role-cb-group">' + accessPickerHtml( [], null, false ) + '</div></td>'
+            + '<td><div class="role-cb-group">' + ( isOwnPage( slug ) ? rolePickerHtml( [] ) : accessPickerHtml( [], null, false ) ) + '</div></td>'
             + '<td class="ys-ec-hide-cb"><input type="checkbox" class="ys-ec-hide-checkbox" title="勾選後這一頁對管理員以外的帳號隱藏（直接開網址也擋）"></td>'
             + '<td class="ys-ec-row-actions"><button type="button" class="ysca-btn ysca-btn--ghost ysca-btn--sm ys-ec-unlisted-remove" title="移除這個頁面的規則（按「儲存設定」後生效）">×</button></td>';
         return row;
@@ -983,7 +1005,8 @@
     }
 
     // v1.7.0：面板裡的文字跳脫。新增的列一律用「誰看得到」面板（accessPickerHtml()，列出站上全部角色；已存但站上已經沒有的
-    // 角色也列出並保持勾選，不會因為表上看不到就在儲存時被清掉）。只有角色的面板（本外掛自己的頁面）只會由 PHP 畫出來。
+    // 角色也列出並保持勾選，不會因為表上看不到就在儲存時被清掉）。只有角色的面板（本外掛自己的頁面）由 PHP 畫出來；
+    // v1.12.0 起「新增一個不在側欄上的頁面規則」加的本外掛頁面也用只有角色的面板（rolePickerHtml()）。
     function escHtml( s ) {
         return String( s ).replace( /[&<>"']/g, function ( ch ) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[ ch ];

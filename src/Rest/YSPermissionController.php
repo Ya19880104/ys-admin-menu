@@ -735,7 +735,21 @@ class YSPermissionController {
 		// v1.11.0：「不在側欄上的頁面規則」那一區的修改與移除（只動那個分頁裡同一個頁面的列；沒送這一段的舊頁面不動）。
 		// 這次表格送出或列出的頁面（那個分頁的 rendered_slugs、items）不給這一段改刪：那些列以表格送來的為準。
 		if ( isset( $payload['unlisted'] ) && is_array( $payload['unlisted'] ) ) {
-			$existing = self::apply_unlisted_edits( $existing, $payload['unlisted'], get_current_user_id(), self::table_keys( $payload, $payload['unlisted'] ) );
+			$rows_before = count( (array) ( $existing['ys_cart']['items'] ?? [] ) );
+			$existing    = self::apply_unlisted_edits( $existing, $payload['unlisted'], get_current_user_id(), self::table_keys( $payload, $payload['unlisted'] ) );
+			$rows_after  = count( (array) ( $existing['ys_cart']['items'] ?? [] ) );
+			// v1.12.0：新增頁面規則之後「全部選單」分頁最多 MAX_YS_CART_ROWS 列（這份設定每個請求都會載入）。只擋讓列數變多的存檔，
+			// 已經超過的站照樣可以修改、移除；擋下時整批不存，錯誤碼跟「一次最多 1000 個」相同。
+			if ( $rows_after > $rows_before && $rows_after > self::MAX_YS_CART_ROWS ) {
+				return new \WP_REST_Response(
+					[
+						'success' => false,
+						'code'    => 'ys_admin_menu_unlisted_too_many',
+						'error'   => '「全部選單」分頁加上這次新增的頁面規則會超過 ' . self::MAX_YS_CART_ROWS . ' 列，什麼都沒有儲存。請先移除用不到的規則再新增。',
+					],
+					400
+				);
+			}
 		}
 
 		// v1.3.0：子選單「複製到主選單」（top_copies）。兩個分頁都會送：「全部選單」新增與刪除、
@@ -915,6 +929,9 @@ class YSPermissionController {
 
 	/** v1.11.0：「不在側欄上的頁面規則」一次最多處理幾個頁面（修改、移除各自算；超過就整批不存，save_menu_config()）。 */
 	private const MAX_UNLISTED = 1000;
+
+	/** v1.12.0：新增頁面規則（unlisted.added）之後「全部選單」分頁最多幾列：表格最多 MAX_ROWS 列，加上頁面規則 MAX_UNLISTED 個。 */
+	private const MAX_YS_CART_ROWS = self::MAX_ROWS + self::MAX_UNLISTED;
 
 	/**
 	 * v1.11.0：設定裡有、這次設定頁表格沒列出來的頁面規則（merge_unrendered_items() 會原樣保留、照樣生效的那些列），
@@ -1108,14 +1125,16 @@ class YSPermissionController {
 	 * v1.12.0：登記過、但不在側欄上（設定頁表格沒列出）、也還沒有規則的頁面，給「全部選單」分頁「不在側欄上的頁面規則」那一區列出來，
 	 * 直接設定「誰看得到」「隱藏」（存檔時當成 unlisted.added 送出）。只列 snapshot_kind() 是 removed_before_output 或 no_parent 的頁；
 	 * 兩個分頁任一個已經有帶規則的列的頁不列（它們在規則列裡）；頁面寫法收不進來的（unlisted_page_slug() 改得了或不收的）不列。
-	 * 畫面輸出前才被拿掉的排前面，各自照登記的順序；最多 MAX_HIDDEN_CANDIDATES 個。
+	 * 畫面輸出前才被拿掉的排前面，各自照登記的順序；最多 MAX_HIDDEN_CANDIDATES 個，超過的個數放在 $omitted（畫面寫「另有 N 個未列」）。
 	 *
 	 * @param array<string,mixed> $config
 	 * @param array<int,mixed>    $listed_slugs 表格上列出的頁面。
 	 * @param array<string,mixed> $snapshot     YSMenuRouter::menu_snapshot()
+	 * @param int|null            $omitted      回傳時是超過上限、沒列出的候選個數（沒超過是 0）。
 	 * @return array<int, array{key:string,slug:string,title:string,level:string,parent:string,parent_title:string,kind:string}>
 	 */
-	public static function hidden_page_candidates( array $config, array $listed_slugs, int $user_id, array $snapshot ): array {
+	public static function hidden_page_candidates( array $config, array $listed_slugs, int $user_id, array $snapshot, ?int &$omitted = null ): array {
+		$omitted = 0;
 		if ( empty( $snapshot['taken'] ) ) {
 			return [];
 		}
@@ -1162,7 +1181,9 @@ class YSPermissionController {
 				'kind'         => $kind,
 			];
 		}
-		return array_slice( array_merge( $found['removed_before_output'], $found['no_parent'] ), 0, self::MAX_HIDDEN_CANDIDATES );
+		$all     = array_merge( $found['removed_before_output'], $found['no_parent'] );
+		$omitted = max( 0, count( $all ) - self::MAX_HIDDEN_CANDIDATES );
+		return array_slice( $all, 0, self::MAX_HIDDEN_CANDIDATES );
 	}
 
 	/** v1.12.0：wp-admin 底下不是頁面的檔案（admin.php 一定帶 page、另外兩個是處理請求的端點），新增規則不收。 */
@@ -1521,21 +1542,28 @@ class YSPermissionController {
 	public static function enumerate_menus( \WP_REST_Request $request ): \WP_REST_Response {
 		// v1.12.0：這次請求也記選單（YSMenuRouter::want_menu_snapshot()）：admin_menu 由下面觸發時，本外掛在 admin_menu 的最後記快照；
 		// admin_menu 這次請求已經跑過（沒有觸發）或沒記到時，照現在的側欄記一次。回應多 hidden_pages：登記過、不在側欄上、
-		// 也還沒有規則的頁（hidden_page_candidates()；REST 沒有畫面輸出，列得到的是沒有上層選單的頁）。
+		// 也還沒有規則的頁（hidden_page_candidates()；REST 沒有畫面輸出，列得到的是沒有上層選單的頁），超過上限的個數在 hidden_pages_omitted。
+		// admin_menu 在這個請求裡早就跑過（不是這裡觸發的）時，本外掛的規則可能已經從側欄拿掉一些選單，又沒記到套用規則之前的頂層，
+		// 分不出「沒有上層選單」與「上層被規則藏起來」，這時 hidden_pages 回空的，不用猜的。
 		YSMenuRouter::want_menu_snapshot();
+		$late = false;
 		if ( ! self::ensure_admin_menu_populated() || empty( YSMenuRouter::menu_snapshot()['taken'] ) ) {
+			$late = function_exists( 'did_action' ) && did_action( 'admin_menu' ) > 0;
 			YSMenuRouter::remember_menu_snapshot();
 		}
-		$native = self::get_all_admin_menu_items();
-		$cart   = self::get_all_ys_cart_endpoints();
-		$listed = array_merge( array_column( $native, 'slug' ), array_column( $cart, 'slug' ) );
+		$native  = self::get_all_admin_menu_items();
+		$cart    = self::get_all_ys_cart_endpoints();
+		$listed  = array_merge( array_column( $native, 'slug' ), array_column( $cart, 'slug' ) );
+		$omitted = 0;
+		$hidden  = $late ? [] : self::hidden_page_candidates( YSMenuRouter::get_config(), $listed, get_current_user_id(), YSMenuRouter::menu_snapshot(), $omitted );
 
 		return new \WP_REST_Response(
 			[
-				'success'           => true,
-				'wp_native_top'     => $native,
-				'ys_cart_endpoints' => $cart,
-				'hidden_pages'      => self::hidden_page_candidates( YSMenuRouter::get_config(), $listed, get_current_user_id(), YSMenuRouter::menu_snapshot() ),
+				'success'              => true,
+				'wp_native_top'        => $native,
+				'ys_cart_endpoints'    => $cart,
+				'hidden_pages'         => $hidden,
+				'hidden_pages_omitted' => $omitted,
 			],
 			200
 		);

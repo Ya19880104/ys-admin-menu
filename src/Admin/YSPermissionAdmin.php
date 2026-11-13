@@ -503,6 +503,7 @@ class YSPermissionAdmin {
 			if ( ! empty( $items ) ) {
 				$listed   = array_map( static fn( array $it ): string => (string) ( $it['slug'] ?? '' ), $items );
 				$snapshot = YSMenuRouter::menu_snapshot();
+				$omitted  = 0;
 				self::render_unlisted_section(
 					$tab,
 					YSPermissionController::unlisted_rows(
@@ -513,8 +514,9 @@ class YSPermissionAdmin {
 						YSMenuRouter::registered_menu_keys(),
 						$snapshot
 					),
-					'ys_cart' === $tab ? YSPermissionController::hidden_page_candidates( $saved_config, $listed, get_current_user_id(), $snapshot ) : [],
-					'ys_cart' === $tab
+					'ys_cart' === $tab ? YSPermissionController::hidden_page_candidates( $saved_config, $listed, get_current_user_id(), $snapshot, $omitted ) : [],
+					'ys_cart' === $tab,
+					$omitted
 				);
 			}
 			?>
@@ -530,13 +532,15 @@ class YSPermissionAdmin {
 	 * v1.12.0：「全部選單」分頁（$can_add）這一區一定出現：規則列之後另成一段「還沒有設定規則的頁面」（$candidates，
 	 * YSPermissionController::hidden_page_candidates()；中央樣式的表格分段），最下面是「新增一個不在側欄上的頁面規則」欄位。
 	 * 這兩種列設定之後按「儲存設定」，JS 當成 unlisted.added 送出。主選單分頁照 1.11.0（沒有這類規則就不出現）。
+	 * 候選超過上限時（$omitted），分段標題寫「另有 N 個未列」，並請管理員用新增欄位加。
 	 *
 	 * @param string                           $tab        'wp_native' | 'ys_cart'
 	 * @param array<int, array<string, mixed>> $entries
 	 * @param array<int, array<string, mixed>> $candidates v1.12.0：還沒有規則、不在側欄上的頁面。
 	 * @param bool                             $can_add    v1.12.0：顯示新增欄位（「全部選單」分頁）。
+	 * @param int                              $omitted    v1.12.0：超過上限、沒列出的候選個數。
 	 */
-	private static function render_unlisted_section( string $tab, array $entries, array $candidates = [], bool $can_add = false ): void {
+	private static function render_unlisted_section( string $tab, array $entries, array $candidates = [], bool $can_add = false, int $omitted = 0 ): void {
 		if ( [] === $entries && [] === $candidates && ! $can_add ) {
 			return;
 		}
@@ -565,8 +569,11 @@ class YSPermissionAdmin {
 						self::render_unlisted_row( $entry );
 					}
 					if ( [] !== $candidates ) {
-						echo '<tr class="ys-admin-table-group"><th colspan="4" scope="colgroup">' . esc_html( '還沒有設定規則的頁面（' . count( $candidates ) . '）' )
-							. '<span>' . esc_html( '登記過、但不在側欄上：外掛在畫面輸出前從側欄拿掉的頁，或掛在側欄上沒有的上層選單底下的頁。設定「誰看得到」或「隱藏」後按「儲存設定」才會存成規則。' ) . '</span></th></tr>';
+						echo '<tr class="ys-admin-table-group"><th colspan="4" scope="colgroup">' . esc_html( '還沒有設定規則的頁面（' . count( $candidates ) . ( $omitted > 0 ? '，另有 ' . $omitted . ' 個未列' : '' ) . '）' )
+							. '<span>' . esc_html(
+								'登記過、但不在側欄上：外掛在畫面輸出前從側欄拿掉的頁，或掛在側欄上沒有的上層選單底下的頁。設定「誰看得到」或「隱藏」後按「儲存設定」才會存成規則。'
+								. ( $omitted > 0 ? '一次最多列 ' . count( $candidates ) . ' 個；沒列出的頁面請用最下面的「新增一個不在側欄上的頁面規則」加。' : '' )
+							) . '</span></th></tr>';
 						foreach ( $candidates as $candidate ) {
 							self::render_unlisted_candidate_row( $candidate );
 						}
