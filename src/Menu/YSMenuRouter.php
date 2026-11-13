@@ -3866,8 +3866,13 @@ class YSMenuRouter {
 		if ( ! self::$has_new_tab ) {
 			return;
 		}
+		// v1.12.0：名稱後面多一段只給讀屏的「（另開分頁）」（WordPress 的 screen-reader-text，畫面上看不到），同一個連結只加一次。
+		$note = (string) wp_json_encode( __( '（另開分頁）', 'ys-admin-menu' ) );
 		echo '<script id="ys-am-new-tab">document.querySelectorAll("#adminmenu a.ys-am-newtab").forEach(function(a){'
-			. 'a.setAttribute("target","_blank");a.setAttribute("rel","noopener noreferrer");});</script>';
+			. 'a.setAttribute("target","_blank");a.setAttribute("rel","noopener noreferrer");'
+			. 'if(!a.querySelector(".ys-am-newtab-note")){var s=document.createElement("span");'
+			. 's.className="screen-reader-text ys-am-newtab-note";s.textContent=' . $note . ';'
+			. '(a.querySelector(".wp-menu-name")||a).appendChild(s);}});</script>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串，翻譯字經 wp_json_encode。
 	}
 
 	/**
