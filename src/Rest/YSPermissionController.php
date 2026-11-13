@@ -743,14 +743,14 @@ class YSPermissionController {
 			$rows_before = count( (array) ( $existing['ys_cart']['items'] ?? [] ) );
 			$existing    = self::apply_unlisted_edits( $existing, $payload['unlisted'], get_current_user_id(), self::table_keys( $payload, $payload['unlisted'] ) );
 			$rows_after  = count( (array) ( $existing['ys_cart']['items'] ?? [] ) );
-			// v1.12.0：新增頁面規則之後「全部選單」分頁最多 MAX_YS_CART_ROWS 列（這份設定每個請求都會載入）。只擋讓列數變多的存檔，
-			// 已經超過的站照樣可以修改、移除；擋下時整批不存，錯誤碼跟「一次最多 1000 個」相同。
-			if ( $rows_after > $rows_before && $rows_after > self::MAX_YS_CART_ROWS ) {
+			// v1.12.0：新增頁面規則之後「全部選單」分頁也最多 MAX_ROWS 列（跟每個分頁收的列數同一個上限；這份設定每個請求都會載入）。
+			// 只擋讓列數變多的存檔，已經超過的站照樣可以修改、移除；擋下時整批不存，錯誤碼跟「一次最多新增、修改、移除各 MAX_UNLISTED 個」相同。
+			if ( $rows_after > $rows_before && $rows_after > self::MAX_ROWS ) {
 				return new \WP_REST_Response(
 					[
 						'success' => false,
 						'code'    => 'ys_admin_menu_unlisted_too_many',
-						'error'   => '「全部選單」分頁加上這次新增的頁面規則會超過 ' . self::MAX_YS_CART_ROWS . ' 列，什麼都沒有儲存。請先移除用不到的規則再新增。',
+						'error'   => '「全部選單」分頁加上這次新增的頁面規則會超過 ' . self::MAX_ROWS . ' 列，什麼都沒有儲存。請先移除用不到的規則再新增。',
 					],
 					400
 				);
@@ -878,7 +878,7 @@ class YSPermissionController {
 		return $submitted;
 	}
 
-	/** v1.7.0：每個分頁最多收幾列（防止異常 payload 把設定撐大；正常的站遠低於這個數）。 */
+	/** v1.7.0：每個分頁最多收幾列（防止異常 payload 把設定撐大；正常的站遠低於這個數）。v1.12.0：新增頁面規則加完也不超過這個數。 */
 	private const MAX_ROWS = 1000;
 
 	/** v1.7.0：keep_unknown_fields() 判斷「同一列」用的鍵。 */
@@ -937,9 +937,6 @@ class YSPermissionController {
 
 	/** v1.11.0：「不在側欄上的頁面規則」一次最多處理幾個頁面（修改、移除各自算；超過就整批不存，save_menu_config()）。 */
 	private const MAX_UNLISTED = 1000;
-
-	/** v1.12.0：新增頁面規則（unlisted.added）之後「全部選單」分頁最多幾列：表格最多 MAX_ROWS 列，加上頁面規則 MAX_UNLISTED 個。 */
-	private const MAX_YS_CART_ROWS = self::MAX_ROWS + self::MAX_UNLISTED;
 
 	/**
 	 * v1.11.0：設定裡有、這次設定頁表格沒列出來的頁面規則（merge_unrendered_items() 會原樣保留、照樣生效的那些列），
