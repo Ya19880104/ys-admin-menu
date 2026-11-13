@@ -502,7 +502,20 @@ final class YSMenuMovesMigrator {
 	}
 
 	/**
-	 * v1.12.0：啟用時記的事件（遷移紀錄的 events，舊的在前，最多 10 筆），給 YSAdminMenuApi::activation_log()。只讀。
+	 * v1.12.0：記一筆不放進後台提醒的事件（YSMenuConfigMerger 的 import_merge、import_restore）。跟啟用的事件放在同一份清單
+	 * （最近 MAX_RUNS 筆）；提醒的內容與旗標都不動。
+	 *
+	 * @param array<string,mixed> $data
+	 */
+	public static function record_quiet_event( string $type, array $data ): void {
+		$log      = self::read_log( self::db_value( self::LOG_OPTION ) );
+		$events   = $log['events'];
+		$events[] = [ 'at' => time(), 'type' => $type ] + $data;
+		self::write_log( $log['runs'], $log['notice'], $log['dismissed'], array_slice( $events, -self::MAX_RUNS ), $log['silent_activation'] );
+	}
+
+	/**
+	 * v1.12.0：啟用時記的事件（遷移紀錄的 events，舊的在前，最多 10 筆；同一份清單裡的合併匯入事件不列），給 YSAdminMenuApi::activation_log()。只讀。
 	 * 每筆一定有 at（int）、type（string）、silent（bool）；其他欄位照事件原樣。
 	 *
 	 * @return array<int,array<string,mixed>>
@@ -510,6 +523,10 @@ final class YSMenuMovesMigrator {
 	public static function activation_events(): array {
 		$out = [];
 		foreach ( self::read_log( get_option( self::LOG_OPTION, null ) )['events'] as $event ) {
+			// v1.12.0：同一份清單裡的合併匯入事件（import_merge、import_restore）不是啟用時記的，不列。
+			if ( is_string( $event['type'] ?? null ) && str_starts_with( $event['type'], 'import_' ) ) {
+				continue;
+			}
 			$event['at']     = is_numeric( $event['at'] ?? null ) ? (int) $event['at'] : 0;
 			$event['type']   = is_string( $event['type'] ?? null ) ? $event['type'] : '';
 			$event['silent'] = true === ( $event['silent'] ?? null );

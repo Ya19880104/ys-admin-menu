@@ -399,7 +399,12 @@
     function unlistedState( row ) {
         var who = readAccess( row );
         var hideCb = row.querySelector( '.ys-ec-hide-checkbox' );
-        return { roles: who.roles, access: who.access, hide: hideCb ? !! hideCb.checked : false };
+        var state = { roles: who.roles, access: who.access, hide: hideCb ? !! hideCb.checked : false };
+        // v1.12.0：按了「移除」的移轉來的限制（access_also）。沒按時不放這個鍵，載入時的快照照舊。
+        if ( accessAlsoRemoved( row ) ) {
+            state.alsoRemoved = true;
+        }
+        return state;
     }
     // v1.12.0：「全部選單」分頁還沒有規則的頁面（候選）與自己新增的頁面（tr[data-unlisted-new]）。快照裡的鍵是 NEW_KEY＋頁面，
     // 跟已有規則的列（data-unlisted-key）分開；頁面的鍵不會有換行。
@@ -428,7 +433,11 @@
             var now = unlistedState( row );
             present[ key ] = true;
             if ( initial[ key ] !== JSON.stringify( now ) ) {
-                changed.push( { key: key, roles: now.roles, access: now.access, hide: now.hide } );
+                var edit = { key: key, roles: now.roles, access: now.access, hide: now.hide };
+                if ( now.alsoRemoved ) {
+                    edit.remove_access_also = true;
+                }
+                changed.push( edit );
             }
         } );
         var deleted = Object.keys( initial ).filter( function ( key ) { return 0 !== key.indexOf( NEW_KEY ) && ! present[ key ]; } );
@@ -577,6 +586,11 @@
             if ( who.urlMatch ) {
                 item.url_match = 'subset';
             }
+        }
+        // v1.12.0：移轉來的限制（access_also）照原樣送回；按了「移除」就不送（存檔後拿掉）。
+        var also = accessAlsoOf( row );
+        if ( also ) {
+            item.access_also = also;
         }
         if ( newTabCb && newTabCb.checked ) {
             item.target = '_blank';
@@ -1413,6 +1427,33 @@
         markDirty();
         setStatus( document.getElementById( 'ys-ec-save-status' ), '已套用到 ' + kids.length + ' 個子選單；按「儲存設定」生效', '#0f766e', 5000 );
     }
+
+    // v1.12.0：移轉來的限制（access_also，其他外掛用 merge_import() 併進來的）：PHP 畫在「誰看得到」面板外面
+    // （.ys-ec-access-also 的 data-access-also），「套用到底下的子選單」不會帶走或蓋掉。按「移除」之後這一列全部拿掉，存檔才生效。
+    function accessAlsoRemoved( row ) {
+        var box = row.querySelector( '.ys-ec-access-also' );
+        return !! box && box.getAttribute( 'data-removed' ) === '1';
+    }
+    function accessAlsoOf( row ) {
+        var box = row.querySelector( '.ys-ec-access-also' );
+        if ( ! box || box.getAttribute( 'data-removed' ) === '1' ) {
+            return null;
+        }
+        var list = parseJson( box.getAttribute( 'data-access-also' ) );
+        return Array.isArray( list ) && list.length ? list : null;
+    }
+    document.addEventListener( 'click', function ( e ) {
+        var btn = e.target && e.target.closest && e.target.closest( '.ys-ec-access-also-remove' );
+        var box = btn ? btn.closest( '.ys-ec-access-also' ) : null;
+        if ( ! box || box.getAttribute( 'data-removed' ) === '1' ) { return; }
+        box.setAttribute( 'data-removed', '1' );
+        var note = box.querySelector( '.ys-ec-access__note' );
+        if ( note ) {
+            note.textContent = '移轉來的限制已移除（按「儲存設定」生效）';
+        }
+        btn.hidden = true;
+        markDirty();
+    } );
 
     // v1.12.0：子選單自己的「也擋帶這些參數的網址」（勾選與說明，照現在的勾選）；沒有回空字串。
     function ownUrlMatchHtml( group ) {

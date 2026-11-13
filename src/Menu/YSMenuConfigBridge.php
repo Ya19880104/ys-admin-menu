@@ -322,6 +322,14 @@ final class YSMenuConfigBridge {
 	}
 
 	/**
+	 * v1.12.0：資料庫裡主設定的原值（option_value 原字串，不經快取；沒有這個 option 時回 null）。
+	 * YSAdminMenuApi::config_sha256()、merge_import() 用它比對與當作 save_authoritative_if_unchanged() 的原值。
+	 */
+	public static function raw_config(): ?string {
+		return self::db_raw( YSMenuRouter::OPTION_KEY );
+	}
+
+	/**
 	 * 直接讀資料庫裡的原值（不經快取）。
 	 */
 	private static function db_raw( string $name ): ?string {

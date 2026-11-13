@@ -42,10 +42,10 @@ class YSPermissionController {
 	private const MAX_TOP_COPIES = 100;
 
 	/** v1.7.0：sanitize_native_items() 認得的欄位（keep_unknown_fields() 用；其他欄位存檔時照已存的值保留）。 */
-	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade', 'url_match' ];
+	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade', 'url_match', 'access_also' ];
 
 	/** v1.7.0：sanitize_ys_cart_items() 認得的欄位。 */
-	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade', 'url_match' ];
+	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade', 'url_match', 'access_also' ];
 
 	/** v1.7.0：設定格式版本。1.7.0 起用設定頁存檔或匯入時寫進設定（1.6.0 以前沒有這個鍵＝第 1 版）。 */
 	public const SCHEMA_VERSION = 2;
@@ -767,7 +767,7 @@ class YSPermissionController {
 			$rows_after  = count( (array) ( $existing['ys_cart']['items'] ?? [] ) );
 			// v1.12.0：新增頁面規則之後「全部選單」分頁也最多 MAX_ROWS 列（跟每個分頁收的列數同一個上限；這份設定每個請求都會載入）。
 			// 只擋讓列數變多的存檔，已經超過的站照樣可以修改、移除；擋下時整批不存，錯誤碼跟「一次最多新增、修改、移除各 MAX_UNLISTED 個」相同。
-			if ( $rows_after > $rows_before && $rows_after > self::MAX_ROWS ) {
+			if ( self::grows_past_row_limit( $rows_before, $rows_after ) ) {
 				return new \WP_REST_Response(
 					[
 						'success' => false,
@@ -901,8 +901,19 @@ class YSPermissionController {
 		return $submitted;
 	}
 
-	/** v1.7.0：每個分頁最多收幾列（防止異常 payload 把設定撐大；正常的站遠低於這個數）。v1.12.0：新增頁面規則加完也不超過這個數。 */
-	private const MAX_ROWS = 1000;
+	/**
+	 * v1.7.0：每個分頁最多收幾列（防止異常 payload 把設定撐大；正常的站遠低於這個數）。v1.12.0：新增頁面規則加完、
+	 * YSAdminMenuApi::merge_import() 新增的列加完也不超過這個數（grows_past_row_limit()）；公開給 YSMenuConfigMerger 用，只在這裡定義。
+	 */
+	public const MAX_ROWS = 1000;
+
+	/**
+	 * v1.12.0：一個分頁的列數從 $before 變成 $after，是不是「變多而且超過 MAX_ROWS」。只擋讓列數變多的寫入：已經超過的站照樣可以
+	 * 修改、移除。設定頁新增頁面規則與 merge_import() 用同一個判斷。
+	 */
+	public static function grows_past_row_limit( int $before, int $after ): bool {
+		return $after > $before && $after > self::MAX_ROWS;
+	}
 
 	/** v1.7.0：keep_unknown_fields() 判斷「同一列」用的鍵。 */
 	private static function row_identity( array $row, string $section ): string {
@@ -1031,11 +1042,12 @@ class YSPermissionController {
 		$out         = [];
 		foreach ( $found as $key => $rows ) {
 			$has_rules = false;
+			$also      = []; // v1.12.0：這個頁面每一列的移轉來的限制（access_also），一起顯示、一起移除。
 			foreach ( $rows as $row ) {
+				$also = array_merge( $also, YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) );
 				if ( ! empty( $row['hide'] ) || [] !== array_filter( (array) ( $row['roles'] ?? [] ) ) || (int) ( $row['self_only_uid'] ?? 0 ) > 0
-					|| null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+					|| null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) || [] !== $also ) {
 					$has_rules = true;
-					break;
 				}
 			}
 			if ( ! $has_rules ) {
@@ -1061,6 +1073,7 @@ class YSPermissionController {
 				'hide'          => ! empty( $last['hide'] ),
 				'roles'         => array_values( array_filter( array_map( 'sanitize_key', array_filter( (array) ( $last['roles'] ?? [] ), 'is_string' ) ) ) ),
 				'access'        => YSMenuRouter::sanitize_access( $last['access'] ?? null ),
+				'access_also'   => $also,
 				'self_only_uid' => (int) ( $last['self_only_uid'] ?? 0 ),
 				'core_rules'    => [] !== array_filter( $rows, static fn( array $r ): bool => array_key_exists( 'visibility', $r ) ),
 			];
@@ -1345,9 +1358,11 @@ class YSPermissionController {
 			// 跟表格的列同一套：清理過的 access 等於「只有這些角色」而且這一列沒有角色時，改存 roles。
 			$rules           = self::with_row_extras( [ 'roles' => $roles ], [ 'access' => $edit['access'] ?? null ] );
 			$changed[ $key ] = [
-				'roles'  => $rules['roles'],
-				'access' => $rules['access'] ?? null,
-				'hide'   => ! empty( $edit['hide'] ),
+				'roles'     => $rules['roles'],
+				'access'    => $rules['access'] ?? null,
+				'hide'      => ! empty( $edit['hide'] ),
+				// v1.12.0：按了「移除」的移轉來的限制（access_also）；沒按就照原樣留著。
+				'drop_also' => true === ( $edit['remove_access_also'] ?? null ),
 			];
 		}
 		$added = [];
@@ -1419,6 +1434,9 @@ class YSPermissionController {
 			unset( $row['access'] );
 			if ( null !== $edit['access'] ) {
 				$row['access'] = $edit['access'];
+			}
+			if ( ! empty( $edit['drop_also'] ) ) {
+				unset( $row['access_also'] );
 			}
 			$out[] = $row;
 		}
@@ -2001,6 +2019,11 @@ class YSPermissionController {
 		}
 		if ( $subset ) {
 			$item['url_match'] = 'subset';
+		}
+		// v1.12.0：merge_import() 併進來的「也要過」的規則（設定頁照原樣送回、匯出匯入照帶，按「移除」再存檔才拿掉）。
+		$also = YSMenuRouter::access_also_entries( $row['access_also'] ?? null );
+		if ( [] !== $also ) {
+			$item['access_also'] = $also;
 		}
 		if ( '_blank' === ( $row['target'] ?? null ) ) {
 			$item['target'] = '_blank';

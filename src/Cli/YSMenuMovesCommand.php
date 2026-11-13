@@ -92,7 +92,22 @@ final class YSMenuMovesCommand {
 				'值'   => gmdate( 'Y-m-d H:i:s', (int) ( $silent_run['at'] ?? 0 ) ) . ' UTC：' . self::entry_counts( (array) ( $silent_run['entries'] ?? [] ) ),
 			];
 		}
-		$event  = empty( $log['events'] ) ? null : $log['events'][ count( $log['events'] ) - 1 ];
+		// v1.12.0：合併匯入（import_merge、import_restore）跟啟用的事件記在同一份清單，分開列。
+		$event  = null;
+		$import = null;
+		foreach ( $log['events'] as $e ) {
+			if ( str_starts_with( (string) ( $e['type'] ?? '' ), 'import_' ) ) {
+				$import = $e;
+			} else {
+				$event = $e;
+			}
+		}
+		$rows[] = [
+			'項目' => '最近一次合併匯入',
+			'值'   => null === $import
+				? '沒有紀錄'
+				: sprintf( '%s UTC，%s', gmdate( 'Y-m-d H:i:s', (int) ( $import['at'] ?? 0 ) ), self::import_summary( $import ) ),
+		];
 		$rows[] = [
 			'項目' => '啟用時的處理',
 			'值'   => null === $event
@@ -291,8 +306,36 @@ final class YSMenuMovesCommand {
 		return empty( $event['silent'] ) ? $label : (string) preg_replace( '/（已提醒）$/u', '', $label );
 	}
 
+	/**
+	 * v1.12.0：合併匯入事件的一行說明（status 的「最近一次合併匯入」）。
+	 *
+	 * @param array<string,mixed> $event
+	 */
+	private static function import_summary( array $event ): string {
+		$text = self::label( (string) ( $event['type'] ?? '' ) );
+		if ( is_string( $event['source'] ?? null ) && '' !== $event['source'] ) {
+			$text .= '，來源 ' . $event['source'];
+		}
+		if ( is_array( $event['counts'] ?? null ) ) {
+			$parts = [];
+			foreach ( [ 'added' => '新增', 'merged' => '併入', 'unchanged' => '沒變', 'skipped' => '跳過' ] as $k => $name ) {
+				$parts[] = $name . ' ' . (int) ( $event['counts'][ $k ] ?? 0 );
+			}
+			$text .= '（' . implode( '、', $parts ) . '）';
+		}
+		if ( isset( $event['restored'] ) ) {
+			$text .= '，還原第 ' . (int) $event['restored'] . ' 份';
+		}
+		if ( isset( $event['backup'] ) ) {
+			$text .= '，寫入前的設定備份成第 ' . (int) $event['backup'] . ' 份';
+		}
+		return $text;
+	}
+
 	private static function label( string $type ): string {
 		$labels = [
+			'import_merge'       => '其他外掛併入規則（merge_import）',
+			'import_restore'     => '從合併匯入的備份還原',
 			'move'               => '搬到新上層',
 			'merge'              => '併入新上層已有的列',
 			'rules'              => '帶上舊上層的規則',

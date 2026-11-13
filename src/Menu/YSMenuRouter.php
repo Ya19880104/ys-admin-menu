@@ -3451,6 +3451,62 @@ class YSMenuRouter {
 		return $out;
 	}
 
+	/** v1.12.0：一列最多幾條 access_also（YSAdminMenuApi::merge_import() 併進來的「也要過」的規則）。 */
+	public const ACCESS_ALSO_MAX = 5;
+
+	/**
+	 * v1.12.0：清理列上的 access_also（其他外掛用 YSAdminMenuApi::merge_import() 併進來的規則；原本的 access 照留，這幾條也要過）。
+	 * 每一條：access（sanitize_access()，是 null 的整條不收）、cascade（只收 true）、url_match（只收 'subset'）、source（sanitize_key()，
+	 * 最長 40 字）、at（時間戳）。最多 ACCESS_ALSO_MAX 條。旗標能不能留，看那一列符不符合串聯、子集規則的條件，存檔前由
+	 * strip_invalid_cascade()、strip_invalid_url_match() 再清一次。
+	 *
+	 * @param mixed $raw
+	 * @return array<int,array{access:array<string,mixed>,source:string,at:int,cascade?:bool,url_match?:string}>
+	 */
+	public static function access_also_entries( $raw ): array {
+		$out = [];
+		foreach ( is_array( $raw ) ? $raw : [] as $entry ) {
+			if ( count( $out ) >= self::ACCESS_ALSO_MAX ) {
+				break;
+			}
+			$access = is_array( $entry ) ? self::sanitize_access( $entry['access'] ?? null ) : null;
+			if ( null === $access ) {
+				continue;
+			}
+			$clean = [
+				'access' => $access,
+				'source' => substr( sanitize_key( is_string( $entry['source'] ?? null ) ? $entry['source'] : '' ), 0, 40 ),
+				'at'     => is_numeric( $entry['at'] ?? null ) ? max( 0, (int) $entry['at'] ) : 0,
+			];
+			if ( true === ( $entry['cascade'] ?? null ) ) {
+				$clean['cascade'] = true;
+			}
+			if ( 'subset' === ( $entry['url_match'] ?? null ) ) {
+				$clean['url_match'] = 'subset';
+			}
+			$out[] = $clean;
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.0：一列的 access 與 access_also 每一條的 access（都清過；沒有就是空陣列）。
+	 *
+	 * @param array<string,mixed> $row
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function row_accesses( array $row ): array {
+		$out    = [];
+		$access = self::sanitize_access( $row['access'] ?? null );
+		if ( null !== $access ) {
+			$out[] = $access;
+		}
+		foreach ( self::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+			$out[] = $entry['access'];
+		}
+		return $out;
+	}
+
 	/**
 	 * v1.7.0：access（sanitize_access() 清過的）放不放行這個帳號。
 	 *
@@ -3500,12 +3556,13 @@ class YSMenuRouter {
 		$promoted  = null; // 移到主選單的頂層連結的鍵 => 那一頁的鍵
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( (array) ( $config[ $tab ]['items'] ?? [] ) as $item ) {
-				if ( ! is_array( $item ) || ! isset( $item['access'] ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
+				if ( ! is_array( $item ) || ( ! isset( $item['access'] ) && ! isset( $item['access_also'] ) ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
 					continue;
 				}
-				$access = self::sanitize_access( $item['access'] );
-				$key    = self::slug_key( $item['slug'] );
-				if ( null === $access || '' === $key ) {
+				// v1.12.0：access_also 的每一條也收進同一個鍵（任何一條擋就擋；子頁有 access_also 也算自己有規則）。
+				$accesses = self::row_accesses( $item );
+				$key      = self::slug_key( $item['slug'] );
+				if ( [] === $accesses || '' === $key ) {
 					continue;
 				}
 				if ( 'wp_native' === $tab ) {
@@ -3515,10 +3572,14 @@ class YSMenuRouter {
 					}
 					$promoted ??= self::promoted_page_keys( $config );
 					if ( isset( $promoted[ $key ] ) && $promoted[ $key ] !== $key ) {
-						$out[ $promoted[ $key ] ][] = $access;
+						foreach ( $accesses as $access ) {
+							$out[ $promoted[ $key ] ][] = $access;
+						}
 					}
 				}
-				$out[ $key ][] = $access;
+				foreach ( $accesses as $access ) {
+					$out[ $key ][] = $access;
+				}
 			}
 		}
 		return $out;
@@ -3588,14 +3649,23 @@ class YSMenuRouter {
 		$rows = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $item ) {
-				if ( ! is_array( $item ) || empty( $item['access_cascade'] ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null )
+				if ( ! is_array( $item ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null )
 					|| ( 'ys_cart' === $tab && 'top' !== ( $item['level'] ?? 'top' ) ) ) {
 					continue;
 				}
-				$access = self::sanitize_access( $item['access'] ?? null );
-				$key    = self::slug_key( $item['slug'] );
-				if ( null !== $access && '' !== $key && ! self::is_own_page( $key ) ) {
+				$key = self::slug_key( $item['slug'] );
+				if ( '' === $key || self::is_own_page( $key ) ) {
+					continue;
+				}
+				$access = ! empty( $item['access_cascade'] ) ? self::sanitize_access( $item['access'] ?? null ) : null;
+				if ( null !== $access ) {
 					$rows[ $key ][] = $access;
+				}
+				// v1.12.0：access_also 每一條看自己的 cascade。
+				foreach ( self::access_also_entries( $item['access_also'] ?? null ) as $entry ) {
+					if ( ! empty( $entry['cascade'] ) ) {
+						$rows[ $key ][] = $entry['access'];
+					}
 				}
 			}
 		}
@@ -3741,34 +3811,62 @@ class YSMenuRouter {
 	}
 
 	/**
-	 * v1.12.0：存檔前拿掉不該有的 access_cascade。只有頂層列（主選單分頁的一般列、全部選單分頁 level=top）、而且有「誰看得到」時
-	 * 留著；分隔、子選單列、複製項、自訂連結、已移到主選單的連結列、本外掛自己的頁面都拿掉。
+	 * v1.12.0：主選單分頁裡只管側欄連結的列的鍵（複製項、已移到主選單的連結、自訂連結）：這些列不能串聯。
 	 *
 	 * @param array<string,mixed> $config
-	 * @return array<string,mixed>
+	 * @return array<string,bool>
 	 */
-	public static function strip_invalid_cascade( array $config ): array {
-		$links = self::copy_row_keys( $config ) + self::promoted_page_keys( $config );
+	public static function link_row_keys( array $config ): array {
+		$links = self::copy_row_keys( $config ) + array_fill_keys( array_keys( self::promoted_page_keys( $config ) ), true );
 		foreach ( is_array( $config['custom_items']['items'] ?? null ) ? $config['custom_items']['items'] : [] as $custom ) {
 			$slug = is_array( $custom ) ? self::custom_menu_key( self::sanitize_custom_url( (string) ( $custom['url'] ?? '' ) ) ) : '';
 			if ( '' !== $slug ) {
 				$links[ self::slug_key( $slug ) ] = true;
 			}
 		}
+		return $links;
+	}
+
+	/**
+	 * v1.12.0：這一列能不能勾串聯（不看有沒有 access）：頂層列（主選單分頁的一般列、全部選單分頁 level=top），不是分隔、複製項、
+	 * 自訂連結、已移到主選單的連結列、本外掛自己的頁面。
+	 *
+	 * @param array<string,mixed> $row
+	 * @param array<string,bool>  $links link_row_keys()
+	 */
+	public static function cascade_row_ok( string $tab, array $row, array $links ): bool {
+		$key = is_string( $row['slug'] ?? null ) ? self::slug_key( $row['slug'] ) : '';
+		return empty( $row['separator'] ) && '' !== $key && ! self::is_own_page( $key )
+			&& ( 'ys_cart' === $tab ? 'top' === ( $row['level'] ?? 'top' ) : ! isset( $links[ $key ] ) );
+	}
+
+	/**
+	 * v1.12.0：存檔前拿掉不該有的 access_cascade。只有頂層列（主選單分頁的一般列、全部選單分頁 level=top）、而且有「誰看得到」時
+	 * 留著；分隔、子選單列、複製項、自訂連結、已移到主選單的連結列、本外掛自己的頁面都拿掉。access_also 每一條的 cascade 也照同樣的
+	 * 列條件清（那一條本身一定有 access）。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array<string,mixed>
+	 */
+	public static function strip_invalid_cascade( array $config ): array {
+		$links = self::link_row_keys( $config );
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			if ( ! is_array( $config[ $tab ]['items'] ?? null ) ) {
 				continue;
 			}
 			foreach ( $config[ $tab ]['items'] as $i => $item ) {
-				if ( ! is_array( $item ) || ! array_key_exists( 'access_cascade', $item ) ) {
+				if ( ! is_array( $item ) ) {
 					continue;
 				}
-				$key = is_string( $item['slug'] ?? null ) ? self::slug_key( $item['slug'] ) : '';
-				$ok  = true === $item['access_cascade'] && empty( $item['separator'] ) && '' !== $key && ! self::is_own_page( $key )
-					&& null !== self::sanitize_access( $item['access'] ?? null )
-					&& ( 'ys_cart' === $tab ? 'top' === ( $item['level'] ?? 'top' ) : ! isset( $links[ $key ] ) );
-				if ( ! $ok ) {
+				$row_ok = self::cascade_row_ok( $tab, $item, $links );
+				if ( array_key_exists( 'access_cascade', $item )
+					&& ! ( true === $item['access_cascade'] && $row_ok && null !== self::sanitize_access( $item['access'] ?? null ) ) ) {
 					unset( $config[ $tab ]['items'][ $i ]['access_cascade'] );
+				}
+				foreach ( is_array( $item['access_also'] ?? null ) ? $item['access_also'] : [] as $j => $entry ) {
+					if ( is_array( $entry ) && array_key_exists( 'cascade', $entry ) && ! ( true === $entry['cascade'] && $row_ok ) ) {
+						unset( $config[ $tab ]['items'][ $i ]['access_also'][ $j ]['cascade'] );
+					}
 				}
 			}
 		}
@@ -3834,15 +3932,25 @@ class YSMenuRouter {
 		$out = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $item ) {
-				if ( ! is_array( $item ) || 'subset' !== ( $item['url_match'] ?? null ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
+				if ( ! is_array( $item ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
 					continue;
 				}
-				$parts  = self::subset_rule_parts( $item['slug'] );
-				$access = self::sanitize_access( $item['access'] ?? null );
-				if ( null === $parts || null === $access || 'block' !== $access['scope'] || self::is_own_page( $parts['page'] ) ) {
+				// v1.12.0：列上的 url_match 配列上的 access；access_also 每一條看自己的 url_match。
+				$accesses = 'subset' === ( $item['url_match'] ?? null ) ? [ self::sanitize_access( $item['access'] ?? null ) ] : [];
+				foreach ( self::access_also_entries( $item['access_also'] ?? null ) as $entry ) {
+					if ( 'subset' === ( $entry['url_match'] ?? null ) ) {
+						$accesses[] = $entry['access'];
+					}
+				}
+				$parts = [] === $accesses ? null : self::subset_rule_parts( $item['slug'] );
+				if ( null === $parts || self::is_own_page( $parts['page'] ) ) {
 					continue;
 				}
-				$out[ $parts['page'] ][] = [ 'params' => $parts['params'], 'access' => $access ];
+				foreach ( $accesses as $access ) {
+					if ( null !== $access && 'block' === $access['scope'] ) {
+						$out[ $parts['page'] ][] = [ 'params' => $parts['params'], 'access' => $access ];
+					}
+				}
 			}
 		}
 		return $out;
@@ -3936,19 +4044,43 @@ class YSMenuRouter {
 				continue;
 			}
 			foreach ( $config[ $tab ]['items'] as $i => $item ) {
-				if ( ! is_array( $item ) || ! array_key_exists( 'url_match', $item ) ) {
+				if ( ! is_array( $item ) ) {
 					continue;
 				}
-				$access = self::sanitize_access( $item['access'] ?? null );
-				$parts  = is_string( $item['slug'] ?? null ) ? self::subset_rule_parts( $item['slug'] ) : null;
-				$ok     = 'subset' === $item['url_match'] && empty( $item['separator'] ) && null !== $parts && ! self::is_own_page( $parts['page'] )
-					&& null !== $access && 'block' === $access['scope'];
-				if ( ! $ok ) {
+				$row_ok = self::url_match_row_ok( $item );
+				if ( array_key_exists( 'url_match', $item ) && ! ( 'subset' === $item['url_match'] && $row_ok && self::blocks_url( $item['access'] ?? null ) ) ) {
 					unset( $config[ $tab ]['items'][ $i ]['url_match'] );
+				}
+				// v1.12.0：access_also 每一條的 url_match 照同樣的條件（看那一條自己的 access）。
+				foreach ( is_array( $item['access_also'] ?? null ) ? $item['access_also'] : [] as $j => $entry ) {
+					if ( is_array( $entry ) && array_key_exists( 'url_match', $entry )
+						&& ! ( 'subset' === $entry['url_match'] && $row_ok && self::blocks_url( $entry['access'] ?? null ) ) ) {
+						unset( $config[ $tab ]['items'][ $i ]['access_also'][ $j ]['url_match'] );
+					}
 				}
 			}
 		}
 		return $config;
+	}
+
+	/**
+	 * v1.12.0：這一列能不能勾「也擋帶這些參數的網址」（不看 access）：寫法符合 subset_rule_parts()、不是分隔、不是本外掛自己的頁面。
+	 *
+	 * @param array<string,mixed> $row
+	 */
+	public static function url_match_row_ok( array $row ): bool {
+		$parts = empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) ? self::subset_rule_parts( $row['slug'] ) : null;
+		return null !== $parts && ! self::is_own_page( $parts['page'] );
+	}
+
+	/**
+	 * v1.12.0：清過的 access 是不是會擋網址（不是 null，也不是只藏選單）。
+	 *
+	 * @param mixed $access
+	 */
+	public static function blocks_url( $access ): bool {
+		$access = self::sanitize_access( $access );
+		return null !== $access && 'block' === $access['scope'];
 	}
 
 	/** @return array<int,string> */

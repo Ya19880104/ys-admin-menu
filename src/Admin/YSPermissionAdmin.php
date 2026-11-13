@@ -704,7 +704,8 @@ class YSPermissionAdmin {
 				<?php endif; ?>
 			</td>
 			<?php if ( $readonly || $gone ) : ?>
-				<td><?php echo esc_html( null !== $access ? '另有「誰看得到」的設定' : ( [] !== $roles ? '只有 ' . implode( '、', array_map( 'strval', $roles ) ) : '不限' ) ); ?></td>
+				<td><?php echo esc_html( null !== $access ? '另有「誰看得到」的設定' : ( [] !== $roles ? '只有 ' . implode( '、', array_map( 'strval', $roles ) ) : '不限' ) ); ?>
+					<?php echo self::access_also_html( $e['access_also'] ?? null, false ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_also_html() 內已逐欄 escape ?></td>
 				<td class="ysca-text-center"><?php echo $hide ? '是' : '—'; ?></td>
 				<?php if ( $gone ) : ?>
 					<td class="ys-ec-row-actions">
@@ -718,6 +719,7 @@ class YSPermissionAdmin {
 					<div class="role-cb-group">
 						<?php echo YSMenuRouter::is_own_page( $slug ) ? self::role_picker_html( $roles ) : self::access_picker_html( $roles, $access ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape ?>
 					</div>
+					<?php echo self::access_also_html( $e['access_also'] ?? null ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_also_html() 內已逐欄 escape ?>
 				</td>
 				<td class="ys-ec-hide-cb">
 					<input type="checkbox" class="ys-ec-hide-checkbox" title="勾選後這一頁對管理員以外的帳號隱藏（直接開網址也擋）" <?php checked( $hide ); ?>>
@@ -1398,6 +1400,7 @@ class YSPermissionAdmin {
 					echo $own_page ? self::role_picker_html( $roles ) : self::access_picker_html( $roles, $access, null !== $copy || null !== $custom, $cascadable, true === ( $saved['access_cascade'] ?? null ), null !== $subset_parts ? $subset_parts['params'] : null, 'subset' === ( $saved['url_match'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape
 					?>
 				</div>
+					<?php echo self::access_also_html( $saved['access_also'] ?? null ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_also_html() 內已逐欄 escape ?>
 					<label class="ys-ec-self-only-label" title="勾選後此選單只有目前登入的帳號看得到（含其他管理員）">
 						<input type="checkbox" class="ys-ec-self-only" <?php checked( $self_only_uid > 0 ); ?>>
 						僅限本人
@@ -1607,6 +1610,7 @@ class YSPermissionAdmin {
 				<div class="role-cb-group">
 					<?php echo self::access_picker_html( $roles, $access, $is_copy, false, false, null !== $subset_parts ? $subset_parts['params'] : null, 'subset' === ( $source['url_match'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_picker_html() 內已逐欄 escape ?>
 				</div>
+				<?php echo $is_copy ? '' : self::access_also_html( $source['access_also'] ?? null ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_also_html() 內已逐欄 escape ?>
 				<label class="ys-ec-self-only-label" title="勾選後此選單只有目前登入的帳號看得到（含其他管理員）">
 					<input type="checkbox" class="ys-ec-self-only" <?php checked( $self_only_uid > 0 ); ?>>
 					僅限本人
@@ -2221,6 +2225,51 @@ class YSPermissionAdmin {
 				: '' )
 			. ( $complex ? '<p class="ys-ec-access__note">這一列同時有「只有」與「除了」兩種名單（匯入或手動寫入的規則）；沒改動就照原樣保留，改動後改成上面選的模式。</p>' : '' )
 			. '</div></details>';
+	}
+
+	/**
+	 * v1.12.0：列上的移轉來的限制（access_also，其他外掛用 YSAdminMenuApi::merge_import() 併進來、「也要過」的規則）：
+	 * 「另有 N 條移轉來的限制」（滑鼠移上去列出每一條的摘要與來源）加一個「移除」鈕；沒有就是空字串。畫在「誰看得到」面板外面，
+	 * 「套用到底下的子選單」不會帶走或蓋掉。JS 存檔時照 data-access-also 原樣送回，按了「移除」就不送（存檔後拿掉）。
+	 *
+	 * @param mixed $raw 這一列存的 access_also。
+	 */
+	private static function access_also_html( $raw, bool $removable = true ): string {
+		$entries = YSMenuRouter::access_also_entries( $raw );
+		if ( [] === $entries ) {
+			return '';
+		}
+		$lines = [];
+		foreach ( $entries as $entry ) {
+			$lines[] = self::access_text( $entry['access'] )
+				. ( ! empty( $entry['cascade'] ) ? '・含子選單' : '' )
+				. ( 'subset' === ( $entry['url_match'] ?? null ) ? '・也擋帶參數的網址' : '' )
+				. ( '' !== $entry['source'] ? '（來源 ' . $entry['source'] . '）' : '' );
+		}
+		return '<div class="ys-ec-access-also" data-access-also="' . esc_attr( (string) wp_json_encode( $entries ) ) . '">'
+			. '<span class="ys-ec-access__note" title="' . esc_attr( implode( "\n", $lines ) ) . '">'
+			. esc_html( '另有 ' . count( $entries ) . ' 條移轉來的限制（也要過）' ) . '</span>'
+			. ( $removable ? ' <button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost ys-ec-access-also-remove" title="' . esc_attr( '拿掉這一列全部移轉來的限制（按「儲存設定」後生效）' ) . '">移除</button>' : '' )
+			. '</div>';
+	}
+
+	/**
+	 * v1.12.0：一份 access（sanitize_access() 清過的）的一行摘要，跟面板收合時的摘要同一套寫法。
+	 *
+	 * @param array<string,mixed> $access
+	 */
+	private static function access_text( array $access ): string {
+		$choices = self::role_choices();
+		$mode    = 'deny' === $access['others'] ? 'only' : 'except';
+		$side    = 'only' === $mode ? $access['allow'] : $access['deny'];
+		$labels  = [];
+		foreach ( $side['roles'] as $role ) {
+			$labels[] = (string) ( $choices[ $role ] ?? $role );
+		}
+		foreach ( $side['users'] as $uid ) {
+			$labels[] = self::user_label( (int) $uid );
+		}
+		return self::access_summary( $mode, $labels, 'apply' === $access['super_admin'], 'menu_only' === $access['scope'] );
 	}
 
 	/** v1.12.0：「底下的子選單也照這個設定」的說明（套用到底下的子選單時，JS applyToChildren() 連同這一段拿掉）。 */

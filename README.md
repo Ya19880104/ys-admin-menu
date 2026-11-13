@@ -50,6 +50,10 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
       - 勾了這一項時，「只有這些角色」也存成新格式（`access`，加上列上的 `url_match`）。
       - **這不是硬邊界**：外掛用別的方式讀參數時（例如讀 cookie、自己再換一次寫法、走別的路由）可能對不上。要確實擋住一頁，請擋整頁（不帶參數的那一列），外掛自己的權限檢查照留。
       - 跟「底下的子選單也照這個設定」分開：串聯不會帶到連結的參數上。要擋帶參數的網址，請在那一列設它自己的「誰看得到」再勾這一項。
+    - 「另有 N 條移轉來的限制（也要過）」（v1.12.0）：其他外掛（例如 YS CART）用 `merge_import()` 併進來的規則（見「給其他外掛的介面」），存在列上的 `access_also`。那一列原本的「誰看得到」照留，這幾條也要過，只會更嚴；側欄、直接開網址、試算、其他外掛的 `url_allows()`、`sidebar_allows()` 都算，每一條自己帶的「底下的子選單也照這個設定」「也擋帶這些參數的網址」也照算。
+      - 滑鼠移到那一行上會列出每一條的摘要與來源。表格與「不在側欄上的頁面規則」都會顯示（綁給別的帳號的頁面只能看）。
+      - 按「移除」拿掉這一列全部的移轉來的限制，按「儲存設定」才生效。這是唯一會放寬的地方，由能使用本外掛的管理員自己按。
+      - 一列最多 5 條；「套用到底下的子選單」不會帶走或蓋掉子選單自己的這幾條。
   - 「以某位使用者試算」（v1.7.0）：搜尋一個帳號，表上每一列標出他在側欄看不看得到、直接開網址進不進得去（v1.12.0 起帶參數的連結列連參數一起算）。照已儲存的設定與 WordPress 權限算，不切換身分；WordPress 自己的選單規則（例如子選單全部沒權限時頂層也不顯示）、「顯示在別的上層」（照原本的上層算）與「新出現的頂層選單」不在試算範圍。一次最多算 600 列（表格的列在前、「不在側欄上的頁面規則」在後），超過時畫面寫明最後幾列沒有算（v1.11.0）。
   - 「新出現的頂層選單」（v1.7.0，主選單分頁，預設「所有人照一般規則」）：改成「先只給能使用本外掛的帳號看」時，設定裡還沒有的頂層選單（主選單分頁存過之後才裝的外掛加的）只有能使用本外掛的人在側欄看得到；在主選單分頁存一次之後照一般規則。只管側欄；WordPress 核心選單、自訂連結、本外掛的選單不算新的。只有其他角色才看得到的頂層選單（你自己的側欄沒有）不會出現在你的表上，也就存不進設定：開了這個選項，它們會一直藏著。
   - 「僅限本人」（v1.7.0 起兩個分頁一致）：表上顯示側欄實際生效的設定；存檔時同一個選單在另一個分頁的列也改成同一個帳號。兩個分頁設得不一樣時（1.6.0 以前存的），設定頁會提示，存一次就統一。
@@ -98,7 +102,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - 本外掛停用期間 YS CART 已經升到 V3、自己搬過一次選單設定的站：啟用本外掛時，只要本外掛自己還沒搬過這一批，帳號設定（使用者覆寫、舊版只允許受保護選單的帳號清單）照 YS CART 現在那份帶過來；選單每一列的設定（順序、名稱、顏色、上層與層級、移到主選單、複製到主選單、隱藏與角色等規則，連同哪些列存在）改用 YS CART 搬家前存下的那份（`ys_ec_menu_config_pre_moves_b1`，只讀），照本外掛的規則重新搬一次再同步回去。升級 V3 之後在 YS CART 改的選單設定（包括 V3 的「全部隱藏」等新規則）不會帶過來；換掉之前 YS CART 原本那份會原樣另存，查看：`wp option get ys_admin_menu_core_copy_pre_activation`。本外掛已經搬過、或讀不到 YS CART 的搬家標記與備份時照 1.4.0 沿用 YS CART 那份；裡面有 V3 的新可見規則（全部隱藏、隱藏指定角色、僅限操作本人）時，本外掛看不懂這些規則，後台會提醒一次並列出選單。
 - 多站網路「網路啟用」時，只有主站走上面這段啟用時的處理，其他站照各自留著的本外掛設定遷移。
 - V3 上把「商店設定」底下的分頁連結移到主選單時，「使用者覆寫」的可見清單仍把它列在商店設定底下，勾了沒作用：它跟著「商店設定」判斷。
-- WP-CLI（只讀）：`wp ys-admin-menu moves status` 看遷移狀態、`wp ys-admin-menu moves dry-run` 預覽會改哪些設定列。
+- WP-CLI（只讀）：`wp ys-admin-menu moves status` 看遷移狀態、`wp ys-admin-menu moves dry-run` 預覽會改哪些設定列。v1.12.0 起 `moves status` 另列最近一次合併匯入。
+- WP-CLI 合併匯入（v1.12.0，跟 `merge_import()` 同一套，只作用在目前這個站）：`wp ys-admin-menu import merge <檔>` 併入 JSON 檔裡的規則（`--dry-run`、`--expect-sha256=`、`--source=`、`--remove-fields=visibility`、`--format=table|json`）；`import sha256` 看設定原值的 sha256；`import backups` 列出寫入前的備份（最近 3 份）；`import restore <n> --yes` 還原成第 n 份（會放寬，要加 `--yes`；還原前先把現在的設定備份一份，紀錄記一筆 `import_restore`）。
 - 搭配舊版 YS CART 或沒有 YS CART 時不會做任何事，側欄與直接開網址都跟 1.4.0 一樣。
 
 ### 跟 YS CART 一起使用（v1.11.0 補充說明）
@@ -115,6 +120,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - **網路的超級管理員一律能使用 YS 選單管理**（「外掛使用權限」選了只有指定帳號也一樣），也不受隱藏、角色限制與使用者覆寫影響；例外跟單站的管理員相同：「僅限本人」，以及勾了「也套用到管理員」或指定了帳號的「誰看得到」。
 - **站台的管理員跟單站不同**：多站網路裡，只有超級管理員不受限制，各站的管理員（administrator 角色）跟其他角色一樣會被隱藏、角色限制與使用者覆寫擋住，也要在「外掛使用權限」的範圍內才能使用本外掛。
 - 自訂登入網址在多站網路不作用（見下面「登入網址」）。
+- 其他外掛的合併匯入（`merge_import()`、`wp ys-admin-menu import`，v1.12.0）只作用在目前這個站：合併、備份與還原都只動那個站的設定。WP-CLI 用 `--url` 選站，要每個站都做就逐站執行。
 - **刪除本外掛時**：每個站都刪 Cloudflare Turnstile 的 Secret Key，以及登入次數限制的資料表、內部用的鍵與清理排程。其他設定（選單與權限、原生選單樣式、白牌、後台精簡、登入防護的設定，以及選單搬家的標記、紀錄與備份）照每個站自己的「刪除外掛時一併清除所有設定」勾選：勾了的站刪掉那個站的，沒勾的站保留（v1.12.0 起；以前只看主站的勾選、只刪主站的）。給 YS CART 的選單設定副本 `ys_ec_menu_config` 照上面「跟 YS CART 一起使用」的規則，確定沒裝 YS CART 才刪；那個站的啟用中清單還列著 YS CART 時也保留。
 
 ### 登入網址（v1.9.0 起，預設不使用）
@@ -286,6 +292,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - 帶參數網址的規則（「也擋帶這些參數的網址」）只能設在側欄上的連結列：「不在側欄上的頁面規則」那一區（含新增欄位）不收帶參數的網址。它也不是硬邊界（見上面「選單與權限」）；REST、AJAX、admin-post 照舊不經過網址防護。
 - 降回 1.11.0 後帶參數的網址會變寬：「也擋帶這些參數的網址」留在設定裡但不作用，帶參數的網址回到只照 X 那一頁的規則；1.11.0 在設定頁儲存時保留這個欄位，升回 1.12.0 又會作用。
 - 上面兩項降版時要注意：那一列的「誰看得到」是「只有這些角色」時，1.11.0 在設定頁儲存會把它改存成舊格式（角色），升回 1.12.0 後要在設定頁再存一次，這兩項才會再作用。
+- 降回 1.11.0 後移轉來的限制會變寬：列上的 `access_also` 留在設定裡但不作用，只照那一列原本的規則；1.11.0 在設定頁儲存時保留這個欄位，升回 1.12.0 又會作用。合併匯入寫入前的備份（`ys_admin_menu_config_pre_import`）留著不用。
+- 合併匯入的事件（`import_merge`、`import_restore`）跟啟用時的事件記在同一份紀錄（最近 10 筆）；`activation_log()` 不列這兩種，`wp ys-admin-menu moves status` 另列最近一次。合併得很頻繁時，較早的啟用事件會被擠掉。
 
 ## 給其他外掛的介面（v1.11.0 起）
 
@@ -295,10 +303,12 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 
 | 介面 | 說明 |
 |------|------|
-| `YangSheep\AdminMenu\Api\YSAdminMenuApi` | 1.11.0 起的正式介面，`API_VERSION` 是 2（v1.12.0 加 `activation_log()`；1.11.0 是 1）。`version()`、`owns_menu_routing()`、`url_allows( string $page, int $user_id )`（直接開網址進不進得去）、`sidebar_allows( string $slug, int $user_id, ?string $parent = null )`（側欄看不看得到）、`can_manage( ?int $user_id = null )`（能不能使用 YS 選單管理，null＝目前登入的人）、`login_page_enabled()`。只讀、不掛 hook；出錯時回 false（進不去、看不到、不能管、沒開）。使用前先 `class_exists()` 再看 `API_VERSION`。`url_allows()` 除了下面「頁面寫法」那一列，也收網址（前面帶網站網址、`/wp-admin/`）、`admin.php?page=X`、參數順序不同或帶 `&amp;` 的 `edit-tags.php?…`；v1.12.0 起 `admin.php?page=X&k=v…` 這種帶參數的寫法，參數一起判斷（帶參數網址的規則，跟擋網址一樣；1.11.0 只看 X），不帶參數的寫法結果不變；空字串、帳號 0 或認不得的寫法一律回 false（`sidebar_allows()` 的空字串與帳號 0 也是），比舊方法嚴。授權目前這個請求請用不帶參數的 `can_manage()`，帶帳號 ID 的問法只用來顯示或試算。參數型別不對時 PHP 照樣拋 TypeError |
+| `YangSheep\AdminMenu\Api\YSAdminMenuApi` | 1.11.0 起的正式介面，`API_VERSION` 是 2（v1.12.0 加 `activation_log()`、`config_sha256()`、`merge_import()`；1.11.0 是 1）。`version()`、`owns_menu_routing()`、`url_allows( string $page, int $user_id )`（直接開網址進不進得去）、`sidebar_allows( string $slug, int $user_id, ?string $parent = null )`（側欄看不看得到）、`can_manage( ?int $user_id = null )`（能不能使用 YS 選單管理，null＝目前登入的人）、`login_page_enabled()`。只讀、不掛 hook；出錯時回 false（進不去、看不到、不能管、沒開）。使用前先 `class_exists()` 再看 `API_VERSION`。`url_allows()` 除了下面「頁面寫法」那一列，也收網址（前面帶網站網址、`/wp-admin/`）、`admin.php?page=X`、參數順序不同或帶 `&amp;` 的 `edit-tags.php?…`；v1.12.0 起 `admin.php?page=X&k=v…` 這種帶參數的寫法，參數一起判斷（帶參數網址的規則，跟擋網址一樣；1.11.0 只看 X），不帶參數的寫法結果不變；空字串、帳號 0 或認不得的寫法一律回 false（`sidebar_allows()` 的空字串與帳號 0 也是），比舊方法嚴。授權目前這個請求請用不帶參數的 `can_manage()`，帶帳號 ID 的問法只用來顯示或試算。參數型別不對時 PHP 照樣拋 TypeError |
 | `YSAdminMenuApi::ACCESS_FORMAT_VERSION`、`ACCESS_FEATURES` | 列上「誰看得到」（`access`）的格式版本（1）與認得的規則：`allow.roles`、`allow.users`、`deny.roles`、`deny.users`、`others:inherit`、`others:deny`、`super_admin:exempt`、`super_admin:apply`、`scope:block`、`scope:menu_only`；v1.12.0 加 `cascade`（頂層列上的 `access_cascade`＝true，不在 `access` 裡）與 `url_match:subset`（`<檔名>.php?page=X&k=v…` 列上的 `url_match`＝`'subset'`，不在 `access` 裡）。格式改版時升版本，舊格式照樣讀得懂；新規則往後加 |
 | filter `ys_admin_menu_page_parents` | v1.12.0。`( array $parents, string $page )`，回傳那一頁還有哪些上層（選單代稱的陣列）。`$page` 是那一頁的鍵（`YSMenuRouter::slug_key()` 之後的寫法：外掛頁通常是 `page=` 的值，側欄上寫成網址的子選單是那個網址，`&amp;` 已還原成 `&`），不一定是原始的選單代稱。這個 filter 給側欄上看不出來的對照用（例如收編到別的設定頁的頁、掛在虛擬上層的頁）：上層勾了「底下的子選單也照這個設定」時，這一頁沒有自己的規則就跟著上層擋。只會更嚴（多一個上層只會多擋）。設定裡沒有勾串聯的上層時不會呼叫；每個請求每頁問一次；回傳的不是陣列或 callback 出錯時當成沒有 |
 | filter `ys_admin_menu_activation_notices`、`YSAdminMenuApi::activation_log()` | v1.12.0。在背景替店家啟用本外掛的程式（例如排程），只在自己啟用本外掛的那個請求裡掛這個 filter 並回傳 false：這次啟用不出本外掛的後台提醒，之後第一次配合同一份 YS CART 搬家對照調整選單設定也不提醒（設定照樣調整、紀錄照記）。filter 收到 `( true, 'activation', 請求種類 )`，請求種類是 `wp-cli`、`cron`、`ajax`、`rest`、`admin` 或 `other`；只有回傳 false 才算，callback 出錯時照常提醒。`activation_log()` 唯讀回傳啟用時記的事件（最多 10 筆，舊的在前），每筆有 `at`、`type`、`silent`，靜默的另有 `source`；出錯時回 `[]`。注意：WordPress 的 `activate_plugin()` 第四個參數 `$silent` 為 true 時不會呼叫外掛的啟用 hook，本外掛啟用時的處理與這個 filter 都不會跑（也不會記下靜默啟用，之後第一次配合 YS CART 搬家調整設定時照常提醒）；要不出提醒，請照一般方式啟用並掛這個 filter |
+| `YSAdminMenuApi::config_sha256(): string` | v1.12.0。資料庫裡本外掛設定原值的 sha256；沒有設定或出錯時回空字串。先讀它，再當 `merge_import()` 的 `expect_sha256` 帶進去 |
+| `YSAdminMenuApi::merge_import( array $incoming, array $opts = [] ): array` | v1.12.0。把翻好的權限規則併進目前這個站的設定（只會變嚴；不開 REST 路由、不出後台提醒）。`$incoming` 是 `[ 'wp_native' => [ 'items' => […] ], 'ys_cart' => [ 'items' => […] ] ]`：每列 `slug`、`access` 必填（`ACCESS_FORMAT_VERSION` 的格式），全部選單分頁另看 `level`、`parent_slug`，可以帶 `access_cascade`（true）與 `url_match`（`'subset'`），其他欄位不收。本外掛那一列沒有 `access` 就直接寫上；已經有的照留，新的放進 `access_also`（兩條都要過）；對不到的在「全部選單」分頁新增只帶規則的列。`$opts`：`dry_run`、`source`（只收 key 字元，最長 40 字）、`expect_sha256`（不符回 conflict）、`remove_fields`（只收 `visibility`，只從有對到、沒跳過的列拿掉）。回傳 `result`（`dry_run`、`saved`、`unchanged`、`conflict`、`failed`、`invalid`）、`sha256_before`、`sha256_after`、`backup`（寫入前備份的序號）、`counts`（`added`、`merged`、`unchanged`、`skipped`）、`rows`（逐列 `tab`、`slug`、`level`、`parent_slug`、`result`、`reason`、`kept_existing`、`dropped`，帳號不在站上時另有 `unknown_users`）；`conflict`、`failed`、`invalid` 另有 `error`。跳過的原因：`no_access`、`own_page`、`link_only`、`bad_slug`、`too_many`（一列已有 5 條）、`limit`（分頁會超過 1000 列）；旗標不符串聯、子集規則的條件時拿掉，記在 `dropped`。寫入前備份一份（最近 3 份，`wp ys-admin-menu import backups`、`restore <n> --yes`），比對原值再寫、讀回確認，遷移紀錄記一筆 `import_merge`。出錯時回 `failed`，不丟例外。**呼叫前**先 `class_exists()`、看 `API_VERSION` 至少 2 並 `method_exists()`；要送 `access_cascade`、`url_match` 時，再確認 `ACCESS_FEATURES` 有 `cascade`、`url_match:subset` |
 | `YS_ADMIN_MENU_OWNS_MENU_ROUTING` | 外掛主檔載入時宣告為 true：本外掛負責選單路由 |
 | `YSMenuRouter::url_allows( string $page, array $config, int $user_id ): bool`、`YSMenuRouter::get_config(): array`、`YSMenuRouter::current_user_can_access_admin_slug( string $slug, ?int $user_id = null, ?string $parent = null ): bool`、`YSAccess::can_manage(): bool`、`YSLoginPage::is_enabled(): bool` | 供 YS CART 直接呼叫（其中 `YSLoginPage::is_enabled()` YS CART 3.0.1 起就在呼叫），簽章與意思不改；新寫的程式請改用 `YSAdminMenuApi` |
 | `url_allows()` 的頁面寫法 | `admin.php?page=X` 的 X、`.php` 檔名、`edit.php?post_type=X`；分類列表頁是 `edit-tags.php?taxonomy=X`，自訂文章類型的分類另帶 `&post_type=Y`（`YSMenuRouter::taxonomy_page_key()`） |

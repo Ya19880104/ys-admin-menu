@@ -38,6 +38,7 @@ use YangSheep\AdminMenu\Cli\YSMenuMovesCommand;
 use YangSheep\AdminMenu\Cli\YSLoginGuardCommand;
 use YangSheep\AdminMenu\Cli\YSClientIpCommand;
 use YangSheep\AdminMenu\Cli\YSLoginUrlCommand;
+use YangSheep\AdminMenu\Cli\YSImportCommand;
 use YangSheep\AdminMenu\Theme\YSAdminThemeRenderer;
 use YangSheep\AdminMenu\Rest\YSRouteRegistrar;
 use YangSheep\AdminMenu\Admin\YSMenuPage;
@@ -87,6 +88,8 @@ final class YSAdminMenuPlugin {
 			\WP_CLI::add_command( 'ys-admin-menu access', YSAccessCommand::class );
 			// v1.9.0：自訂登入網址（get／set／reset）。
 			\WP_CLI::add_command( 'ys-admin-menu login-url', YSLoginUrlCommand::class );
+			// v1.12.0：其他外掛的規則合併匯入（merge／sha256／backups／restore；只作用在目前這個站，多站網路用 --url 選站）。
+			\WP_CLI::add_command( 'ys-admin-menu import', YSImportCommand::class );
 		}
 		// 輸出側欄前的最後整理：拿掉已提升子選單在原父層的那一列、沒有內容的分組標籤。
 		add_filter( 'parent_file', [ YSMenuRouter::class, 'prepare_menu_for_render' ], 9 );

@@ -29,6 +29,7 @@ namespace YangSheep\AdminMenu\Api;
 
 use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Login\YSLoginPage;
+use YangSheep\AdminMenu\Menu\YSMenuConfigMerger;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
 
@@ -36,7 +37,7 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSAdminMenuApi {
 
-	/** 介面版本：1（1.11.0）；2（1.12.0，加 activation_log()）。 */
+	/** 介面版本：1（1.11.0）；2（1.12.0，加 activation_log()、config_sha256()、merge_import()）。 */
 	public const API_VERSION = 2;
 
 	/** 列上 access 欄位的格式版本（＝YSMenuRouter::ACCESS_FORMAT_VERSION，YSMenuRouter::sanitize_access() 寫的 v）。 */
@@ -265,6 +266,56 @@ final class YSAdminMenuApi {
 			return YSMenuMovesMigrator::activation_events();
 		} catch ( \Throwable $e ) {
 			return [];
+		}
+	}
+
+	/**
+	 * v1.12.0：資料庫裡本外掛設定原值的 sha256（沒有設定或出錯時回空字串）。先讀它，再當 merge_import() 的 expect_sha256 帶進去：
+	 * 中間有人存過設定，就不會蓋掉。
+	 */
+	public static function config_sha256(): string {
+		try {
+			return YSMenuConfigMerger::sha256();
+		} catch ( \Throwable $e ) {
+			return '';
+		}
+	}
+
+	/**
+	 * v1.12.0：把其他外掛翻好的權限規則併進本外掛的設定（只會變嚴；只作用在目前這個站）。
+	 *
+	 * - $incoming：[ 'wp_native' => [ 'items' => [ … ] ], 'ys_cart' => [ 'items' => [ … ] ] ]。每列 slug、access 必填（access 是
+	 *   ACCESS_FORMAT_VERSION 的格式）；全部選單分頁另看 level（top／sub）與 parent_slug；可以帶 access_cascade（true）與
+	 *   url_match（'subset'），送之前先確認 ACCESS_FEATURES 有 cascade、url_match:subset。其他欄位不收。
+	 * - 每列：本外掛那一列沒有 access 就直接寫上；已經有的照留，新的放進 access_also（兩條都要過，結果標 kept_existing）；同一條
+	 *   規則已經在了是 unchanged；對不到的在「全部選單」分頁新增只帶規則的列。跳過的原因：no_access、own_page、link_only、
+	 *   bad_slug、too_many（一列已有 YSMenuRouter::ACCESS_ALSO_MAX 條 access_also）、limit（分頁會超過 YSPermissionController::MAX_ROWS 列）。
+	 *   旗標不符串聯、子集規則的條件時拿掉，
+	 *   逐列結果的 dropped 註明。
+	 * - $opts：dry_run（只算不寫）、source（記在 access_also 與事件裡，只收 key 字元、最長 40 字）、expect_sha256（config_sha256()
+	 *   讀到的值；不符回 conflict）、remove_fields（只收 [ 'visibility' ]，只從有對到、沒跳過的列拿掉）。
+	 * - 回傳：result（dry_run、saved、unchanged、conflict、failed、invalid）、sha256_before、sha256_after、backup（寫入前備份的序號，
+	 *   沒寫時是 null）、counts（added、merged、unchanged、skipped）、rows（逐列：tab、slug、level、parent_slug、result、reason、
+	 *   kept_existing、dropped，帳號不在站上時另有 unknown_users）；conflict、failed、invalid 另有 error。
+	 * - 寫入前備份一份（最近 3 份），比對原值再寫、讀回確認；遷移紀錄記一筆 import_merge；不出後台提醒。出錯時回 failed，不丟例外。
+	 *
+	 * @param array<string,mixed> $incoming
+	 * @param array<string,mixed> $opts
+	 * @return array<string,mixed>
+	 */
+	public static function merge_import( array $incoming, array $opts = [] ): array {
+		try {
+			return YSMenuConfigMerger::merge( $incoming, $opts );
+		} catch ( \Throwable $e ) {
+			return [
+				'result'        => 'failed',
+				'sha256_before' => '',
+				'sha256_after'  => '',
+				'backup'        => null,
+				'counts'        => [ 'added' => 0, 'merged' => 0, 'unchanged' => 0, 'skipped' => 0 ],
+				'rows'          => [],
+				'error'         => '合併時出錯',
+			];
 		}
 	}
 }
