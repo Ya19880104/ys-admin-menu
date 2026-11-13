@@ -2072,14 +2072,16 @@ class YSPermissionAdmin {
 	}
 
 	/**
-	 * v1.12.0：子頁列的小標「跟著上層」：上層勾了串聯、這一列自己沒有「誰看得到」時才有（照已存的設定；改了勾選要存檔後重新整理才會變）。
+	 * v1.12.0：子頁列的小標「跟著上層」：上層勾了串聯、這一列自己沒有「誰看得到」（access，或「只有這些角色」存成的舊 roles）時才有
+	 * （照已存的設定；改了勾選要存檔後重新整理才會變）。
 	 *
-	 * @param array<string,mixed> $row       這一列（level、parent_slug、access）。
+	 * @param array<string,mixed> $row       這一列（level、parent_slug、access、roles）。
 	 * @param array<string,bool>  $cascading cascading_parent_keys()
 	 */
 	private static function follows_parent_badge( array $row, array $cascading ): string {
 		$parent = is_string( $row['parent_slug'] ?? null ) ? YSMenuRouter::slug_key( $row['parent_slug'] ) : '';
-		if ( 'sub' !== ( $row['level'] ?? 'top' ) || '' === $parent || ! isset( $cascading[ $parent ] ) || null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+		if ( 'sub' !== ( $row['level'] ?? 'top' ) || '' === $parent || ! isset( $cascading[ $parent ] ) || null !== YSMenuRouter::sanitize_access( $row['access'] ?? null )
+			|| [] !== array_filter( array_map( 'sanitize_key', (array) ( $row['roles'] ?? [] ) ) ) ) {
 			return '';
 		}
 		return '<span class="level-badge" title="' . esc_attr( '上層勾了「底下的子選單也照這個設定」，這一列沒有自己的「誰看得到」，照上層判斷。' ) . '">跟著上層</span>';

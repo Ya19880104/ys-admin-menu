@@ -3537,8 +3537,9 @@ class YSMenuRouter {
 	// v1.12.0：子頁跟著上層擋（上層列的 access_cascade；做成選項，不預設繼承）
 	//
 	//   - 上層列勾了「底下的子選單也照這個設定（包括之後才出現的子選單）」（access_cascade＝true，要有 access）時，
-	//     沒有自己 access 列的子頁，側欄與直接網址都照上層的 access 判斷（index_denies() → cascade_denies()）。
-	//   - 子頁自己有 access 列就只看自己的；本外掛自己的頁面不跟著擋，也不當串聯的上層。
+	//     沒有自己規則的子頁，側欄與直接網址都照上層的 access 判斷（index_denies() → cascade_denies()）。
+	//   - 子頁自己有規則（access 列，或「只有這些角色」折回的舊 roles）就只看自己的；本外掛自己的頁面不跟著擋，也不當串聯的上層。
+	//     子頁的隱藏、僅限本人不算自己的規則（照舊疊在上面）。
 	//   - 只看直接上層；原本的上層與現在顯示的上層都算（page_parent_keys()），只會更嚴。
 	// ─────────────────────────────────────────────
 
@@ -3562,9 +3563,11 @@ class YSMenuRouter {
 	 *   - rows：上層的鍵 => [ 清過的 access, … ]（兩個分頁的頂層列；全部選單分頁只看 level=top；本外掛自己的頁面不算）。
 	 *   - parents：全部選單分頁存過的列：頁 => [ 原本的上層（子選單列的 parent_slug）、顯示的上層（display_parent） ]。
 	 *   - promoted：已移到主選單的頂層連結的鍵 => 那一頁的鍵（promoted_page_keys()）。
+	 *   - own：有自己的舊 roles 規則（「只有這些角色」折回的存法）的列的鍵 => true（rule_rows()，跟 passes_item_rules() 讀的同一份）：
+	 *     這種子頁跟有 access 列的一樣算「自己有規則」，不再看上層。
 	 *
 	 * @param array<string,mixed> $config
-	 * @return array{rows:array<string,array<int,array<string,mixed>>>,parents:array<string,array<string,bool>>,promoted:array<string,string>}|null
+	 * @return array{rows:array<string,array<int,array<string,mixed>>>,parents:array<string,array<string,bool>>,promoted:array<string,string>,own:array<string,bool>}|null
 	 */
 	private static function cascade_context( array $config ): ?array {
 		$rows = [];
@@ -3597,7 +3600,16 @@ class YSMenuRouter {
 				}
 			}
 		}
-		return [ 'rows' => $rows, 'parents' => $parents, 'promoted' => self::promoted_page_keys( $config ) ];
+		$own = [];
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			foreach ( self::rule_rows( $config, $tab ) as $item ) {
+				if ( is_array( $item ) && empty( $item['separator'] ) && is_string( $item['slug'] ?? null )
+					&& [] !== array_filter( array_map( 'sanitize_key', (array) ( $item['roles'] ?? [] ) ) ) ) {
+					$own[ self::slug_key( $item['slug'] ) ] = true;
+				}
+			}
+		}
+		return [ 'rows' => $rows, 'parents' => $parents, 'promoted' => self::promoted_page_keys( $config ), 'own' => $own ];
 	}
 
 	/**
@@ -3779,8 +3791,9 @@ class YSMenuRouter {
 	}
 
 	/**
-	 * v1.12.0：$cascade（cascade_context()）不是 null 時，這一頁自己沒有 access 列（移到主選單的連結另外看它那一頁）就看它的上層：
-	 * 任何一個勾了串聯的上層擋這個帳號就擋（cascade_denies()）。側欄只藏選單的上層也算，直接網址只看 block，跟這一頁自己有這一列一樣。
+	 * v1.12.0：$cascade（cascade_context()）不是 null 時，這一頁自己沒有規則（access 列或舊 roles 規則；移到主選單的連結另外看它那一頁）
+	 * 就看它的上層：任何一個勾了串聯的上層擋這個帳號就擋（cascade_denies()）。側欄只藏選單的上層也算，直接網址只看 block，
+	 * 跟這一頁自己有這一列一樣。
 	 *
 	 * @param array<string, array<int, array<string,mixed>>> $index   access_rows()
 	 * @param array<int,string>                              $roles
@@ -3796,9 +3809,9 @@ class YSMenuRouter {
 				return true;
 			}
 		}
-		if ( null !== $cascade && ! isset( $index[ $key ] ) ) {
+		if ( null !== $cascade && ! isset( $index[ $key ] ) && ! isset( $cascade['own'][ $key ] ) ) {
 			$page = $cascade['promoted'][ $key ] ?? $key;
-			if ( ! isset( $index[ $page ] ) && ! self::is_own_page( $page )
+			if ( ! isset( $index[ $page ] ) && ! isset( $cascade['own'][ $page ] ) && ! self::is_own_page( $page )
 				&& self::cascade_denies( $cascade, $page, $page === $key ? $parent : null, $user_id, $roles, $is_super, $for_url ) ) {
 				return true;
 			}

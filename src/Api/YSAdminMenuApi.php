@@ -43,13 +43,15 @@ final class YSAdminMenuApi {
 	public const ACCESS_FORMAT_VERSION = YSMenuRouter::ACCESS_FORMAT_VERSION;
 
 	/**
-	 * 這個版本的 access 認得的規則（YSMenuRouter::sanitize_access() 會保留，判斷時都會用到）：
+	 * 這個版本認得的規則。前 10 個是 access 裡的規則（YSMenuRouter::sanitize_access() 會保留，判斷時都會用到）；
+	 * 之後加的是列上的欄位（不在 access 裡）：
 	 *   - allow.roles、allow.users：「只有」這些角色、帳號（others 是 deny）。
 	 *   - deny.roles、deny.users：「除了」這些角色、帳號。
 	 *   - others:inherit｜others:deny：名單以外的人照一般規則，或一律擋。
 	 *   - super_admin:exempt｜super_admin:apply：管理員不受這一列限制，或也套用（帳號被指定時一律照指定的）。
 	 *   - scope:block｜scope:menu_only：側欄、工具列與直接網址都擋，或只藏選單（網址照樣進得去）。
-	 *   - cascade（v1.12.0）：頂層列的 access_cascade＝true（列上的欄位，不在 access 裡）：沒有自己 access 的子選單跟著這一列判斷。
+	 *   - cascade（v1.12.0）：頂層列的 access_cascade＝true（列上的欄位，不在 access 裡）：沒有自己規則（access，或「只有這些角色」
+	 *     存成的 roles）的子選單跟著這一列判斷。
 	 * 之後的版本加新的規則時，往後加，不改既有的字。
 	 */
 	public const ACCESS_FEATURES = [

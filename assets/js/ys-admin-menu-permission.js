@@ -1377,6 +1377,7 @@
             if ( box ) {
                 box.setAttribute( 'data-touched', '1' );
                 box.removeAttribute( 'data-complex' );
+                updateAccessSummary( box ); // v1.12.0：摘要照這一列重算（上層的「含子選單」不帶過來）。
             }
             flashRow( kid );
         } );
