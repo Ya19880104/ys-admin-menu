@@ -1272,6 +1272,8 @@ class YSPermissionAdmin {
 		$own_page       = YSMenuRouter::is_own_page( $slug );
 		// v1.12.0：頂層列（不是複製項、自訂連結、已移到主選單的連結、本外掛自己的頁面）可以勾「底下的子選單也照這個設定」。
 		$cascadable     = 'sub' !== $level && null === $copy && null === $custom && ! $is_promoted_top && ! $own_page && empty( $item['separator'] );
+		// v1.12.0：帶參數的連結列（<檔名>.php?page=X&k=v…；不是複製項、自訂連結、本外掛自己的頁面）可以勾「也擋帶這些參數的網址」。
+		$subset_parts   = null === $copy && null === $custom && ! $own_page && empty( $item['separator'] ) ? YSMenuRouter::subset_rule_parts( $slug ) : null;
 		$display_parent = (string) ( $saved['display_parent'] ?? '' );
 		$can_move       = 'wp_native' !== $tab && ! $own_page && ( 'sub' === $level || ! empty( $extra['can_demote'] ) );
 		// v1.7.0：「僅限本人」顯示側欄實際生效的綁定（同一個選單在兩個分頁都有列時，後面的列蓋前面）；存檔時兩個分頁一起改。
@@ -1393,7 +1395,7 @@ class YSPermissionAdmin {
 					<?php
 					// v1.7.0：「誰看得到」面板；本外掛自己的頁面只有角色（access 對它不生效，誰能用本外掛由「外掛使用權限」管）。
 					// 複製項、自訂連結的規則只管側欄上的那個連結，面板不提供「只藏選單」。
-					echo $own_page ? self::role_picker_html( $roles ) : self::access_picker_html( $roles, $access, null !== $copy || null !== $custom, $cascadable, true === ( $saved['access_cascade'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape
+					echo $own_page ? self::role_picker_html( $roles ) : self::access_picker_html( $roles, $access, null !== $copy || null !== $custom, $cascadable, true === ( $saved['access_cascade'] ?? null ), null !== $subset_parts ? $subset_parts['params'] : null, 'subset' === ( $saved['url_match'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape
 					?>
 				</div>
 					<label class="ys-ec-self-only-label" title="勾選後此選單只有目前登入的帳號看得到（含其他管理員）">
@@ -1546,6 +1548,9 @@ class YSPermissionAdmin {
 		// v1.7.0：逐項目權限（複製列用自己的列，提升列用子選單列，跟角色一樣）、開新分頁（存在頂層那一列）。
 		$access         = YSMenuRouter::sanitize_access( $source['access'] ?? null );
 		$new_tab        = '_blank' === ( $own['target'] ?? null );
+		// v1.12.0：已移到主選單的帶參數連結也可以勾「也擋帶這些參數的網址」（跟「誰看得到」一樣讀子選單列；存檔時兩邊都寫）。
+		$sub_slug       = (string) ( $d['sub_slug'] ?? '' );
+		$subset_parts   = $is_copy || YSMenuRouter::is_own_page( $sub_slug ) ? null : YSMenuRouter::subset_rule_parts( $sub_slug );
 
 		$attrs  = ' data-row-kind="' . esc_attr( $d['kind'] ) . '"';
 		$attrs .= ' data-copy-key="' . esc_attr( $d['key'] ) . '"';
@@ -1600,7 +1605,7 @@ class YSPermissionAdmin {
 			</td>
 			<td>
 				<div class="role-cb-group">
-					<?php echo self::access_picker_html( $roles, $access, $is_copy ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_picker_html() 內已逐欄 escape ?>
+					<?php echo self::access_picker_html( $roles, $access, $is_copy, false, false, null !== $subset_parts ? $subset_parts['params'] : null, 'subset' === ( $source['url_match'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_picker_html() 內已逐欄 escape ?>
 				</div>
 				<label class="ys-ec-self-only-label" title="勾選後此選單只有目前登入的帳號看得到（含其他管理員）">
 					<input type="checkbox" class="ys-ec-self-only" <?php checked( $self_only_uid > 0 ); ?>>
@@ -2129,8 +2134,11 @@ class YSPermissionAdmin {
 	 *                                             不提供「只藏選單」，改放一行說明。
 	 * @param bool                     $cascadable v1.12.0：頂層列（不是複製項、自訂連結、已移到主選單的連結）：多一個「底下的子選單也照這個設定」。
 	 * @param bool                     $cascade    v1.12.0：這一列存的 access_cascade。
+	 * @param array<string,string>|null $subset_params v1.12.0：帶參數的連結列的參數（YSMenuRouter::subset_rule_parts() 的 params；
+	 *                                                 不能當子集規則的列給 null）：多一個「也擋帶這些參數的網址」。
+	 * @param bool                      $url_match     v1.12.0：這一列存的 url_match 是 'subset'。
 	 */
-	private static function access_picker_html( array $roles, ?array $access, bool $link_only = false, bool $cascadable = false, bool $cascade = false ): string {
+	private static function access_picker_html( array $roles, ?array $access, bool $link_only = false, bool $cascadable = false, bool $cascade = false, ?array $subset_params = null, bool $url_match = false ): string {
 		$choices = self::role_choices();
 		if ( null !== $access ) {
 			$mode      = 'deny' === $access['others'] ? 'only' : 'except';
@@ -2180,11 +2188,16 @@ class YSPermissionAdmin {
 		foreach ( [ 'any' => '不限', 'only' => '只有', 'except' => '除了' ] as $value => $text ) {
 			$modes .= '<label><input type="radio" class="ys-ec-access-mode" name="ys-ec-access-mode-' . $n . '" value="' . $value . '"' . checked( $mode, $value, false ) . '> ' . esc_html( $text ) . '</label>';
 		}
+		$subset_ok = ! $link_only && null !== $subset_params && [] !== $subset_params;
+		$subset_kv = [];
+		foreach ( $subset_ok ? $subset_params : [] as $name => $value ) {
+			$subset_kv[] = $name . '=' . $value;
+		}
 
 		return '<details class="ys-ec-roles ys-ec-access" data-mode="' . esc_attr( $mode ) . '"'
 			. ( null !== $access ? ' data-access="' . esc_attr( (string) wp_json_encode( $access ) ) . '"' : '' )
 			. ( $complex ? ' data-complex="1"' : '' ) . '>'
-			. '<summary class="ys-ec-roles__sum" title="誰看得到這個選單">' . esc_html( self::access_summary( $mode, $labels, $admins, $menu_only, $cascadable && $cascade ) ) . '</summary>'
+			. '<summary class="ys-ec-roles__sum" title="誰看得到這個選單">' . esc_html( self::access_summary( $mode, $labels, $admins, $menu_only, $cascadable && $cascade, $subset_ok && $url_match ) ) . '</summary>'
 			. '<div class="ys-ec-roles__panel">'
 			. '<div class="ys-ec-access__modes" role="radiogroup" aria-label="誰看得到">' . $modes . '</div>'
 			. '<div class="ys-ec-access__roles">' . $boxes . '</div>'
@@ -2200,6 +2213,12 @@ class YSPermissionAdmin {
 				? '<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-cascade"' . checked( $cascade, true, false ) . disabled( 'any' === $mode, true, false ) . '> 底下的子選單也照這個設定（包括之後才出現的子選單）</label>'
 					. '<p class="ys-ec-access__note">' . esc_html( self::CASCADE_NOTE ) . '</p>'
 				: '' )
+			// v1.12.0：帶參數的連結列也擋直接開的網址（子集規則）。選「不限」或勾了「只藏選單」時不能勾（存檔時這個勾選也不存）。
+			. ( $subset_ok
+				? '<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-url-match"' . checked( $url_match, true, false ) . disabled( 'any' === $mode || $menu_only, true, false ) . '> '
+					. esc_html( '也擋帶這些參數的網址（' . implode( '&', $subset_kv ) . '）' ) . '</label>'
+					. '<p class="ys-ec-access__note">' . esc_html( self::URL_MATCH_NOTE ) . '</p>'
+				: '' )
 			. ( $complex ? '<p class="ys-ec-access__note">這一列同時有「只有」與「除了」兩種名單（匯入或手動寫入的規則）；沒改動就照原樣保留，改動後改成上面選的模式。</p>' : '' )
 			. '</div></details>';
 	}
@@ -2207,12 +2226,15 @@ class YSPermissionAdmin {
 	/** v1.12.0：「底下的子選單也照這個設定」的說明（套用到底下的子選單時，JS applyToChildren() 連同這一段拿掉）。 */
 	private const CASCADE_NOTE = '子選單沒有自己的「誰看得到」時，跟著這一列判斷（側欄與直接開網址）；子選單自己設了就照自己的。';
 
+	/** v1.12.0：「也擋帶這些參數的網址」的說明（套用到底下的子選單時，上層的這一段不帶過去，子選單自己的照留：JS applyToChildren()）。 */
+	private const URL_MATCH_NOTE = '直接開這一頁、而且帶著這些參數時也照這一列擋；這不是硬邊界，外掛用別的方式讀參數時可能對不上，要確實擋住請擋整頁。';
+
 	/**
 	 * v1.7.0：「誰看得到」面板收合時的摘要（JS 的 accessSummary() 同一套規則）。
 	 *
 	 * @param array<int, string> $labels 勾選的角色名稱與帳號名稱。
 	 */
-	private static function access_summary( string $mode, array $labels, bool $admins, bool $menu_only, bool $cascade = false ): string {
+	private static function access_summary( string $mode, array $labels, bool $admins, bool $menu_only, bool $cascade = false, bool $url_match = false ): string {
 		if ( 'any' === $mode ) {
 			return '不限';
 		}
@@ -2230,6 +2252,9 @@ class YSPermissionAdmin {
 		}
 		if ( $cascade ) {
 			$text .= '・含子選單';
+		}
+		if ( $url_match && ! $menu_only ) {
+			$text .= '・也擋帶參數的網址';
 		}
 		return $text;
 	}

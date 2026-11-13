@@ -42,10 +42,10 @@ class YSPermissionController {
 	private const MAX_TOP_COPIES = 100;
 
 	/** v1.7.0：sanitize_native_items() 認得的欄位（keep_unknown_fields() 用；其他欄位存檔時照已存的值保留）。 */
-	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade' ];
+	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade', 'url_match' ];
 
 	/** v1.7.0：sanitize_ys_cart_items() 認得的欄位。 */
-	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade' ];
+	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade', 'url_match' ];
 
 	/** v1.7.0：設定格式版本。1.7.0 起用設定頁存檔或匯入時寫進設定（1.6.0 以前沒有這個鍵＝第 1 版）。 */
 	public const SCHEMA_VERSION = 2;
@@ -198,7 +198,7 @@ class YSPermissionController {
 
 			// v1.7.0：設定裡指到這個站上沒有的帳號（僅限本人、指定帳號、使用者覆寫）：照樣匯入，回傳提示讓管理員檢查。
 			$warnings = self::unknown_user_warnings( $existing );
-			YSMenuConfigBridge::save_authoritative( self::stamp_schema( YSMenuRouter::strip_invalid_cascade( $existing ) ) );
+			YSMenuConfigBridge::save_authoritative( self::stamp_schema( YSMenuRouter::strip_invalid_url_match( YSMenuRouter::strip_invalid_cascade( $existing ) ) ) );
 		}
 
 		// 2. theme（原生選單樣式）
@@ -462,14 +462,16 @@ class YSPermissionController {
 			} else {
 				$sidebar = YSMenuRouter::sidebar_allows( $slug, true, $config, $uid );
 			}
-			$page  = YSMenuRouter::is_external_url( $slug ) ? '' : self::preview_page_of( $slug );
-			$out[] = [
+			$page   = YSMenuRouter::is_external_url( $slug ) ? '' : self::preview_page_of( $slug );
+			$params = '' === $page ? [] : self::preview_params_of( $slug );
+			$out[]  = [
 				'i'       => isset( $row['i'] ) && is_numeric( $row['i'] ) ? (int) $row['i'] : null,
 				'slug'    => $slug,
 				'parent'  => $parent,
 				'kind'    => $kind,
 				'sidebar' => null === $sidebar ? null : ( $can && $sidebar ),
-				'url'     => '' === $page ? null : ( $can && YSMenuRouter::url_allows( $page, $config, $uid ) ),
+				// v1.12.0：帶參數的連結（…?page=X&k=v）照「頁 X＋參數」算，跟守門一樣（含帶參數網址的子集規則）。
+				'url'     => '' === $page ? null : ( $can && ( [] === $params ? YSMenuRouter::url_allows( $page, $config, $uid ) : YSMenuRouter::url_allows_with_params( $page, $params, $config, $uid ) ) ),
 			];
 		}
 		return new \WP_REST_Response(
@@ -482,6 +484,26 @@ class YSPermissionController {
 			],
 			200
 		);
+	}
+
+	/**
+	 * v1.12.0：帶參數的選單代稱（<檔名>.php?page=X&k=v…）除了 page 以外的參數（試算照「頁 X＋參數」算，含帶參數網址的子集規則）；
+	 * 不是這種寫法回 []。
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function preview_params_of( string $slug ): array {
+		$slug = str_replace( '&amp;', '&', ltrim( trim( $slug ), './' ) );
+		if ( 1 !== preg_match( '/^[a-z0-9_\-]+\.php\?(.+)$/i', $slug, $m ) ) {
+			return [];
+		}
+		$args = [];
+		wp_parse_str( $m[1], $args );
+		if ( ! array_key_exists( 'page', $args ) ) {
+			return [];
+		}
+		unset( $args['page'] );
+		return $args;
 	}
 
 	/**
@@ -824,8 +846,9 @@ class YSPermissionController {
 			$existing = self::sync_self_only( $existing, $rows );
 		}
 
-		// v1.12.0：「底下的子選單也照這個設定」只留在有「誰看得到」的頂層列（YSMenuRouter::strip_invalid_cascade()）。
-		$existing = YSMenuRouter::strip_invalid_cascade( $existing );
+		// v1.12.0：「底下的子選單也照這個設定」只留在有「誰看得到」的頂層列（YSMenuRouter::strip_invalid_cascade()）；
+		// 「也擋帶這些參數的網址」只留在符合寫法、「誰看得到」是 block 的列（YSMenuRouter::strip_invalid_url_match()）。
+		$existing = YSMenuRouter::strip_invalid_url_match( YSMenuRouter::strip_invalid_cascade( $existing ) );
 
 		YSMenuConfigBridge::save_authoritative( self::stamp_schema( $existing ) );
 
@@ -1959,11 +1982,15 @@ class YSPermissionController {
 		// v1.12.0：勾了「底下的子選單也照這個設定」（access_cascade）的列照存 access、不折回 roles：串聯讀的是 access。
 		// 哪些列留得住這個欄位，存檔前由 YSMenuRouter::strip_invalid_cascade() 再過濾一次。
 		$cascade = null !== $access && true === ( $row['access_cascade'] ?? null );
+		// v1.12.0：勾了「也擋帶這些參數的網址」（url_match＝subset）也照存 access：子集規則讀的是 access。寫法用送來的原字串判斷
+		// （存檔清理會把 %xx 拿掉，清完的字串看不出來），存檔前 YSMenuRouter::strip_invalid_url_match() 再過濾一次。
+		$subset = null !== $access && 'subset' === ( $row['url_match'] ?? null )
+			&& is_string( $row['slug'] ?? null ) && null !== YSMenuRouter::subset_rule_parts( $row['slug'] );
 		if ( null !== $access ) {
 			$only_roles = 'deny' === $access['others'] && 'exempt' === $access['super_admin'] && 'block' === $access['scope']
 				&& [] !== $access['allow']['roles'] && [] === $access['allow']['users']
 				&& [] === $access['deny']['roles'] && [] === $access['deny']['users'];
-			if ( $only_roles && empty( $item['roles'] ) && ! $cascade ) {
+			if ( $only_roles && empty( $item['roles'] ) && ! $cascade && ! $subset ) {
 				$item['roles'] = $access['allow']['roles'];
 			} else {
 				$item['access'] = $access;
@@ -1971,6 +1998,9 @@ class YSPermissionController {
 		}
 		if ( $cascade ) {
 			$item['access_cascade'] = true;
+		}
+		if ( $subset ) {
+			$item['url_match'] = 'subset';
 		}
 		if ( '_blank' === ( $row['target'] ?? null ) ) {
 			$item['target'] = '_blank';

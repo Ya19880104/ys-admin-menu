@@ -2856,7 +2856,12 @@ class YSMenuRouter {
 
 		self::$moves_site = null;
 		$page             = self::current_guard_page();
-		if ( ! self::page_access_decision( $page, self::get_config(), get_current_user_id(), current_user_can( 'manage_network' ) || is_super_admin() ) ) {
+		// v1.12.0：這次請求的參數（帶參數網址的子集規則用；只用來挑要多套用哪幾條擋的規則，不寫資料）。
+		$request = [
+			'get'  => (array) wp_unslash( $_GET ), // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只決定要比對哪幾條規則。
+			'post' => (array) wp_unslash( $_POST ), // phpcs:ignore WordPress.Security.NonceVerification.Missing -- 同上。
+		];
+		if ( ! self::page_access_decision( $page, self::get_config(), get_current_user_id(), current_user_can( 'manage_network' ) || is_super_admin(), $request ) ) {
 			self::deny_access( $page );
 		}
 	}
@@ -3007,10 +3012,11 @@ class YSMenuRouter {
 	 *   4. Layer 1+2：user_overrides.items[] 該使用者的白名單（visible_slugs）。
 	 *   5. Layer 3：wp_native + ys_cart items[].hide=true 全域生效。
 	 *
-	 * @param string              $page 目前請求的頁面（current_admin_request_slug() 的結果）。
+	 * @param string              $page    目前請求的頁面（current_admin_request_slug() 的結果）。
 	 * @param array<string,mixed> $config
+	 * @param array<string,mixed> $request v1.12.0：這次請求的參數 [ 'get' => …, 'post' => … ]（帶參數網址的子集規則用；不帶就不看子集規則）。
 	 */
-	private static function page_access_decision( string $page, array $config, int $user_id, bool $is_super ): bool {
+	private static function page_access_decision( string $page, array $config, int $user_id, bool $is_super, array $request = [] ): bool {
 		if ( '' === $page ) {
 			return true;
 		}
@@ -3039,6 +3045,15 @@ class YSMenuRouter {
 		// v1.7.0：逐項目權限（access）在管理員放行之前判斷（列上選了「也套用到管理員」時管理員也擋）；只藏選單的列不擋網址。
 		if ( $user_id > 0 && self::access_denies( $page, $config, $user_id, true, null, $is_super ) ) {
 			return false;
+		}
+
+		// v1.12.0：帶參數網址的子集規則（subset_rows()）：這次請求的參數都對得上、而且那一列擋這個帳號就擋（跟 access 一樣在管理員放行之前）。
+		if ( $user_id > 0 && [] !== $request && ! self::is_own_page( $page ) ) {
+			$subset = self::subset_rows( $config );
+			if ( isset( $subset[ $page ] )
+				&& self::subset_denies( $subset[ $page ], (array) ( $request['get'] ?? [] ), (array) ( $request['post'] ?? [] ), $user_id, self::user_roles_of( $user_id ), $is_super ) ) {
+				return false;
+			}
 		}
 
 		if ( $is_super || $user_id <= 0 ) {
@@ -3760,6 +3775,182 @@ class YSMenuRouter {
 		return $config;
 	}
 
+	// ─────────────────────────────────────────────
+	// v1.12.0：帶參數網址的「子集」規則（列上的 url_match＝'subset'；做成選項）
+	//
+	//   - 只在 <檔名>.php?page=X&k=v… 這種列上有效（subset_rule_parts()）：直接開的網址是 X 那一頁、而且帶著這一列全部的參數
+	//     （其他參數不管）時，也照這一列的「誰看得到」擋（只看 block；管理員照那一列）。隱藏、角色、僅限本人照舊只管側欄連結。
+	//   - 請求的參數看 $_GET 與 $_POST，任一邊符合就算；值去掉前後空白後不分大小寫相同，或兩邊 sanitize_key()／sanitize_title()
+	//     後相同也算（外掛讀參數時常這樣清）；陣列不算。只會更嚴：參數只決定多套用哪一條擋的規則。
+	//   - 外掛用別的方式讀參數時可能對不上：要確實擋一頁，請擋整頁（不帶參數的列）。
+	// ─────────────────────────────────────────────
+
+	/** v1.12.0：子集規則的參數名、值只收不用編碼的字元（值另外收 .）。 */
+	private const SUBSET_NAME_RE  = '/^[A-Za-z0-9_\-]+$/';
+	private const SUBSET_VALUE_RE = '/^[A-Za-z0-9_\-.]+$/';
+
+	/**
+	 * v1.12.0：<檔名>.php?page=X&k=v… 的列能不能當子集規則：回 [ 'page' => X 的鍵, 'params' => [ k => v ] ]，不能回 null。
+	 * 要有 page、另外至少一個參數；參數名只有英數、_、-，值只有英數、_、-、.（不收 %xx、空值、陣列、重複的參數名）。
+	 *
+	 * @return array{page:string,params:array<string,string>}|null
+	 */
+	public static function subset_rule_parts( string $slug ): ?array {
+		$slug = str_replace( '&amp;', '&', trim( $slug ) );
+		if ( str_contains( $slug, '%' ) || 1 !== preg_match( '/^[a-z0-9_\-]+\.php\?(.+)$/i', $slug, $m ) ) {
+			return null;
+		}
+		$page   = '';
+		$params = [];
+		foreach ( explode( '&', $m[1] ) as $pair ) {
+			$kv = explode( '=', $pair, 2 );
+			if ( 2 !== count( $kv ) || 1 !== preg_match( self::SUBSET_NAME_RE, $kv[0] ) ) {
+				return null;
+			}
+			if ( 'page' === $kv[0] ) {
+				if ( '' !== $page || '' === $kv[1] ) {
+					return null;
+				}
+				$page = self::normalize_admin_slug( $kv[1] );
+				continue;
+			}
+			if ( isset( $params[ $kv[0] ] ) || 1 !== preg_match( self::SUBSET_VALUE_RE, $kv[1] ) ) {
+				return null;
+			}
+			$params[ $kv[0] ] = $kv[1];
+		}
+		return '' !== $page && [] !== $params ? [ 'page' => $page, 'params' => $params ] : null;
+	}
+
+	/**
+	 * v1.12.0：設定裡的子集規則：頁的鍵 => [ [ 'params' => [ k => v ], 'access' => 清過的 access ], … ]。
+	 * 只收勾了 url_match、寫法符合 subset_rule_parts()、access 是 block 的列（兩個分頁；複製項、自訂連結的代稱以 ./ 開頭，本來就不符合）。
+	 * 沒有這種列時回 []（不查，現有的站零成本）。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array<string,array<int,array{params:array<string,string>,access:array<string,mixed>}>>
+	 */
+	private static function subset_rows( array $config ): array {
+		$out = [];
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $item ) {
+				if ( ! is_array( $item ) || 'subset' !== ( $item['url_match'] ?? null ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
+					continue;
+				}
+				$parts  = self::subset_rule_parts( $item['slug'] );
+				$access = self::sanitize_access( $item['access'] ?? null );
+				if ( null === $parts || null === $access || 'block' !== $access['scope'] || self::is_own_page( $parts['page'] ) ) {
+					continue;
+				}
+				$out[ $parts['page'] ][] = [ 'params' => $parts['params'], 'access' => $access ];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.0：請求裡的一個值算不算子集規則的那個值（去掉前後空白後不分大小寫相同，或兩邊 sanitize_key()／sanitize_title() 後相同）。
+	 *
+	 * @param mixed $got
+	 */
+	private static function subset_value_matches( string $want, $got ): bool {
+		if ( ! is_scalar( $got ) ) {
+			return false;
+		}
+		$got = trim( (string) $got );
+		if ( 0 === strcasecmp( $got, $want ) ) {
+			return true;
+		}
+		$key = sanitize_key( $want );
+		if ( '' !== $key && sanitize_key( $got ) === $key ) {
+			return true;
+		}
+		$title = sanitize_title( $want );
+		return '' !== $title && sanitize_title( $got ) === $title;
+	}
+
+	/**
+	 * v1.12.0：這一頁的子集規則裡，有沒有參數都對得上、而且擋這個帳號的（直接網址；只看 block）。
+	 *
+	 * @param array<int,array{params:array<string,string>,access:array<string,mixed>}> $rules
+	 * @param array<string,mixed>                                                      $get
+	 * @param array<string,mixed>                                                      $post
+	 * @param array<int,string>                                                        $roles
+	 */
+	private static function subset_denies( array $rules, array $get, array $post, int $user_id, array $roles, bool $is_super ): bool {
+		foreach ( $rules as $rule ) {
+			$all = true;
+			foreach ( $rule['params'] as $name => $want ) {
+				if ( ! self::subset_value_matches( $want, $get[ $name ] ?? null ) && ! self::subset_value_matches( $want, $post[ $name ] ?? null ) ) {
+					$all = false;
+					break;
+				}
+			}
+			if ( $all && ! self::access_allows( $rule['access'], $user_id, $roles, $is_super ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * v1.12.0：側欄上帶參數的連結（<檔名>.php?page=X&…，移到主選單的也是這個寫法）：網址符合某條子集規則、而且擋這個帳號時，
+	 * 連結也藏。複製到主選單的連結不用另外看：原子選單藏了，複製項就不會出現（insert_top_level_copies()）。
+	 *
+	 * @param array<string,array<int,array{params:array<string,string>,access:array<string,mixed>}>> $subset subset_rows()
+	 * @param array<int,string>                                                                     $roles
+	 */
+	private static function subset_link_denies( array $subset, string $key, int $user_id, array $roles, bool $is_super ): bool {
+		$link = wp_specialchars_decode( $key );
+		if ( 1 !== preg_match( '/^[a-z0-9_\-]+\.php\?(.+)$/i', $link, $m ) ) {
+			return false;
+		}
+		$args = [];
+		wp_parse_str( $m[1], $args );
+		$page = is_string( $args['page'] ?? null ) ? self::normalize_admin_slug( trim( str_replace( '\\', '/', $args['page'] ), '/' ) ) : '';
+		return '' !== $page && isset( $subset[ $page ] ) && ! self::is_own_page( $page )
+			&& self::subset_denies( $subset[ $page ], $args, [], $user_id, $roles, $is_super );
+	}
+
+	/**
+	 * v1.12.0：某個帳號直接開「頁 X＋這些參數」進不進得去（守門的同一套判斷，含子集規則）。
+	 * 對外介面 YSAdminMenuApi::url_allows() 收到帶參數的寫法時、以某位使用者試算帶參數的列時用。
+	 *
+	 * @param array<string,mixed> $params 網址上的參數（page 以外的也可以帶，會被忽略）。
+	 * @param array<string,mixed> $config
+	 */
+	public static function url_allows_with_params( string $page, array $params, array $config, int $user_id ): bool {
+		return self::page_access_decision( self::normalize_admin_slug( $page ), $config, $user_id, is_super_admin( $user_id ) || user_can( $user_id, 'manage_network' ), [ 'get' => $params, 'post' => [] ] );
+	}
+
+	/**
+	 * v1.12.0：存檔前拿掉不該有的 url_match：只有寫法符合 subset_rule_parts()、「誰看得到」是 block 的列留著
+	 * （不限、只藏選單、複製項、自訂連結、沒有其他參數的列、本外掛自己的頁面都拿掉）。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array<string,mixed>
+	 */
+	public static function strip_invalid_url_match( array $config ): array {
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			if ( ! is_array( $config[ $tab ]['items'] ?? null ) ) {
+				continue;
+			}
+			foreach ( $config[ $tab ]['items'] as $i => $item ) {
+				if ( ! is_array( $item ) || ! array_key_exists( 'url_match', $item ) ) {
+					continue;
+				}
+				$access = self::sanitize_access( $item['access'] ?? null );
+				$parts  = is_string( $item['slug'] ?? null ) ? self::subset_rule_parts( $item['slug'] ) : null;
+				$ok     = 'subset' === $item['url_match'] && empty( $item['separator'] ) && null !== $parts && ! self::is_own_page( $parts['page'] )
+					&& null !== $access && 'block' === $access['scope'];
+				if ( ! $ok ) {
+					unset( $config[ $tab ]['items'][ $i ]['url_match'] );
+				}
+			}
+		}
+		return $config;
+	}
+
 	/** @return array<int,string> */
 	private static function user_roles_of( int $user_id ): array {
 		$user = $user_id > 0 ? get_userdata( $user_id ) : false;
@@ -3787,7 +3978,7 @@ class YSMenuRouter {
 		if ( [] === $index ) {
 			return false;
 		}
-		return self::index_denies( $index, $slug, $user_id, self::user_roles_of( $user_id ), $is_super ?? self::is_super_user( $user_id ), $for_url, $parent, self::cascade_context( $config ) );
+		return self::index_denies( $index, $slug, $user_id, self::user_roles_of( $user_id ), $is_super ?? self::is_super_user( $user_id ), $for_url, $parent, self::cascade_context( $config ), self::subset_rows( $config ) );
 	}
 
 	/**
@@ -3795,11 +3986,14 @@ class YSMenuRouter {
 	 * 就看它的上層：任何一個勾了串聯的上層擋這個帳號就擋（cascade_denies()）。側欄只藏選單的上層也算，直接網址只看 block，
 	 * 跟這一頁自己有這一列一樣。
 	 *
+	 * v1.12.0：側欄（$for_url＝false）上帶參數的連結，網址符合某條子集規則（$subset）、而且擋這個帳號時也藏。
+	 *
 	 * @param array<string, array<int, array<string,mixed>>> $index   access_rows()
 	 * @param array<int,string>                              $roles
 	 * @param array<string,mixed>|null                       $cascade cascade_context()
+	 * @param array<string,mixed>                            $subset  subset_rows()
 	 */
-	private static function index_denies( array $index, string $slug, int $user_id, array $roles, bool $is_super, bool $for_url, ?string $parent, ?array $cascade = null ): bool {
+	private static function index_denies( array $index, string $slug, int $user_id, array $roles, bool $is_super, bool $for_url, ?string $parent, ?array $cascade = null, array $subset = [] ): bool {
 		$key = self::slug_key( $slug );
 		if ( '' === $key || self::is_own_page( $key ) ) {
 			return false;
@@ -3819,8 +4013,11 @@ class YSMenuRouter {
 		if ( $for_url ) {
 			return false;
 		}
+		if ( [] !== $subset && self::subset_link_denies( $subset, $key, $user_id, $roles, $is_super ) ) {
+			return true;
+		}
 		$target = self::nav_target( $key, $parent );
-		return $target !== $key && self::index_denies( $index, $target, $user_id, $roles, $is_super, true, null, $cascade );
+		return $target !== $key && self::index_denies( $index, $target, $user_id, $roles, $is_super, true, null, $cascade, $subset );
 	}
 
 	/**
@@ -3839,10 +4036,11 @@ class YSMenuRouter {
 		}
 		$is_super = self::is_super_user( $user_id );
 		$cascade  = self::cascade_context( $config );
+		$subset   = self::subset_rows( $config );
 		if ( is_array( $menu ) ) {
 			foreach ( $menu as $position => $item ) {
 				if ( is_array( $item ) && '' !== (string) ( $item[2] ?? '' )
-					&& self::index_denies( $index, (string) $item[2], $user_id, $user_roles, $is_super, false, null, $cascade ) ) {
+					&& self::index_denies( $index, (string) $item[2], $user_id, $user_roles, $is_super, false, null, $cascade, $subset ) ) {
 					self::$access_hidden['top'][] = $item;
 					unset( $menu[ $position ] );
 				}
@@ -3855,12 +4053,12 @@ class YSMenuRouter {
 				}
 				foreach ( $rows as $idx => $sub ) {
 					if ( is_array( $sub ) && '' !== (string) ( $sub[2] ?? '' )
-						&& self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, false, (string) $parent, $cascade ) ) {
+						&& self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, false, (string) $parent, $cascade, $subset ) ) {
 						self::$access_hidden['sub'][ (string) $parent ][] = $sub;
 						// 只藏選單、而且就是目前這一頁：先留著。WordPress 在 admin_menu 之後靠這一列找回外掛頁（?page=）的上層，
 						// 拿掉的話 user_can_access_admin_page() 找不到 page hook，連照設定進得去的人都回 403。輸出側欄前才拿掉。
 						if ( self::copy_matches_request( (string) $sub[2] )
-							&& ! self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, true, (string) $parent, $cascade ) ) {
+							&& ! self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, true, (string) $parent, $cascade, $subset ) ) {
 							self::$deferred_rows[] = [ (string) $parent, (string) $sub[2] ];
 							continue;
 						}

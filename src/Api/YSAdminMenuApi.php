@@ -52,6 +52,8 @@ final class YSAdminMenuApi {
 	 *   - scope:block｜scope:menu_only：側欄、工具列與直接網址都擋，或只藏選單（網址照樣進得去）。
 	 *   - cascade（v1.12.0）：頂層列的 access_cascade＝true（列上的欄位，不在 access 裡）：沒有自己規則（access，或「只有這些角色」
 	 *     存成的 roles）的子選單跟著這一列判斷。
+	 *   - url_match:subset（v1.12.0）：<檔名>.php?page=X&k=v… 的列上 url_match＝'subset'（列上的欄位，不在 access 裡）：直接開 X 那一頁、
+	 *     而且帶著這一列全部的參數時，也照這一列的 access（block）擋。
 	 * 之後的版本加新的規則時，往後加，不改既有的字。
 	 */
 	public const ACCESS_FEATURES = [
@@ -66,6 +68,7 @@ final class YSAdminMenuApi {
 		'scope:block',
 		'scope:menu_only',
 		'cascade',
+		'url_match:subset',
 	];
 
 	private function __construct() {}
@@ -93,6 +96,8 @@ final class YSAdminMenuApi {
 	 * v1.11.0：先換成擋網址用的頁面寫法（guard_page_of()），所以這些寫法都可以：外掛頁的代稱 X、admin.php?page=X、
 	 * wp-admin 底下的檔名（可帶參數，例如 edit.php?post_type=X）、edit-tags.php?…（參數順序不拘；不帶 taxonomy 是標籤），前面帶網站網址、
 	 * /wp-admin/ 或 ./ 也可以，&amp; 先還原。空字串、帳號 0 或認不得的寫法一律回 false。
+	 * v1.12.0：admin.php?page=X&k=v… 這種帶參數的寫法，參數一起帶進判斷（帶參數網址的子集規則），跟本外掛擋網址一樣；
+	 * 1.11.0 只判斷 X。不帶參數的寫法結果不變。
 	 *
 	 * @param string $page    頁面的寫法（見上）。
 	 * @param int    $user_id 帳號 ID；0 或負數回 false。
@@ -100,14 +105,43 @@ final class YSAdminMenuApi {
 	 */
 	public static function url_allows( string $page, int $user_id ): bool {
 		try {
-			$page = self::guard_page_of( $page );
+			$params = self::request_params_of( $page );
+			$page   = self::guard_page_of( $page );
 			if ( '' === $page || $user_id <= 0 ) {
 				return false;
 			}
-			return YSMenuRouter::url_allows( $page, YSMenuRouter::get_config(), $user_id );
+			return [] === $params
+				? YSMenuRouter::url_allows( $page, YSMenuRouter::get_config(), $user_id )
+				: YSMenuRouter::url_allows_with_params( $page, $params, YSMenuRouter::get_config(), $user_id );
 		} catch ( \Throwable $e ) {
 			return false;
 		}
+	}
+
+	/**
+	 * v1.12.0：url_allows() 收到 <檔名>.php?page=X&k=v… 時，page 以外的參數（跟 guard_page_of() 同一套前處理）；不是這種寫法回 []。
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function request_params_of( string $page ): array {
+		$page = trim( function_exists( 'wp_specialchars_decode' ) ? (string) wp_specialchars_decode( $page ) : str_replace( '&amp;', '&', $page ) );
+		$page = (string) preg_replace( '#^https?://[^/?\#]*#i', '', $page );
+		$page = (string) preg_replace( '/#.*$/s', '', $page );
+		if ( 1 === preg_match( '#^(?:[^?]*/)?wp-admin/+(.*)$#is', $page, $m ) ) {
+			$page = $m[1];
+		}
+		$page  = (string) preg_replace( '#^/*(?:\./)?#', '', $page );
+		$parts = explode( '?', $page, 2 );
+		if ( 1 !== preg_match( '/^[a-z0-9_\-]+\.php$/i', $parts[0] ) || '' === ( $parts[1] ?? '' ) ) {
+			return [];
+		}
+		$args = [];
+		wp_parse_str( $parts[1], $args );
+		if ( ! array_key_exists( 'page', $args ) ) {
+			return [];
+		}
+		unset( $args['page'] );
+		return $args;
 	}
 
 	/**

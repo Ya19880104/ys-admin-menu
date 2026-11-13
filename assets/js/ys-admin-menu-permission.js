@@ -573,6 +573,10 @@
             if ( who.cascade ) {
                 item.access_cascade = true;
             }
+            // v1.12.0：帶參數的連結列勾了「也擋帶這些參數的網址」（伺服器只留在寫法符合、「誰看得到」是 block 的列）。
+            if ( who.urlMatch ) {
+                item.url_match = 'subset';
+            }
         }
         if ( newTabCb && newTabCb.checked ) {
             item.target = '_blank';
@@ -747,6 +751,10 @@
         };
         if ( item.access ) {
             out.access = item.access;
+        }
+        // v1.12.0：已移到主選單的帶參數連結勾了「也擋帶這些參數的網址」：跟 access 一樣兩邊都寫（主選單分頁那一列才不會在這裡存檔時被洗掉）。
+        if ( item.url_match ) {
+            out.url_match = item.url_match;
         }
         if ( item.target ) {
             out.target = item.target;
@@ -1028,7 +1036,8 @@
         // v1.7.0：「誰看得到」面板：模式、角色、也套用到管理員、只藏選單。
         var accessBox = cb.closest && cb.closest( '.ys-ec-access' );
         if ( accessBox && ( cb.classList.contains( 'ys-ec-role-cb' ) || cb.classList.contains( 'ys-ec-access-mode' )
-            || cb.classList.contains( 'ys-ec-access-admins' ) || cb.classList.contains( 'ys-ec-access-menu-only' ) || cb.classList.contains( 'ys-ec-access-cascade' ) ) ) {
+            || cb.classList.contains( 'ys-ec-access-admins' ) || cb.classList.contains( 'ys-ec-access-menu-only' ) || cb.classList.contains( 'ys-ec-access-cascade' )
+            || cb.classList.contains( 'ys-ec-access-url-match' ) ) ) {
             accessBox.setAttribute( 'data-touched', '1' );
             updateAccessSummary( accessBox );
             return;
@@ -1052,7 +1061,8 @@
     // 複製項、自訂連結的面板說明（與 PHP YSPermissionAdmin::LINK_ONLY_NOTE 相同）。
     var LINK_ONLY_NOTE = '這一列只管側欄上的這個連結；直接開網址照那一頁原本的設定。';
     // v1.12.0：「底下的子選單也照這個設定」（.ys-ec-access-cascade）只有 PHP 畫的頂層列面板有（access_picker_html()）；
-    // JS 新增的列（複製項、自訂連結）都不能串聯。
+    // JS 新增的列（複製項、自訂連結）都不能串聯。「也擋帶這些參數的網址」（.ys-ec-access-url-match）也一樣只有 PHP 畫的
+    // 帶參數連結列有。
 
     function parseJson( s ) {
         if ( ! s ) { return null; }
@@ -1069,7 +1079,8 @@
             } ).filter( function ( u ) { return u.id > 0; } ),
             admins:   !! ( box.querySelector( '.ys-ec-access-admins' ) || {} ).checked,
             menuOnly: !! ( box.querySelector( '.ys-ec-access-menu-only' ) || {} ).checked,
-            cascade:  !! ( box.querySelector( '.ys-ec-access-cascade' ) || {} ).checked
+            cascade:  !! ( box.querySelector( '.ys-ec-access-cascade' ) || {} ).checked,
+            urlMatch: !! ( box.querySelector( '.ys-ec-access-url-match' ) || {} ).checked
         };
     }
 
@@ -1086,15 +1097,15 @@
         if ( box.getAttribute( 'data-complex' ) === '1' && box.getAttribute( 'data-touched' ) !== '1' ) {
             var original = parseJson( box.getAttribute( 'data-access' ) );
             if ( original ) {
-                return { roles: [], access: original, cascade: s.cascade }; // 複合規則沒動過：原樣送回。
+                return { roles: [], access: original, cascade: s.cascade, urlMatch: s.urlMatch }; // 複合規則沒動過：原樣送回。
             }
         }
         if ( 'any' === s.mode ) {
             return { roles: [], access: null };
         }
         var ids = s.users.map( function ( u ) { return u.id; } );
-        // v1.12.0：勾了「底下的子選單也照這個設定」時照送 access（串聯讀的是 access），不折回 roles。
-        if ( 'only' === s.mode && s.roles.length && ! ids.length && ! s.admins && ! s.menuOnly && ! s.cascade ) {
+        // v1.12.0：勾了「底下的子選單也照這個設定」或「也擋帶這些參數的網址」時照送 access（兩個都讀 access），不折回 roles。
+        if ( 'only' === s.mode && s.roles.length && ! ids.length && ! s.admins && ! s.menuOnly && ! s.cascade && ! s.urlMatch ) {
             return { roles: s.roles, access: null };
         }
         var side = { roles: s.roles, users: ids };
@@ -1109,11 +1120,12 @@
                 super_admin: s.admins ? 'apply' : 'exempt',
                 scope:       s.menuOnly ? 'menu_only' : 'block'
             },
-            cascade: s.cascade
+            cascade:  s.cascade,
+            urlMatch: s.urlMatch && ! s.menuOnly // 只藏選單本來就不擋網址：不送。
         };
     }
 
-    function accessSummary( mode, labels, admins, menuOnly, cascade ) {
+    function accessSummary( mode, labels, admins, menuOnly, cascade, urlMatch ) {
         if ( 'any' === mode ) {
             return '不限';
         }
@@ -1133,6 +1145,9 @@
         if ( cascade ) {
             text += '・含子選單';
         }
+        if ( urlMatch && ! menuOnly ) {
+            text += '・也擋帶參數的網址';
+        }
         return text;
     }
 
@@ -1148,9 +1163,14 @@
         if ( cascadeCb ) {
             cascadeCb.disabled = 'any' === s.mode;
         }
+        // v1.12.0：選「不限」或勾了「只藏選單」時不能勾「也擋帶這些參數的網址」（存檔時也不送）。
+        var urlCb = box.querySelector( '.ys-ec-access-url-match' );
+        if ( urlCb ) {
+            urlCb.disabled = 'any' === s.mode || s.menuOnly;
+        }
         var sum = box.querySelector( '.ys-ec-roles__sum' );
         if ( sum ) {
-            sum.textContent = accessSummary( s.mode, labels, s.admins, s.menuOnly, s.cascade && 'any' !== s.mode );
+            sum.textContent = accessSummary( s.mode, labels, s.admins, s.menuOnly, s.cascade && 'any' !== s.mode, s.urlMatch && 'any' !== s.mode );
         }
     }
 
@@ -1368,22 +1388,46 @@
         var kids = childRows( tbody, row.getAttribute( 'data-slug' ) );
         var html = panelHtmlOf( row ).replace( /<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost ys-ec-access-apply-children">[^<]*<\/button>/, '' )
             // v1.12.0：「底下的子選單也照這個設定」只給頂層列，帶給子選單時拿掉（連同說明）。
-            .replace( /<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-cascade"[^>]*>[^<]*<\/label>(?:<p class="ys-ec-access__note">[^<]*<\/p>)?/, '' );
+            .replace( /<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-cascade"[^>]*>[^<]*<\/label>(?:<p class="ys-ec-access__note">[^<]*<\/p>)?/, '' )
+            // v1.12.0：「也擋帶這些參數的網址」列的是那一列自己的參數，不帶過去（子選單自己有的照留，見下面）。
+            .replace( /<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-url-match"[^>]*>[^<]*<\/label>(?:<p class="ys-ec-access__note">[^<]*<\/p>)?/, '' );
         kids.forEach( function ( kid ) {
             var group = kid.querySelector( '.role-cb-group' );
             if ( ! group || ! group.querySelector( '.ys-ec-access' ) ) { return; } // 本外掛自己的頁面只有角色，不套。
+            var keep = ownUrlMatchHtml( group );
             group.innerHTML = freshRadioNames( html );
             var box = group.querySelector( '.ys-ec-access' );
             if ( box ) {
                 box.setAttribute( 'data-touched', '1' );
                 box.removeAttribute( 'data-complex' );
-                updateAccessSummary( box ); // v1.12.0：摘要照這一列重算（上層的「含子選單」不帶過來）。
+                // v1.12.0：子選單自己的「也擋帶這些參數的網址」放回去（勾選照舊）。
+                var panel = box.querySelector( '.ys-ec-roles__panel' );
+                if ( keep && panel ) {
+                    panel.insertAdjacentHTML( 'beforeend', keep );
+                }
+                updateAccessSummary( box ); // v1.12.0：摘要照這一列重算（上層的「含子選單」不帶過來；自己的「也擋帶參數的網址」照算）。
             }
             flashRow( kid );
         } );
         source.open = false;
         markDirty();
         setStatus( document.getElementById( 'ys-ec-save-status' ), '已套用到 ' + kids.length + ' 個子選單；按「儲存設定」生效', '#0f766e', 5000 );
+    }
+
+    // v1.12.0：子選單自己的「也擋帶這些參數的網址」（勾選與說明，照現在的勾選）；沒有回空字串。
+    function ownUrlMatchHtml( group ) {
+        var cb = group.querySelector( '.ys-ec-access-url-match' );
+        var label = cb ? cb.closest( 'label' ) : null;
+        if ( ! label ) {
+            return '';
+        }
+        if ( cb.checked ) {
+            cb.setAttribute( 'checked', 'checked' );
+        } else {
+            cb.removeAttribute( 'checked' );
+        }
+        var note = label.nextElementSibling;
+        return label.outerHTML + ( note && note.classList.contains( 'ys-ec-access__note' ) ? note.outerHTML : '' );
     }
 
     // 「顯示在」下拉選單：第一次打開時才填入全部頂層選單（每一列都放完整清單太大）。
