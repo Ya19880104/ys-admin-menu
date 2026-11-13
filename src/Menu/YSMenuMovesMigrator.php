@@ -79,6 +79,12 @@ final class YSMenuMovesMigrator {
 	/** v1.12.0：啟用本外掛時要不要出後台提醒（filter，預設 true；回 false＝這次啟用不出提醒，見 begin_activation()）。 */
 	public const ACTIVATION_NOTICES_FILTER = 'ys_admin_menu_activation_notices';
 
+	/**
+	 * v1.12.0：合併匯入與還原寫成的次數（整數，autoload no；YSMenuConfigMerger 寫成之後加一，只增不減，不跟遷移紀錄一起輪替）。
+	 * page_token() 把它算進去：合併或還原之前就開著的設定頁存檔時回 409。沒合併過的站沒有這個 option。
+	 */
+	public const IMPORT_SEQ_OPTION = 'ys_admin_menu_import_seq';
+
 	/** 紀錄最多留幾輪、每輪最多幾筆（防止異常資料塞爆 option）。 */
 	private const MAX_RUNS    = 10;
 	private const MAX_ENTRIES = 300;
@@ -346,20 +352,41 @@ final class YSMenuMovesMigrator {
 	 * 在遷移之前打開的：照舊分組畫的表格存回去，會把搬好的設定寫回舊分組，所以不存。沒有標記（沒有 Core moves 的站）
 	 * 回空字串，兩邊都是空字串就照常存。
 	 *
+	 * v1.12.0：合併匯入、還原寫成的次數（IMPORT_SEQ_OPTION）也算進去：開頁之後有合併或還原，存檔時一樣回 409、請重新整理。
+	 * 沒合併過的站（沒有這個 option）結果跟 1.11.0 一樣。
+	 *
 	 * @param bool $fresh true＝先清掉這個請求的 option 快取再讀（存檔時比對用：這個請求開始之後才完成的遷移也看得到）。
 	 */
 	public static function page_token( bool $fresh = false ): string {
 		if ( $fresh ) {
 			wp_cache_delete( self::MARKER_OPTION, 'options' );
+			wp_cache_delete( self::IMPORT_SEQ_OPTION, 'options' );
 			wp_cache_delete( 'notoptions', 'options' );
 			wp_cache_delete( 'alloptions', 'options' );
 		}
-		$raw = get_option( self::MARKER_OPTION, null );
-		$m   = self::read_marker( $raw );
-		if ( ! is_array( $raw ) || '' === $m['version'] ) {
-			return ''; // 還沒遷移過（只有 notice 的標記也算）
-		}
-		return hash( 'sha256', implode( "\n", [ $m['version'], $m['sha256'], $m['rules'], implode( ',', $m['applied'] ) ] ) );
+		$raw   = get_option( self::MARKER_OPTION, null );
+		$m     = self::read_marker( $raw );
+		$moves = ! is_array( $raw ) || '' === $m['version']
+			? '' // 還沒遷移過（只有 notice 的標記也算）
+			: hash( 'sha256', implode( "\n", [ $m['version'], $m['sha256'], $m['rules'], implode( ',', $m['applied'] ) ] ) );
+		$seq   = self::import_seq();
+		return 0 === $seq ? $moves : hash( 'sha256', $moves . "\nimport:" . $seq );
+	}
+
+	/**
+	 * v1.12.0：合併匯入、還原寫成的次數（沒有或讀不懂是 0）。
+	 */
+	public static function import_seq(): int {
+		$value = get_option( self::IMPORT_SEQ_OPTION, 0 );
+		return is_numeric( $value ) ? max( 0, (int) $value ) : 0;
+	}
+
+	/**
+	 * v1.12.0：合併匯入、還原寫成之後加一（YSMenuConfigMerger 呼叫；設定頁存檔不加）。
+	 */
+	public static function bump_import_seq(): void {
+		wp_cache_delete( self::IMPORT_SEQ_OPTION, 'options' );
+		update_option( self::IMPORT_SEQ_OPTION, self::import_seq() + 1, false );
 	}
 
 	/**
@@ -1386,56 +1413,156 @@ final class YSMenuMovesMigrator {
 	 * 要照樣藏：把上層的 access 改成「只藏選單」帶給子選單（子選單的網址原本就不受上層的 access 影響，不會變嚴）。
 	 * 上層有好幾列不同的 access 時帶第一列。RULES_VERSION 不動：1.7.0 以前沒有 access，已套用的搬家照舊跳過。
 	 *
+	 * v1.12.0：上層的移轉來的限制（access_also，每一列的都收、重複的只留一條）也一樣藏著子選單，同樣改成「只藏選單」帶過去
+	 * （旗標不帶：子選單列不能串聯，帶參數的寫法看的是上層自己的網址）。
+	 *
 	 * @param array<string,mixed> $config
-	 * @return array<string,mixed>|null
+	 * @return array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null 都沒有時回 null。
 	 */
 	private static function parent_access( array $config, string $from ): ?array {
-		$key = YSMenuRouter::slug_key( $from );
+		$key    = YSMenuRouter::slug_key( $from );
+		$access = null;
+		$also   = [];
+		$seen   = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $section ) {
 			foreach ( self::list_section( $config, $section ) as $row ) {
 				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || YSMenuRouter::slug_key( $row['slug'] ) !== $key ) {
 					continue;
 				}
-				$access = YSMenuRouter::sanitize_access( $row['access'] ?? null );
-				if ( null !== $access ) {
-					$access['scope'] = 'menu_only';
-					return $access;
+				$own = YSMenuRouter::sanitize_access( $row['access'] ?? null );
+				if ( null === $access && null !== $own ) {
+					$own['scope'] = 'menu_only';
+					$access       = $own;
+				}
+				foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+					$entry['access']['scope'] = 'menu_only';
+					$carried                  = [ 'access' => $entry['access'], 'source' => $entry['source'], 'at' => $entry['at'] ];
+					$k                        = YSMenuRouter::access_also_key( $carried );
+					if ( ! isset( $seen[ $k ] ) ) {
+						$seen[ $k ] = true;
+						$also[]     = $carried;
+					}
 				}
 			}
 		}
-		return null;
+		return null === $access && [] === $also ? null : [ 'access' => $access, 'also' => $also ];
 	}
 
 	/**
 	 * v1.7.0：子選單（兩個分頁）都沒有 access 時，把 parent_access() 寫到它在全部選單分頁的每一列（只加不減）。回傳有沒有寫。
 	 *
-	 * @param array<int,mixed>         $items
-	 * @param array<int,mixed>         $native
-	 * @param array<string,mixed>|null $access
+	 * v1.12.0：子選單的 access_also 不算它自己的 access（只有 access_also 的子選單照樣帶上層的 access）。上層的 access_also 每一條
+	 * 不管子選單自己有沒有 access 都加進子選單每一列的 access_also（也要過；同一條已經在就不重複；一列已有 ACCESS_ALSO_MAX 條時
+	 * 那一列不再加，原有的照留）。
+	 *
+	 * @param array<int,mixed>                                                                  $items
+	 * @param array<int,mixed>                                                                  $native
+	 * @param array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null $carry parent_access()
 	 */
-	private static function carry_access( array &$items, array $native, string $slug, ?array $access ): bool {
-		if ( null === $access ) {
+	private static function carry_access( array &$items, array $native, string $slug, ?array $carry ): bool {
+		if ( null === $carry ) {
 			return false;
 		}
 		$key  = YSMenuRouter::slug_key( $slug );
 		$rows = [];
+		$own  = false;
 		foreach ( [ $items, $native ] as $n => $list ) {
 			foreach ( $list as $i => $row ) {
 				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || YSMenuRouter::slug_key( $row['slug'] ) !== $key ) {
 					continue;
 				}
 				if ( null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
-					return false; // 子選單自己有 access：不動。
+					$own = true; // 子選單自己有 access：上層的 access 不帶（子選單照自己的）。
 				}
 				if ( 0 === $n ) {
 					$rows[] = $i;
 				}
 			}
 		}
+		$wrote = false;
 		foreach ( $rows as $i ) {
-			$items[ $i ]['access'] = $access;
+			if ( ! $own && null !== $carry['access'] ) {
+				$items[ $i ]['access'] = $carry['access'];
+				$wrote                 = true;
+			}
+			if ( [] !== $carry['also'] ) {
+				$merged = self::append_access_also( YSMenuRouter::access_also_entries( $items[ $i ]['access_also'] ?? null ), $carry['also'] );
+				if ( $merged[1] ) {
+					$items[ $i ]['access_also'] = $merged[0];
+					$wrote                      = true;
+				}
+			}
 		}
-		return [] !== $rows;
+		return $wrote;
+	}
+
+	/**
+	 * v1.12.0：把幾條 access_also 加到一列原有的後面：同一條（YSMenuRouter::access_also_key()）已經在就不加；加滿
+	 * YSMenuRouter::ACCESS_ALSO_MAX 條就停（原有的一條都不拿掉）。回傳 [ 新的清單, 有沒有加 ]。
+	 *
+	 * @param array<int,array<string,mixed>> $have
+	 * @param array<int,array<string,mixed>> $add
+	 * @return array{0:array<int,array<string,mixed>>,1:bool}
+	 */
+	private static function append_access_also( array $have, array $add ): array {
+		$keys = [];
+		foreach ( $have as $entry ) {
+			$keys[ YSMenuRouter::access_also_key( $entry ) ] = true;
+		}
+		$added = false;
+		foreach ( $add as $entry ) {
+			$k = YSMenuRouter::access_also_key( $entry );
+			if ( isset( $keys[ $k ] ) || count( $have ) >= YSMenuRouter::ACCESS_ALSO_MAX ) {
+				continue;
+			}
+			$keys[ $k ] = true;
+			$have[]     = $entry;
+			$added      = true;
+		}
+		return [ $have, $added ];
+	}
+
+	/**
+	 * v1.12.0：同一頁的幾列併成 $row 一列時（merge_rows()、convert_top()），被併掉的列的 access 與 access_also 不丟：
+	 * $row 沒有自己的 access 時取第一個有的；其他列自己的 access 改放進 access_also（也要過；來源記 moves）；各列的 access_also
+	 * 照加（重複的只留一條，加滿 ACCESS_ALSO_MAX 條就停）。只會更嚴：同一頁的規則本來就照鍵一起生效。
+	 *
+	 * @param array<string,mixed>            $row
+	 * @param array<int,array<string,mixed>> $others 被併掉的列。
+	 * @return array<string,mixed>
+	 */
+	private static function keep_rules_of( array $row, array $others ): array {
+		$own  = YSMenuRouter::sanitize_access( $row['access'] ?? null );
+		$also = YSMenuRouter::access_also_entries( $row['access_also'] ?? null );
+		$add  = [];
+		foreach ( $others as $other ) {
+			$access = YSMenuRouter::sanitize_access( $other['access'] ?? null );
+			if ( null !== $access ) {
+				if ( null === $own ) {
+					$own           = $access;
+					$row['access'] = $access;
+					if ( 'subset' === ( $other['url_match'] ?? null ) ) {
+						$row['url_match'] = 'subset';
+					}
+				} else {
+					$entry = [ 'access' => $access, 'source' => 'moves', 'at' => 0 ];
+					if ( 'subset' === ( $other['url_match'] ?? null ) ) {
+						$entry['url_match'] = 'subset';
+					}
+					$add[] = $entry;
+				}
+			}
+			foreach ( YSMenuRouter::access_also_entries( $other['access_also'] ?? null ) as $entry ) {
+				$add[] = $entry;
+			}
+		}
+		if ( [] !== $add ) {
+			$merged = self::append_access_also( $also, $add );
+			if ( $merged[1] ) {
+				$row['access_also'] = $merged[0];
+			}
+		}
+		return $row;
 	}
 
 	/**
@@ -1639,7 +1766,8 @@ final class YSMenuMovesMigrator {
 			$row['roles'] = $rules['roles'];
 		}
 		$row['self_only_uid'] = $rules['last'];
-		return $row;
+		// v1.12.0：$other 的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）。
+		return self::keep_rules_of( $row, [ $other ] );
 	}
 
 	/**
@@ -1734,6 +1862,8 @@ final class YSMenuMovesMigrator {
 		$row['promote_to_top'] = $promote;
 		[ $row ]               = self::apply_merged( $row, $merged );
 		$row['self_only_uid']  = $rules['last'];
+		// v1.12.0：併掉的列的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）。
+		$row = self::keep_rules_of( $row, array_map( static fn( $i ) => $items[ $i ], array_values( array_diff( $all, [ $base ] ) ) ) );
 
 		$prev_order = null;
 		foreach ( array_merge( $tops, $selfs ) as $i ) {

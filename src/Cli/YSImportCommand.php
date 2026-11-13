@@ -24,6 +24,9 @@ defined( 'ABSPATH' ) || exit;
  */
 final class YSImportCommand {
 
+	/** merge 讀的 JSON 檔最大幾個位元組（5 MB）。 */
+	public const MAX_FILE_BYTES = 5242880;
+
 	/**
 	 * 把 JSON 檔裡的規則併進本外掛的設定（只會變嚴）。檔案格式跟 YSAdminMenuApi::merge_import() 的 $incoming 相同：
 	 * { "wp_native": { "items": [ … ] }, "ys_cart": { "items": [ … ] } }。
@@ -31,7 +34,7 @@ final class YSImportCommand {
 	 * ## OPTIONS
 	 *
 	 * <file>
-	 * : JSON 檔的路徑。
+	 * : JSON 檔的路徑（本機檔案，最大 5 MB；php://、phar:// 這類 scheme:// 寫法不收）。
 	 *
 	 * [--dry-run]
 	 * : 只算結果，不寫入、不備份、不記事件。
@@ -65,10 +68,22 @@ final class YSImportCommand {
 	 */
 	public function merge( $args, $assoc_args ): void {
 		$file = (string) ( $args[0] ?? '' );
-		if ( '' === $file || ! is_readable( $file ) ) {
-			\WP_CLI::error( '讀不到檔案：' . $file );
+		// 只收本機檔案：scheme:// 開頭（php://、phar://、http:// 等 stream wrapper）與 data: 不收，在 is_readable() 之前就擋。
+		if ( 1 === preg_match( '#^[a-z][a-z0-9+.\-]+://#i', $file ) || 1 === preg_match( '#^data:#i', $file ) ) {
+			\WP_CLI::error( '只收本機檔案的路徑：' . self::clean( $file ) );
 		}
-		$incoming = json_decode( (string) file_get_contents( $file ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- 本機檔案。
+		if ( '' === $file || ! is_readable( $file ) || ! is_file( $file ) ) {
+			\WP_CLI::error( '讀不到檔案：' . self::clean( $file ) );
+		}
+		$size = filesize( $file );
+		if ( false === $size || $size > self::MAX_FILE_BYTES ) {
+			\WP_CLI::error( '檔案太大（最多 ' . self::MAX_FILE_BYTES . ' 位元組）：' . self::clean( $file ) );
+		}
+		$json = file_get_contents( $file, false, null, 0, self::MAX_FILE_BYTES + 1 ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- 本機檔案。
+		if ( false === $json || strlen( $json ) > self::MAX_FILE_BYTES ) {
+			\WP_CLI::error( '檔案太大或讀不出來：' . self::clean( $file ) );
+		}
+		$incoming = json_decode( $json, true );
 		if ( ! is_array( $incoming ) ) {
 			\WP_CLI::error( '檔案不是 JSON 物件' );
 		}
@@ -150,6 +165,10 @@ final class YSImportCommand {
 			\WP_CLI::error( '還原會把設定換回備份那時候的樣子（之後併進來與設定頁改過的都會不見）；確定的話加 --yes' );
 		}
 		$result = YSMenuConfigMerger::restore( $n );
+		if ( 'unchanged' === $result['result'] ) {
+			\WP_CLI::success( sprintf( '現在的設定跟第 %d 份備份一樣，什麼都沒寫。', $n ) );
+			return;
+		}
 		if ( 'saved' !== $result['result'] ) {
 			\WP_CLI::error( sprintf( '沒有還原（%s）：%s', $result['result'], (string) ( $result['error'] ?? '' ) ) );
 		}
@@ -172,13 +191,16 @@ final class YSImportCommand {
 		}
 		$rows = [];
 		foreach ( $result['rows'] as $row ) {
+			// slug 等字串來自檔案：印出前拿掉控制字元（終端機的控制序列）。
 			$rows[] = [
 				'tab'    => $row['tab'],
-				'slug'   => $row['slug'],
+				'slug'   => self::clean( (string) $row['slug'] ) . ( '' !== (string) ( $row['parent_slug'] ?? '' ) ? '（上層 ' . self::clean( (string) $row['parent_slug'] ) . '）' : '' ),
 				'level'  => $row['level'],
 				'result' => $row['result'] . ( '' !== $row['reason'] ? ':' . $row['reason'] : '' ) . ( $row['kept_existing'] ? '（原本的照留）' : '' ),
 				'note'   => implode( '、', array_merge(
+					'' === (string) ( $row['stored_in'] ?? '' ) ? [] : [ '放進 ' . $row['stored_in'] ],
 					[] === $row['dropped'] ? [] : [ '拿掉 ' . implode( '、', $row['dropped'] ) ],
+					empty( $row['kept_core_rule'] ) ? [] : [ 'Core 的規則照留' ],
 					empty( $row['unknown_users'] ) ? [] : [ '站上沒有的帳號 ' . implode( '、', $row['unknown_users'] ) ]
 				) ),
 			];
@@ -201,5 +223,16 @@ final class YSImportCommand {
 			\WP_CLI::error( $summary . ( isset( $result['error'] ) ? '（' . $result['error'] . '）' : '' ) );
 		}
 		\WP_CLI::success( $summary );
+	}
+
+	/**
+	 * 印到終端機之前拿掉控制字元（C0、C1、DEL）與雙向文字控制字元，最長 300 字（跟其他 WP-CLI 指令同一個做法）。
+	 */
+	private static function clean( string $value, int $max = 300 ): string {
+		if ( 1 !== preg_match( '//u', $value ) ) {
+			$value = function_exists( 'mb_scrub' ) ? (string) mb_scrub( $value, 'UTF-8' ) : (string) preg_replace( '/[\x80-\xFF]/', '', $value );
+		}
+		$value = (string) preg_replace( '/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $value );
+		return function_exists( 'mb_substr' ) ? mb_substr( $value, 0, $max ) : substr( $value, 0, $max );
 	}
 }

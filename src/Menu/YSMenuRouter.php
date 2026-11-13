@@ -237,15 +237,30 @@ class YSMenuRouter {
 	 * @return array<string, mixed>
 	 */
 	public static function get_config(): array {
-		$raw = get_option( self::OPTION_KEY, [] );
-		if ( is_string( $raw ) ) {
-			$decoded = json_decode( $raw, true );
-			$raw     = is_array( $decoded ) ? $decoded : [];
+		return self::decode_config( get_option( self::OPTION_KEY, [] ) ) ?? [];
+	}
+
+	/**
+	 * v1.12.0：設定 option 的值解成陣列。get_config()、YSMenuConfigBridge、YSMenuConfigMerger（合併與還原）都用這一套：
+	 *   - 陣列照用；字串是舊站存的 JSON，解開；空字串（只有空白也算）是沒有設定（空陣列）。
+	 *   - 解不出陣列的（壞掉的 JSON、數字、false 等其他型別）回 null：執行時當成沒有規則；合併與還原不寫（回 failed、invalid），
+	 *     不會把它當成空的設定蓋掉。
+	 *
+	 * @param mixed $value get_option() 讀到的值，或資料庫原值 maybe_unserialize() 之後的值。
+	 * @return array<string,mixed>|null
+	 */
+	public static function decode_config( $value ): ?array {
+		if ( is_array( $value ) ) {
+			return $value;
 		}
-		if ( ! is_array( $raw ) ) {
-			$raw = [];
+		if ( ! is_string( $value ) ) {
+			return null;
 		}
-		return $raw;
+		if ( '' === trim( $value ) ) {
+			return [];
+		}
+		$decoded = json_decode( $value, true );
+		return is_array( $decoded ) ? $decoded : null;
 	}
 
 	/**
@@ -991,9 +1006,8 @@ class YSMenuRouter {
 			if ( $own_uid > 0 && $own_uid !== $user_id ) {
 				continue;
 			}
-			// v1.7.0：複製項自己的 access（管理員只在「也套用到管理員」或帳號被指定時擋）。
-			$own_access = self::sanitize_access( $own['access'] ?? null );
-			if ( null !== $own_access && ! self::access_allows( $own_access, $user_id, $user_roles, self::is_super_user( $user_id ) ) ) {
+			// v1.7.0：複製項自己的 access（管理員只在「也套用到管理員」或帳號被指定時擋）。v1.12.0：access_also 每一條也要過。
+			if ( self::row_denies_link( $own, $user_id, $user_roles ) ) {
 				continue;
 			}
 			if ( ! $is_super ) {
@@ -2023,9 +2037,8 @@ class YSMenuRouter {
 		if ( $own_uid > 0 && $own_uid !== $user_id ) {
 			return false;
 		}
-		// v1.7.0：複製項自己的 access（跟 insert_top_level_copies() 一樣）。
-		$own_access = self::sanitize_access( $own['access'] ?? null );
-		if ( null !== $own_access && ! self::access_allows( $own_access, $user_id, self::user_roles_of( $user_id ), self::is_super_user( $user_id ) ) ) {
+		// v1.7.0：複製項自己的 access（跟 insert_top_level_copies() 一樣）。v1.12.0：access_also 每一條也要過。
+		if ( self::row_denies_link( $own, $user_id, self::user_roles_of( $user_id ) ) ) {
 			return false;
 		}
 		if ( is_super_admin( $user_id ) ) {
@@ -2682,10 +2695,11 @@ class YSMenuRouter {
 		if ( $bound > 0 && $bound !== $user_id ) {
 			return true;
 		}
-		// v1.7.0：那一列的 access。
-		$access = self::sanitize_access( $row['access'] ?? null );
-		if ( null !== $access && ! self::access_allows( $access, $user_id, $user_roles, $is_super ) ) {
-			return true;
+		// v1.7.0：那一列的 access。v1.12.0：那一列的 access_also 每一條也要過（row_accesses()）。
+		foreach ( self::row_accesses( $row ) as $access ) {
+			if ( ! self::access_allows( $access, $user_id, $user_roles, $is_super ) ) {
+				return true;
+			}
 		}
 		if ( $is_super ) {
 			return false;
@@ -3508,6 +3522,53 @@ class YSMenuRouter {
 	}
 
 	/**
+	 * v1.12.0：複製項（主選單分頁 ./ 那一列）的 access 與 access_also 有沒有一條擋這個帳號（側欄上那個連結；只藏選單也算）。
+	 *
+	 * @param array<string,mixed> $row
+	 * @param array<int,string>   $user_roles
+	 */
+	private static function row_denies_link( array $row, int $user_id, array $user_roles ): bool {
+		$accesses = self::row_accesses( $row );
+		if ( [] === $accesses ) {
+			return false;
+		}
+		$is_super = self::is_super_user( $user_id );
+		foreach ( $accesses as $access ) {
+			if ( ! self::access_allows( $access, $user_id, $user_roles, $is_super ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * v1.12.0：一條規則的比對鍵：access（sanitize_access() 清過的；名單不看順序）加上兩個旗標。鍵相同＝同一條規則（不看 source、at）。
+	 * 合併匯入判斷「已經在了」、設定頁存檔與選單搬家併列時去掉重複的 access_also，都用這一個。
+	 *
+	 * @param array<string,mixed> $access
+	 */
+	public static function access_rule_key( array $access, bool $cascade = false, bool $url_match = false ): string {
+		$access = self::sanitize_access( $access ) ?? [];
+		foreach ( [ 'allow', 'deny' ] as $side ) {
+			foreach ( [ 'roles', 'users' ] as $list ) {
+				if ( isset( $access[ $side ][ $list ] ) ) {
+					sort( $access[ $side ][ $list ] );
+				}
+			}
+		}
+		return serialize( [ $access, $cascade, $url_match ] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- 只當比對鍵，不存、不反序列化。
+	}
+
+	/**
+	 * v1.12.0：access_also 的一條的比對鍵（access_rule_key()，旗標照那一條自己的）。
+	 *
+	 * @param array<string,mixed> $entry access_also_entries() 清過的一條。
+	 */
+	public static function access_also_key( array $entry ): string {
+		return self::access_rule_key( (array) ( $entry['access'] ?? [] ), ! empty( $entry['cascade'] ), 'subset' === ( $entry['url_match'] ?? null ) );
+	}
+
+	/**
 	 * v1.7.0：access（sanitize_access() 清過的）放不放行這個帳號。
 	 *
 	 * @param array<string,mixed> $access
@@ -3547,20 +3608,22 @@ class YSMenuRouter {
 	 * 主選單分頁替「已移到主選單」的項目存的列（slug＝promoted_menu_url()）另外收在那一頁的鍵底下：直接開網址看的是那一頁
 	 * （admin.php?page=x 的 x），不收的話在主選單分頁設的「誰看得到」只藏側欄、擋不了網址。
 	 *
+	 * v1.12.0：access_also 的每一條也收進同一個鍵（任何一條擋就擋）。$own_only＝true 時只收列自己的 access（不收 access_also）：
+	 * 「這一頁自己有沒有規則」看這一份（cascade_context() 的 own_access）；移轉來的限制不算自己的規則，串聯照舊看上層、兩邊都要過。
+	 *
 	 * @param array<string,mixed> $config
 	 * @return array<string, array<int, array<string,mixed>>>
 	 */
-	private static function access_rows( array $config ): array {
+	private static function access_rows( array $config, bool $own_only = false ): array {
 		$out       = [];
 		$copy_keys = null;
 		$promoted  = null; // 移到主選單的頂層連結的鍵 => 那一頁的鍵
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( (array) ( $config[ $tab ]['items'] ?? [] ) as $item ) {
-				if ( ! is_array( $item ) || ( ! isset( $item['access'] ) && ! isset( $item['access_also'] ) ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
+				if ( ! is_array( $item ) || ( ! isset( $item['access'] ) && ( $own_only || ! isset( $item['access_also'] ) ) ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
 					continue;
 				}
-				// v1.12.0：access_also 的每一條也收進同一個鍵（任何一條擋就擋；子頁有 access_also 也算自己有規則）。
-				$accesses = self::row_accesses( $item );
+				$accesses = $own_only ? array_values( array_filter( [ self::sanitize_access( $item['access'] ?? null ) ] ) ) : self::row_accesses( $item );
 				$key      = self::slug_key( $item['slug'] );
 				if ( [] === $accesses || '' === $key ) {
 					continue;
@@ -3616,6 +3679,8 @@ class YSMenuRouter {
 	//     沒有自己規則的子頁，側欄與直接網址都照上層的 access 判斷（index_denies() → cascade_denies()）。
 	//   - 子頁自己有規則（access 列，或「只有這些角色」折回的舊 roles）就只看自己的；本外掛自己的頁面不跟著擋，也不當串聯的上層。
 	//     子頁的隱藏、僅限本人不算自己的規則（照舊疊在上面）。
+	//   - 子頁的移轉來的限制（access_also，YSAdminMenuApi::merge_import() 併進來的）也不算自己的規則：串聯照舊看上層，
+	//     上層與 access_also 兩邊都要過（只會更嚴）。
 	//   - 只看直接上層；原本的上層與現在顯示的上層都算（page_parent_keys()），只會更嚴。
 	// ─────────────────────────────────────────────
 
@@ -3641,9 +3706,11 @@ class YSMenuRouter {
 	 *   - promoted：已移到主選單的頂層連結的鍵 => 那一頁的鍵（promoted_page_keys()）。
 	 *   - own：有自己的舊 roles 規則（「只有這些角色」折回的存法）的列的鍵 => true（rule_rows()，跟 passes_item_rules() 讀的同一份）：
 	 *     這種子頁跟有 access 列的一樣算「自己有規則」，不再看上層。
+	 *   - own_access：列上自己有 access 的頁的鍵 => true（access_rows( $config, true )：跟 access_rows() 同一套收法，已移到主選單的
+	 *     連結也對到那一頁的鍵；access_also 不算）。
 	 *
 	 * @param array<string,mixed> $config
-	 * @return array{rows:array<string,array<int,array<string,mixed>>>,parents:array<string,array<string,bool>>,promoted:array<string,string>,own:array<string,bool>}|null
+	 * @return array{rows:array<string,array<int,array<string,mixed>>>,parents:array<string,array<string,bool>>,promoted:array<string,string>,own:array<string,bool>,own_access:array<string,bool>}|null
 	 */
 	private static function cascade_context( array $config ): ?array {
 		$rows = [];
@@ -3694,7 +3761,13 @@ class YSMenuRouter {
 				}
 			}
 		}
-		return [ 'rows' => $rows, 'parents' => $parents, 'promoted' => self::promoted_page_keys( $config ), 'own' => $own ];
+		return [
+			'rows'       => $rows,
+			'parents'    => $parents,
+			'promoted'   => self::promoted_page_keys( $config ),
+			'own'        => $own,
+			'own_access' => array_fill_keys( array_keys( self::access_rows( $config, true ) ), true ),
+		];
 	}
 
 	/**
@@ -3879,7 +3952,8 @@ class YSMenuRouter {
 	//   - 只在 <檔名>.php?page=X&k=v… 這種列上有效（subset_rule_parts()）：直接開的網址是 X 那一頁、而且帶著這一列全部的參數
 	//     （其他參數不管）時，也照這一列的「誰看得到」擋（只看 block；管理員照那一列）。隱藏、角色、僅限本人照舊只管側欄連結。
 	//   - 請求的參數看 $_GET 與 $_POST，任一邊符合就算；值去掉前後空白後不分大小寫相同，或兩邊 sanitize_key()／sanitize_title()
-	//     後相同也算（外掛讀參數時常這樣清）；陣列不算。只會更嚴：參數只決定多套用哪一條擋的規則。
+	//     後相同也算（外掛讀參數時常這樣清）；規則的值全是數字時，請求的值轉成整數後相同也算（absint()、(int)）；陣列不算。
+	//     只會更嚴：參數只決定多套用哪一條擋的規則。
 	//   - 外掛用別的方式讀參數時可能對不上：要確實擋一頁，請擋整頁（不帶參數的列）。
 	// ─────────────────────────────────────────────
 
@@ -3958,6 +4032,7 @@ class YSMenuRouter {
 
 	/**
 	 * v1.12.0：請求裡的一個值算不算子集規則的那個值（去掉前後空白後不分大小寫相同，或兩邊 sanitize_key()／sanitize_title() 後相同）。
+	 * 規則的值全是數字（最多 18 位）時，請求的值照外掛常用的整數轉換（absint()、(int)）轉成整數後相同也算：05、5.0、5abc、-5 都算 5。
 	 *
 	 * @param mixed $got
 	 */
@@ -3967,6 +4042,9 @@ class YSMenuRouter {
 		}
 		$got = trim( (string) $got );
 		if ( 0 === strcasecmp( $got, $want ) ) {
+			return true;
+		}
+		if ( '' !== $want && strlen( $want ) <= 18 && ctype_digit( $want ) && abs( (int) $got ) === (int) $want ) {
 			return true;
 		}
 		$key = sanitize_key( $want );
@@ -4116,7 +4194,8 @@ class YSMenuRouter {
 	/**
 	 * v1.12.0：$cascade（cascade_context()）不是 null 時，這一頁自己沒有規則（access 列或舊 roles 規則；移到主選單的連結另外看它那一頁）
 	 * 就看它的上層：任何一個勾了串聯的上層擋這個帳號就擋（cascade_denies()）。側欄只藏選單的上層也算，直接網址只看 block，
-	 * 跟這一頁自己有這一列一樣。
+	 * 跟這一頁自己有這一列一樣。「自己有規則」看 $cascade['own_access'] 與 $cascade['own']，不看 $index：$index 也收移轉來的限制
+	 * （access_also），那幾條照樣在上面擋，但不算自己的規則，上層照樣要過。
 	 *
 	 * v1.12.0：側欄（$for_url＝false）上帶參數的連結，網址符合某條子集規則（$subset）、而且擋這個帳號時也藏。
 	 *
@@ -4135,9 +4214,9 @@ class YSMenuRouter {
 				return true;
 			}
 		}
-		if ( null !== $cascade && ! isset( $index[ $key ] ) && ! isset( $cascade['own'][ $key ] ) ) {
+		if ( null !== $cascade && ! isset( $cascade['own_access'][ $key ] ) && ! isset( $cascade['own'][ $key ] ) ) {
 			$page = $cascade['promoted'][ $key ] ?? $key;
-			if ( ! isset( $index[ $page ] ) && ! isset( $cascade['own'][ $page ] ) && ! self::is_own_page( $page )
+			if ( ! isset( $cascade['own_access'][ $page ] ) && ! isset( $cascade['own'][ $page ] ) && ! self::is_own_page( $page )
 				&& self::cascade_denies( $cascade, $page, $page === $key ? $parent : null, $user_id, $roles, $is_super, $for_url ) ) {
 				return true;
 			}

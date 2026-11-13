@@ -41,11 +41,15 @@ class YSPermissionController {
 	/** v1.3.0：「複製到主選單」最多幾個（防止異常 payload 塞爆設定）。 */
 	private const MAX_TOP_COPIES = 100;
 
-	/** v1.7.0：sanitize_native_items() 認得的欄位（keep_unknown_fields() 用；其他欄位存檔時照已存的值保留）。 */
-	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade', 'url_match', 'access_also' ];
+	/**
+	 * v1.7.0：sanitize_native_items() 認得的欄位（keep_unknown_fields() 用；其他欄位存檔時照已存的值保留）。
+	 * v1.12.0：access_also（merge_import() 併進來的規則）不在這裡：設定頁存檔時以伺服器已存的為準（照已存的值保留），
+	 * 只有按了「移除」（remove_access_also）才拿掉（settle_access_also()）。
+	 */
+	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade', 'url_match' ];
 
 	/** v1.7.0：sanitize_ys_cart_items() 認得的欄位。 */
-	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade', 'url_match', 'access_also' ];
+	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade', 'url_match' ];
 
 	/** v1.7.0：設定格式版本。1.7.0 起用設定頁存檔或匯入時寫進設定（1.6.0 以前沒有這個鍵＝第 1 版）。 */
 	public const SCHEMA_VERSION = 2;
@@ -239,9 +243,15 @@ class YSPermissionController {
 				if ( (int) ( $row['self_only_uid'] ?? 0 ) > 0 ) {
 					$ids[ (int) $row['self_only_uid'] ] = true;
 				}
-				$access = YSMenuRouter::sanitize_access( $row['access'] ?? null );
-				foreach ( null !== $access ? array_merge( $access['allow']['users'], $access['deny']['users'] ) : [] as $uid ) {
-					$ids[ (int) $uid ] = true;
+				// v1.12.0：移轉來的限制（access_also）每一條指定的帳號也算。
+				$accesses = [ YSMenuRouter::sanitize_access( $row['access'] ?? null ) ];
+				foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+					$accesses[] = $entry['access'];
+				}
+				foreach ( array_filter( $accesses ) as $access ) {
+					foreach ( array_merge( $access['allow']['users'], $access['deny']['users'] ) as $uid ) {
+						$ids[ (int) $uid ] = true;
+					}
 				}
 			}
 		}
@@ -666,13 +676,14 @@ class YSPermissionController {
 
 		// v1.5.0：頁面帶著開頁當下的選單搬家標記（隱藏欄位）。跟目前的標記不同＝這一頁是在 YS CART 選單搬家遷移之前
 		// 打開的，照舊分組畫的表格存回去會把搬好的設定寫回舊分組，所以不存，請管理員重新整理。沒有 Core moves 的站兩邊都是空字串。
+		// v1.12.0：開頁之後有合併匯入或還原（YSMenuMovesMigrator::page_token() 也算它們寫成的次數）也一樣。
 		$token = isset( $payload['moves_token'] ) && is_string( $payload['moves_token'] ) ? $payload['moves_token'] : '';
 		if ( ! hash_equals( YSMenuMovesMigrator::page_token( true ), $token ) ) {
 			return new \WP_REST_Response(
 				[
 					'success' => false,
 					'code'    => 'ys_admin_menu_stale_page',
-					'error'   => '選單設定剛配合新版 YS CART 調整過，請重新整理這一頁再儲存。',
+					'error'   => '選單設定在你打開這一頁之後被調整過（配合新版 YS CART、或其他外掛併入規則），請重新整理這一頁再儲存。',
 				],
 				409
 			);
@@ -702,17 +713,24 @@ class YSPermissionController {
 		// wp_native slice
 		// v1.7.0：每一列先跟已存的同一列合併不認得的欄位（keep_unknown_fields()），例如 YS CART V3 寫的 visibility。
 		$synced = []; // v1.7.0：這次送出的列（「僅限本人」兩個分頁一致用，sync_self_only()）。
+		$too_many_also = ''; // v1.12.0：移轉來的限制合起來超過 ACCESS_ALSO_MAX 條的頁（settle_access_also()）。
 		if ( isset( $payload['wp_native'] ) && is_array( $payload['wp_native'] ) ) {
 			$slice = $payload['wp_native'];
 			if ( isset( $slice['items'] ) && is_array( $slice['items'] ) ) {
-				$stored                         = (array) ( $existing['wp_native']['items'] ?? [] );
-				$submitted                      = self::sanitize_native_items( $slice['items'] );
-				$synced[]                       = $submitted;
-				$existing['wp_native']['items'] = self::merge_unrendered_items(
-					self::keep_unknown_fields( $submitted, $stored, 'wp_native' ),
+				$stored    = (array) ( $existing['wp_native']['items'] ?? [] );
+				$submitted = self::sanitize_native_items( $slice['items'], true );
+				$synced[]  = $submitted;
+				// v1.12.0：access_also 以伺服器已存的為準（keep_unknown_fields() 帶過去），按了「移除」的頁才拿掉。
+				[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
+					self::merge_unrendered_items(
+						self::keep_unknown_fields( $submitted, $stored, 'wp_native' ),
+						$stored,
+						$slice['rendered_slugs'] ?? null
+					),
 					$stored,
-					$slice['rendered_slugs'] ?? null
+					self::access_also_removals( $slice['items'] )
 				);
+				$too_many_also = '' !== $too_many_also ? $too_many_also : $over;
 			}
 		}
 
@@ -745,14 +763,19 @@ class YSPermissionController {
 		if ( isset( $payload['ys_cart'] ) && is_array( $payload['ys_cart'] ) ) {
 			$slice = $payload['ys_cart'];
 			if ( isset( $slice['items'] ) && is_array( $slice['items'] ) ) {
-				$stored                       = (array) ( $existing['ys_cart']['items'] ?? [] );
-				$submitted                    = self::sanitize_ys_cart_items( $slice['items'] );
-				$synced[]                     = $submitted;
-				$existing['ys_cart']['items'] = self::merge_unrendered_items(
-					self::keep_unknown_fields( $submitted, $stored, 'ys_cart' ),
+				$stored    = (array) ( $existing['ys_cart']['items'] ?? [] );
+				$submitted = self::sanitize_ys_cart_items( $slice['items'], true );
+				$synced[]  = $submitted;
+				[ $existing['ys_cart']['items'], $over ] = self::settle_access_also(
+					self::merge_unrendered_items(
+						self::keep_unknown_fields( $submitted, $stored, 'ys_cart' ),
+						$stored,
+						$slice['rendered_slugs'] ?? null
+					),
 					$stored,
-					$slice['rendered_slugs'] ?? null
+					self::access_also_removals( $slice['items'] )
 				);
+				$too_many_also = '' !== $too_many_also ? $too_many_also : $over;
 			}
 			if ( isset( $slice['hide_for_user_ids'] ) ) {
 				$existing['ys_cart']['hide_for_user_ids'] = self::sanitize_user_id_list( $slice['hide_for_user_ids'] );
@@ -802,13 +825,30 @@ class YSPermissionController {
 		// 用 top_rows 把它們的位置與設定寫回 wp_native.items，不動真正的頂層列。
 		if ( isset( $payload['top_rows'] ) && is_array( $payload['top_rows'] )
 			&& isset( $payload['top_rows']['items'] ) && is_array( $payload['top_rows']['items'] ) ) {
-			$slice                          = $payload['top_rows'];
-			$rendered                       = is_array( $slice['rendered'] ?? null ) ? $slice['rendered'] : [];
-			$stored                         = (array) ( $existing['wp_native']['items'] ?? [] );
-			$existing['wp_native']['items'] = self::merge_top_rows(
+			$slice    = $payload['top_rows'];
+			$rendered = is_array( $slice['rendered'] ?? null ) ? $slice['rendered'] : [];
+			$stored   = (array) ( $existing['wp_native']['items'] ?? [] );
+			[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
+				self::merge_top_rows(
+					$stored,
+					self::keep_unknown_fields( self::sanitize_native_items( $slice['items'], true ), $stored, 'wp_native' ),
+					$rendered
+				),
 				$stored,
-				self::keep_unknown_fields( self::sanitize_native_items( $slice['items'] ), $stored, 'wp_native' ),
-				$rendered
+				self::access_also_removals( $slice['items'] )
+			);
+			$too_many_also = '' !== $too_many_also ? $too_many_also : $over;
+		}
+
+		// v1.12.0：同一頁的移轉來的限制合起來超過一列的上限（例如合併匯入新增的列跟表格上那一列併在一起）：整批不存，請先移除。
+		if ( '' !== $too_many_also ) {
+			return new \WP_REST_Response(
+				[
+					'success' => false,
+					'code'    => 'ys_admin_menu_access_also_too_many',
+					'error'   => '「' . $too_many_also . '」這一頁的移轉來的限制合起來超過 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，什麼都沒有儲存。請先按那一列的「移除」再儲存。',
+				],
+				400
 			);
 		}
 
@@ -866,6 +906,8 @@ class YSPermissionController {
 	 *   - wp_native：slug_key( slug )
 	 *   - ys_cart：slug_key( slug )＋level＋slug_key( parent_slug )
 	 * 分組列不處理（沒有規則欄位）。同一列在已存資料裡出現多次時，取第一列的不認得欄位。
+	 * v1.12.0：access_also（merge_import() 併進來的規則）也照這裡保留（不在 NATIVE_FIELDS／YS_CART_FIELDS）；按了「移除」與
+	 * 「同一列」對不到的，由 settle_access_also() 處理。
 	 *
 	 * @param array<int, array<string, mixed>> $submitted 這次送出的列（已清理）。
 	 * @param array<int, mixed>                $stored    目前已存的列。
@@ -899,6 +941,92 @@ class YSPermissionController {
 			}
 		}
 		return $submitted;
+	}
+
+	/**
+	 * v1.12.0：設定頁存檔送來的列裡，按了「移除」移轉來的限制的頁（remove_access_also＝true）：slug_key() => true。
+	 * slug 跟存檔一樣先 sanitize_text_field()。
+	 *
+	 * @param array<int,mixed> $raw 送來的原始列。
+	 * @return array<string,bool>
+	 */
+	private static function access_also_removals( array $raw ): array {
+		$out = [];
+		foreach ( $raw as $row ) {
+			if ( ! is_array( $row ) || true !== ( $row['remove_access_also'] ?? null ) || ! is_scalar( $row['slug'] ?? null ) ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( sanitize_text_field( (string) $row['slug'] ) );
+			if ( '' !== $key ) {
+				$out[ $key ] = true;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.0：設定頁存檔時，列上的移轉來的限制（access_also）以伺服器已存的為準：
+	 *   - keep_unknown_fields() 已經把已存的 access_also 帶到這次送來的「同一列」（送來的不收，with_row_extras()）。
+	 *   - 按了「移除」的頁（$remove）：這一次要存的列裡，那一頁的列全部拿掉 access_also。只動這個分頁，只動送來的那幾頁。
+	 *   - 已存的列被這次存檔取代、但它的 access_also 沒有跟著「同一列」帶過去（例如合併匯入新增的是頂層列、表格上這一頁是子選單列）：
+	 *     加到這一頁在這次要存的列上（同層級的先），不會因為存檔就不見。同一條已經在就不重複。
+	 *   - 這一頁在這次要存的列裡已經沒有了（在表格上按 × 移除了那一列）：跟那一列一起移除。
+	 *   - 加完一列超過 YSMenuRouter::ACCESS_ALSO_MAX 條：回傳那一列的 slug（存檔回 400，什麼都不存）。
+	 *
+	 * @param array<int,mixed>   $items  這次要存的列（merge_unrendered_items()、merge_top_rows() 之後）。
+	 * @param array<int,mixed>   $stored 已存的列。
+	 * @param array<string,bool> $remove access_also_removals()
+	 * @return array{0:array<int,mixed>,1:string}
+	 */
+	private static function settle_access_also( array $items, array $stored, array $remove ): array {
+		$have = []; // 頁的鍵 => [ 規則鍵 => true ]（這次要存的列已經有的）
+		$rows = []; // 頁的鍵 => [ 索引, … ]
+		foreach ( $items as $i => $row ) {
+			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( $row['slug'] );
+			if ( isset( $remove[ $key ] ) ) {
+				unset( $items[ $i ]['access_also'] );
+				continue;
+			}
+			$rows[ $key ][] = $i;
+			foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+				$have[ $key ][ YSMenuRouter::access_also_key( $entry ) ] = true;
+			}
+		}
+		$over = '';
+		foreach ( $stored as $old ) {
+			if ( ! is_array( $old ) || ! empty( $old['separator'] ) || ! is_string( $old['slug'] ?? null ) ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( $old['slug'] );
+			if ( ! isset( $rows[ $key ] ) ) {
+				continue; // 按了移除，或這一頁的列已經不在了。
+			}
+			$level = 'sub' === ( $old['level'] ?? 'top' ) ? 'sub' : 'top';
+			foreach ( YSMenuRouter::access_also_entries( $old['access_also'] ?? null ) as $entry ) {
+				$k = YSMenuRouter::access_also_key( $entry );
+				if ( isset( $have[ $key ][ $k ] ) ) {
+					continue;
+				}
+				$target = $rows[ $key ][0];
+				foreach ( $rows[ $key ] as $i ) {
+					if ( ( 'sub' === ( $items[ $i ]['level'] ?? 'top' ) ? 'sub' : 'top' ) === $level ) {
+						$target = $i;
+						break;
+					}
+				}
+				$list   = is_array( $items[ $target ]['access_also'] ?? null ) ? array_values( $items[ $target ]['access_also'] ) : [];
+				$list[] = $entry;
+				if ( count( $list ) > YSMenuRouter::ACCESS_ALSO_MAX && '' === $over ) {
+					$over = (string) $items[ $target ]['slug'];
+				}
+				$items[ $target ]['access_also'] = $list;
+				$have[ $key ][ $k ]              = true;
+			}
+		}
+		return [ $items, $over ];
 	}
 
 	/**
@@ -1190,8 +1318,9 @@ class YSPermissionController {
 				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || '' === $row['slug'] ) {
 					continue;
 				}
+				// v1.12.0：只有移轉來的限制（access_also）的頁也算有規則（它在「不在側欄上的頁面規則」那一區）。
 				if ( ! empty( $row['hide'] ) || [] !== array_filter( (array) ( $row['roles'] ?? [] ) ) || (int) ( $row['self_only_uid'] ?? 0 ) > 0
-					|| null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+					|| null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) || [] !== YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) ) {
 					$skip[ YSMenuRouter::slug_key( $row['slug'] ) ] = true;
 				}
 			}
@@ -1917,7 +2046,7 @@ class YSPermissionController {
 	 *     ...
 	 *   ]
 	 */
-	public static function sanitize_native_items( array $raw ): array {
+	public static function sanitize_native_items( array $raw, bool $from_page = false ): array {
 		$out = [];
 		foreach ( $raw as $row ) {
 			if ( ! is_array( $row ) ) {
@@ -1980,7 +2109,7 @@ class YSPermissionController {
 				$item['after'] = sanitize_text_field( $row['after'] );
 			}
 
-			$out[] = self::with_row_extras( $item, $row );
+			$out[] = self::with_row_extras( $item, $row, $from_page );
 		}
 		return $out;
 	}
@@ -1990,12 +2119,15 @@ class YSPermissionController {
 	 *   - access 照 YSMenuRouter::sanitize_access() 清理。清完等於「只有這些角色、管理員不受限、側欄與網址都擋」、而且這一列
 	 *     沒有角色時，改存成舊的 roles：1.6.0 以前的版本也看得懂，降版不會變寬。
 	 *   - target 只存 _blank（開新分頁）。
+	 *   - v1.12.0：access_also（merge_import() 併進來的「也要過」的規則）只在整份匯入時照送來的帶（$from_page＝false）；設定頁存檔
+	 *     （$from_page＝true）不收送來的，以伺服器已存的為準（keep_unknown_fields()、settle_access_also()）。
 	 *
-	 * @param array<string,mixed> $item 已清理的列。
-	 * @param array<string,mixed> $row  送來的原始列。
+	 * @param array<string,mixed> $item      已清理的列。
+	 * @param array<string,mixed> $row       送來的原始列。
+	 * @param bool                $from_page v1.12.0：設定頁存檔送來的列。
 	 * @return array<string,mixed>
 	 */
-	private static function with_row_extras( array $item, array $row ): array {
+	private static function with_row_extras( array $item, array $row, bool $from_page = false ): array {
 		$access = YSMenuRouter::sanitize_access( $row['access'] ?? null );
 		// v1.12.0：勾了「底下的子選單也照這個設定」（access_cascade）的列照存 access、不折回 roles：串聯讀的是 access。
 		// 哪些列留得住這個欄位，存檔前由 YSMenuRouter::strip_invalid_cascade() 再過濾一次。
@@ -2020,8 +2152,8 @@ class YSPermissionController {
 		if ( $subset ) {
 			$item['url_match'] = 'subset';
 		}
-		// v1.12.0：merge_import() 併進來的「也要過」的規則（設定頁照原樣送回、匯出匯入照帶，按「移除」再存檔才拿掉）。
-		$also = YSMenuRouter::access_also_entries( $row['access_also'] ?? null );
+		// v1.12.0：merge_import() 併進來的「也要過」的規則：整份匯入照檔案帶；設定頁存檔不收送來的（伺服器已存的為準）。
+		$also = $from_page ? [] : YSMenuRouter::access_also_entries( $row['access_also'] ?? null );
 		if ( [] !== $also ) {
 			$item['access_also'] = $also;
 		}
@@ -2107,8 +2239,10 @@ class YSPermissionController {
 
 	/**
 	 * Sanitize ys_cart items（無 color / 無 separator — sub-page 也允許）
+	 *
+	 * @param bool $from_page v1.12.0：設定頁存檔送來的列（access_also 不收送來的，見 with_row_extras()）。
 	 */
-	public static function sanitize_ys_cart_items( array $raw ): array {
+	public static function sanitize_ys_cart_items( array $raw, bool $from_page = false ): array {
 		$out = [];
 		foreach ( $raw as $row ) {
 			if ( ! is_array( $row ) ) {
@@ -2189,7 +2323,7 @@ class YSPermissionController {
 				&& ( null === $parent_slug || YSMenuRouter::slug_key( $display_parent ) !== YSMenuRouter::slug_key( $parent_slug ) ) ) {
 				$item['display_parent'] = $display_parent;
 			}
-			$out[] = self::with_row_extras( $item, $row );
+			$out[] = self::with_row_extras( $item, $row, $from_page );
 		}
 		return $out;
 	}

@@ -1610,7 +1610,7 @@ class YSPermissionAdmin {
 				<div class="role-cb-group">
 					<?php echo self::access_picker_html( $roles, $access, $is_copy, false, false, null !== $subset_parts ? $subset_parts['params'] : null, 'subset' === ( $source['url_match'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_picker_html() 內已逐欄 escape ?>
 				</div>
-				<?php echo $is_copy ? '' : self::access_also_html( $source['access_also'] ?? null ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_also_html() 內已逐欄 escape ?>
+				<?php echo self::access_also_html( $source['access_also'] ?? null ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- access_also_html() 內已逐欄 escape（v1.12.0：複製項自己的列也照顯示，跟它的 access 一樣只管這個連結） ?>
 				<label class="ys-ec-self-only-label" title="勾選後此選單只有目前登入的帳號看得到（含其他管理員）">
 					<input type="checkbox" class="ys-ec-self-only" <?php checked( $self_only_uid > 0 ); ?>>
 					僅限本人
@@ -2062,7 +2062,8 @@ class YSPermissionAdmin {
 	private static array $cascading_parents = [];
 
 	/**
-	 * v1.12.0：已存設定裡勾了串聯、而且有「誰看得到」的頂層列（兩個分頁；全部選單分頁只看 level=top）。
+	 * v1.12.0：已存設定裡勾了串聯、而且有「誰看得到」的頂層列（兩個分頁；全部選單分頁只看 level=top）。移轉來的限制（access_also）裡
+	 * 帶了「含子選單」的那一條也算（跟 YSMenuRouter::cascade_context() 一樣）。
 	 *
 	 * @param array<string,mixed> $config
 	 * @return array<string,bool>
@@ -2071,8 +2072,14 @@ class YSPermissionAdmin {
 		$out = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $row ) {
-				if ( is_array( $row ) && true === ( $row['access_cascade'] ?? null ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null )
-					&& ( 'ys_cart' !== $tab || 'top' === ( $row['level'] ?? 'top' ) ) && null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || ( 'ys_cart' === $tab && 'top' !== ( $row['level'] ?? 'top' ) ) ) {
+					continue;
+				}
+				$cascades = true === ( $row['access_cascade'] ?? null ) && null !== YSMenuRouter::sanitize_access( $row['access'] ?? null );
+				foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+					$cascades = $cascades || ! empty( $entry['cascade'] );
+				}
+				if ( $cascades ) {
 					$out[ YSMenuRouter::slug_key( $row['slug'] ) ] = true;
 				}
 			}
@@ -2082,7 +2089,7 @@ class YSPermissionAdmin {
 
 	/**
 	 * v1.12.0：子頁列的小標「跟著上層」：上層勾了串聯、這一列自己沒有「誰看得到」（access，或「只有這些角色」存成的舊 roles）時才有
-	 * （照已存的設定；改了勾選要存檔後重新整理才會變）。
+	 * （照已存的設定；改了勾選要存檔後重新整理才會變）。這一列的移轉來的限制（access_also）不算自己的規則：有的話照樣跟著上層。
 	 *
 	 * @param array<string,mixed> $row       這一列（level、parent_slug、access、roles）。
 	 * @param array<string,bool>  $cascading cascading_parent_keys()
@@ -2093,7 +2100,7 @@ class YSPermissionAdmin {
 			|| [] !== array_filter( array_map( 'sanitize_key', (array) ( $row['roles'] ?? [] ) ) ) ) {
 			return '';
 		}
-		return '<span class="level-badge" title="' . esc_attr( '上層勾了「底下的子選單也照這個設定」，這一列沒有自己的「誰看得到」，照上層判斷。' ) . '">跟著上層</span>';
+		return '<span class="level-badge" title="' . esc_attr( '上層的規則含底下的子選單（勾了「底下的子選單也照這個設定」，或移轉來的限制含子選單），這一列沒有自己的「誰看得到」，照上層判斷。' ) . '">跟著上層</span>';
 	}
 
 	/** v1.7.0：複製項、自訂連結的「誰看得到」面板說明（JS 的 LINK_ONLY_NOTE 相同）。 */
@@ -2230,7 +2237,8 @@ class YSPermissionAdmin {
 	/**
 	 * v1.12.0：列上的移轉來的限制（access_also，其他外掛用 YSAdminMenuApi::merge_import() 併進來、「也要過」的規則）：
 	 * 「另有 N 條移轉來的限制」（滑鼠移上去列出每一條的摘要與來源）加一個「移除」鈕；沒有就是空字串。畫在「誰看得到」面板外面，
-	 * 「套用到底下的子選單」不會帶走或蓋掉。JS 存檔時照 data-access-also 原樣送回，按了「移除」就不送（存檔後拿掉）。
+	 * 「套用到底下的子選單」不會帶走或蓋掉。存檔時伺服器照已存的保留（不看頁面送來的）；按了「移除」，JS 送 remove_access_also＝true，
+	 * 存檔後拿掉這一頁全部的移轉來的限制。
 	 *
 	 * @param mixed $raw 這一列存的 access_also。
 	 */

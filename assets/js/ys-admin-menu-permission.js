@@ -108,6 +108,7 @@
                 }
                 var row = btn.closest( 'tr' );
                 var coreNote = row && row.getAttribute( 'data-core-rules' ) === '1' ? '\n這一列有 YS CART 寫入的可見規則，會一起刪掉。' : '';
+                coreNote += row && row.querySelector( '.ys-ec-access-also' ) ? ALSO_DELETE_NOTE : '';
                 if ( row && window.confirm( '確定要移除這個頁面的規則？\n（按「儲存設定」後生效；移除後這一頁照沒有設定處理）' + coreNote ) ) {
                     row.parentNode.removeChild( row );
                     markDirty();
@@ -223,6 +224,7 @@
 
             if ( btn.classList.contains( 'ys-ec-delete-row' ) ) {
                 var coreNote = row.getAttribute( 'data-core-rules' ) === '1' ? '\n這一列有 YS CART 寫入的可見規則，會一起刪掉。' : '';
+                coreNote += row.querySelector( '.ys-ec-access-also' ) ? ALSO_DELETE_NOTE : '';
                 if ( window.confirm( '確定要從清單移除？\n（不會真的刪除選單，只是不在管理範圍內）' + coreNote ) ) {
                     row.parentNode.removeChild( row );
                     markDirty();
@@ -587,10 +589,9 @@
                 item.url_match = 'subset';
             }
         }
-        // v1.12.0：移轉來的限制（access_also）照原樣送回；按了「移除」就不送（存檔後拿掉）。
-        var also = accessAlsoOf( row );
-        if ( also ) {
-            item.access_also = also;
+        // v1.12.0：移轉來的限制（access_also）以伺服器已存的為準，不送；按了「移除」才送 remove_access_also（存檔後拿掉這一頁全部的）。
+        if ( accessAlsoRemoved( row ) ) {
+            item.remove_access_also = true;
         }
         if ( newTabCb && newTabCb.checked ) {
             item.target = '_blank';
@@ -772,6 +773,10 @@
         }
         if ( item.target ) {
             out.target = item.target;
+        }
+        // v1.12.0：複製項自己的列按了「移除」移轉來的限制（已移到主選單的列另外由子選單列送）。
+        if ( item.remove_access_also ) {
+            out.remove_access_also = true;
         }
         return out;
     }
@@ -1429,18 +1434,13 @@
     }
 
     // v1.12.0：移轉來的限制（access_also，其他外掛用 merge_import() 併進來的）：PHP 畫在「誰看得到」面板外面
-    // （.ys-ec-access-also 的 data-access-also），「套用到底下的子選單」不會帶走或蓋掉。按「移除」之後這一列全部拿掉，存檔才生效。
+    // （.ys-ec-access-also 的 data-access-also），「套用到底下的子選單」不會帶走或蓋掉。存檔時伺服器照已存的保留；
+    // 按「移除」之後送 remove_access_also，這一頁全部拿掉，存檔才生效。
+    // 整列按 × 移除時，這一列的移轉來的限制也一起刪（確認視窗多這一句）。
+    var ALSO_DELETE_NOTE = '\n這一列有移轉來的限制（其他外掛併進來的），會一起刪掉。';
     function accessAlsoRemoved( row ) {
         var box = row.querySelector( '.ys-ec-access-also' );
         return !! box && box.getAttribute( 'data-removed' ) === '1';
-    }
-    function accessAlsoOf( row ) {
-        var box = row.querySelector( '.ys-ec-access-also' );
-        if ( ! box || box.getAttribute( 'data-removed' ) === '1' ) {
-            return null;
-        }
-        var list = parseJson( box.getAttribute( 'data-access-also' ) );
-        return Array.isArray( list ) && list.length ? list : null;
     }
     document.addEventListener( 'click', function ( e ) {
         var btn = e.target && e.target.closest && e.target.closest( '.ys-ec-access-also-remove' );

@@ -369,14 +369,11 @@ final class YSMenuConfigBridge {
 	}
 
 	/**
+	 * v1.12.0：跟 YSMenuRouter::get_config() 同一套解法（YSMenuRouter::decode_config()）；解不出來的當成空的。
+	 *
 	 * @return array<string, mixed>
 	 */
 	private static function normalize_config( $raw ): array {
-		if ( is_string( $raw ) ) {
-			$decoded = json_decode( $raw, true );
-			$raw     = is_array( $decoded ) ? $decoded : [];
-		}
-
-		return is_array( $raw ) ? $raw : [];
+		return YSMenuRouter::decode_config( $raw ) ?? [];
 	}
 }

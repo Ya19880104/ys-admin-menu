@@ -6,13 +6,13 @@
  * 請用這裡的方法，不要直接叫內部類別，也不要讀寫本外掛的 option。使用前先確認：
  *   class_exists( '\YangSheep\AdminMenu\Api\YSAdminMenuApi' )，再看 API_VERSION。
  *
- * 承諾（API_VERSION 1 起；2 是 v1.12.0，加了 activation_log()）：
+ * 承諾（API_VERSION 1 起；2 是 v1.12.0，加了 activation_log()、config_sha256()、merge_import()）：
  *   - 方法名稱、參數、回傳型別與意思不改；要改就加新方法、升 API_VERSION，舊方法留著。
  *   - 每個方法自己接住例外，出錯時回比較嚴的答案（false：進不去、看不到、不能管、沒開），不讓呼叫端 fatal。
  *     參數型別不對（例如傳 null 給 string）時 PHP 在進方法之前就拋 TypeError，方法接不到。
  *   - url_allows()、sidebar_allows()：空字串、帳號 0 或認不得的寫法一律回 false（fail closed，比舊方法嚴）。
  *   - 授權「目前這個請求」請用 can_manage()（不帶參數）；帶帳號 ID 的問法只用來顯示或試算，不要拿請求裡的 ID 來授權。
- *   - 只讀：不寫設定、不掛 hook。
+ *   - 除了 merge_import() 之外只讀：不寫設定、不掛 hook。merge_import() 會寫設定、寫入前的備份與遷移紀錄的事件（見它的說明）。
  *   - 列上「誰看得到」（access）的格式版本是 ACCESS_FORMAT_VERSION，認得的規則是 ACCESS_FEATURES；格式改版時升版本，
  *     舊格式照樣讀得懂。
  *   - 停用本外掛時，選單設定原樣鏡像到 ys_ec_menu_config（YS CART 在沒有本外掛時讀那一份）；每次存檔也同步一份。
@@ -52,7 +52,7 @@ final class YSAdminMenuApi {
 	 *   - super_admin:exempt｜super_admin:apply：管理員不受這一列限制，或也套用（帳號被指定時一律照指定的）。
 	 *   - scope:block｜scope:menu_only：側欄、工具列與直接網址都擋，或只藏選單（網址照樣進得去）。
 	 *   - cascade（v1.12.0）：頂層列的 access_cascade＝true（列上的欄位，不在 access 裡）：沒有自己規則（access，或「只有這些角色」
-	 *     存成的 roles）的子選單跟著這一列判斷。
+	 *     存成的 roles；移轉來的限制 access_also 不算）的子選單跟著這一列判斷。
 	 *   - url_match:subset（v1.12.0）：<檔名>.php?page=X&k=v… 的列上 url_match＝'subset'（列上的欄位，不在 access 裡）：直接開 X 那一頁、
 	 *     而且帶著這一列全部的參數時，也照這一列的 access（block）擋。
 	 * 之後的版本加新的規則時，往後加，不改既有的字。
@@ -282,22 +282,29 @@ final class YSAdminMenuApi {
 	}
 
 	/**
-	 * v1.12.0：把其他外掛翻好的權限規則併進本外掛的設定（只會變嚴；只作用在目前這個站）。
+	 * v1.12.0：把其他外掛翻好的權限規則併進本外掛的設定（只會變嚴；只作用在目前這個站）。會寫設定（這個類別唯一會寫的方法）。
 	 *
 	 * - $incoming：[ 'wp_native' => [ 'items' => [ … ] ], 'ys_cart' => [ 'items' => [ … ] ] ]。每列 slug、access 必填（access 是
 	 *   ACCESS_FORMAT_VERSION 的格式）；全部選單分頁另看 level（top／sub）與 parent_slug；可以帶 access_cascade（true）與
-	 *   url_match（'subset'），送之前先確認 ACCESS_FEATURES 有 cascade、url_match:subset。其他欄位不收。
-	 * - 每列：本外掛那一列沒有 access 就直接寫上；已經有的照留，新的放進 access_also（兩條都要過，結果標 kept_existing）；同一條
-	 *   規則已經在了是 unchanged；對不到的在「全部選單」分頁新增只帶規則的列。跳過的原因：no_access、own_page、link_only、
-	 *   bad_slug、too_many（一列已有 YSMenuRouter::ACCESS_ALSO_MAX 條 access_also）、limit（分頁會超過 YSPermissionController::MAX_ROWS 列）。
-	 *   旗標不符串聯、子集規則的條件時拿掉，
-	 *   逐列結果的 dropped 註明。
+	 *   url_match（'subset'），送之前先確認 ACCESS_FEATURES 有 cascade、url_match:subset。其他欄位不收。兩個清單合起來最多
+	 *   YSPermissionController::MAX_ROWS 的兩倍列，超過回 invalid。
+	 * - 每列：送來的規則一律放進本外掛那一列的 access_also（移轉來的限制，也要過；結果的 stored_in 是 'access_also'）。那一列
+	 *   自己的「誰看得到」（access）照留；kept_existing＝那一列原本有自己的 access。access_also 不算那一頁自己的規則：上層勾了
+	 *   「底下的子選單也照這個設定」的子頁照樣跟著上層擋，兩邊都要過。同一條規則（名單不看順序、旗標一樣）已經在了（access 或
+	 *   access_also）是 unchanged，同一份再送一次不會重複堆。對不到的在「全部選單」分頁新增只帶 access_also 的列（同一頁在那個分頁
+	 *   已經有別的層級的列時併進那一列，不另外加）。跳過的原因：no_access、own_page、link_only（./ 開頭的複製項、外部網址、主選單
+	 *   分頁的複製項／已移到主選單的連結／自訂連結）、bad_slug、too_many（一列已有 YSMenuRouter::ACCESS_ALSO_MAX 條 access_also，
+	 *   既有的一條都不拿掉）、limit（分頁會超過 YSPermissionController::MAX_ROWS 列）。旗標不符串聯、子集規則的條件時拿掉，逐列結果的
+	 *   dropped 註明。
 	 * - $opts：dry_run（只算不寫）、source（記在 access_also 與事件裡，只收 key 字元、最長 40 字）、expect_sha256（config_sha256()
-	 *   讀到的值；不符回 conflict）、remove_fields（只收 [ 'visibility' ]，只從有對到、沒跳過的列拿掉）。
+	 *   讀到的值；不符回 conflict；有帶但不是 64 位十六進位回 invalid）、remove_fields（只收 [ 'visibility' ]，只從有對到、沒跳過、
+	 *   而且 dropped 是空的列拿掉；旗標被拿掉的列照留，結果標 kept_core_rule）。
 	 * - 回傳：result（dry_run、saved、unchanged、conflict、failed、invalid）、sha256_before、sha256_after、backup（寫入前備份的序號，
 	 *   沒寫時是 null）、counts（added、merged、unchanged、skipped）、rows（逐列：tab、slug、level、parent_slug、result、reason、
-	 *   kept_existing、dropped，帳號不在站上時另有 unknown_users）；conflict、failed、invalid 另有 error。
-	 * - 寫入前備份一份（最近 3 份），比對原值再寫、讀回確認；遷移紀錄記一筆 import_merge；不出後台提醒。出錯時回 failed，不丟例外。
+	 *   kept_existing、dropped、stored_in、kept_core_rule，帳號不在站上時另有 unknown_users）；conflict、failed、invalid 另有 error。
+	 * - 寫入前備份一份（最近 3 份；最新一份跟現在的設定一樣時不再存；寫入沒成功時撤回；備份存不進去回 failed、不寫設定），比對原值
+	 *   再寫、讀回確認；遷移紀錄記一筆 import_merge；不出後台提醒。設定的原值讀不出來（不是陣列也不是 JSON）時回 failed、不寫。
+	 *   出錯時回 failed，不丟例外。
 	 *
 	 * @param array<string,mixed> $incoming
 	 * @param array<string,mixed> $opts
