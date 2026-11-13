@@ -67,6 +67,8 @@ class YSMenuRouter {
 		add_filter( 'admin_title', [ self::class, 'filter_admin_title' ], 10, 2 );
 		// v1.7.1：沒有本外掛設定、沒接手 Hub client 共用整理時，在它之後（同為最後一個 priority、較晚註冊）改名。
 		add_action( 'admin_menu', [ self::class, 'neutral_toolbox_label' ], PHP_INT_MAX );
+		// v1.12.0：admin_menu 跑完時的選單快照（只在「選單與權限」頁與列舉 REST 記；remember_menu_snapshot()）。
+		add_action( 'admin_menu', [ self::class, 'remember_menu_snapshot' ], PHP_INT_MAX );
 	}
 
 	/** v1.7.1：不是電商網站時「電商工具箱」改用的名稱與圖示。 */
@@ -383,15 +385,16 @@ class YSMenuRouter {
 	}
 
 	/**
-	 * v1.11.0：這次請求在本外掛套用規則之前登記過的選單（鍵 => true）。只在「選單與權限」頁（?page=ys-admin-menu）記，
-	 * 其他請求不多花時間；YSPermissionController::unlisted_rows() 用它分辨「不在側欄上的頁面規則」是沒有這個選單、還是你的側欄看不到。
+	 * v1.11.0：這次請求在本外掛套用規則之前登記過的選單（鍵 => true）。只在「選單與權限」頁（?page=ys-admin-menu）記（v1.12.0 起列舉 REST
+	 * 要求時也記，snapshot_wanted()），其他請求不多花時間；YSPermissionController::unlisted_rows() 用它分辨「不在側欄上的頁面規則」是沒有這個選單、
+	 * 還是你的側欄看不到。
 	 *
 	 * @var array<string,bool>
 	 */
 	private static array $registered_keys = [];
 
 	/**
-	 * v1.11.0：registered_keys 的 slug（鍵）。不是「選單與權限」頁、或還沒跑到 apply_config() 時是空陣列。
+	 * v1.11.0：registered_keys 的 slug（鍵）。不是「選單與權限」頁（或要求記選單的列舉 REST）、或還沒跑到 apply_config() 時是空陣列。
 	 *
 	 * @return array<int,string>
 	 */
@@ -399,16 +402,113 @@ class YSMenuRouter {
 		return array_map( 'strval', array_keys( self::$registered_keys ) );
 	}
 
-	private static function remember_registered_menus(): void {
-		global $menu, $submenu;
+	/** v1.12.0：registered_keys 裡的頂層（鍵 => true）。分辨子選單的上層是不是登記過的頂層選單（menu_snapshot()）。 */
+	private static array $registered_top_keys = [];
+
+	/**
+	 * v1.12.0：admin_menu 跑完時（本外掛 9999 套完規則、其他外掛晚段的登記之後；remember_menu_snapshot()）側欄上還在的選單。
+	 * taken＝這次請求記過；tops：鍵 => [ slug, title, cap ]；subs：鍵 => [ [ slug, title, cap, parent ], … ]（同一個 slug 可能掛在好幾個上層，
+	 * parent 是 $submenu 的鍵原字串，上層不是頂層選單的也記）。不含本外掛加的項目（分組標籤、分隔線、複製項、自訂連結、已移到主選單的頂層、
+	 * 子選單標題）。
+	 *
+	 * @var array{taken:bool,tops:array<string,array{slug:string,title:string,cap:string}>,subs:array<string,array<int,array{slug:string,title:string,cap:string,parent:string}>>}
+	 */
+	private static array $menu_snapshot = [ 'taken' => false, 'tops' => [], 'subs' => [] ];
+
+	/** v1.12.0：列舉 REST 要記快照（want_menu_snapshot()；那個請求不是「選單與權限」頁）。 */
+	private static bool $snapshot_forced = false;
+
+	/**
+	 * v1.12.0：列舉 REST（YSPermissionController::enumerate_menus()）在觸發 admin_menu 之前叫：這次請求也記選單（registered_keys 與快照）。
+	 */
+	public static function want_menu_snapshot(): void {
+		self::$snapshot_forced = true;
+	}
+
+	/**
+	 * v1.12.0：這次請求要不要記選單：「選單與權限」頁（?page=ys-admin-menu），或列舉 REST 要了（want_menu_snapshot()）。
+	 * 其他請求不記，不多花時間。
+	 */
+	private static function snapshot_wanted(): bool {
+		if ( self::$snapshot_forced ) {
+			return true;
+		}
 		$page = isset( $_GET['page'] ) && is_string( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只決定要不要記，不寫資料。
-		if ( 'ys-admin-menu' !== $page ) {
+		return 'ys-admin-menu' === $page;
+	}
+
+	/**
+	 * v1.12.0：admin_menu 的最後（PHP_INT_MAX）記下側欄上還在的選單（menu_snapshot()）。外掛在這之後、畫面輸出前才從側欄拿掉的頁
+	 * （例如在 admin_head 才 remove_submenu_page() 的子選單），設定頁的表格讀不到，「不在側欄上的頁面規則」那一區靠這份列出來、分辨原因。
+	 * 不要記的請求清空（同一個請求只會有一份）。
+	 */
+	public static function remember_menu_snapshot(): void {
+		global $menu, $submenu;
+		if ( ! self::snapshot_wanted() ) {
+			self::$menu_snapshot = [ 'taken' => false, 'tops' => [], 'subs' => [] ];
 			return;
 		}
-		self::$registered_keys = [];
+		$plain = static function ( $title ): string {
+			$text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $title ) : strip_tags( (string) $title );
+			return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+		};
+		$tops = [];
+		foreach ( is_array( $menu ) ? $menu : [] as $item ) {
+			if ( ! is_array( $item ) ) {
+				continue;
+			}
+			$slug    = (string) ( $item[2] ?? '' );
+			$classes = (string) ( $item[4] ?? '' );
+			if ( '' === $slug || 0 === strpos( $slug, 'separator' ) || 0 === strpos( $slug, 'ys-ec-sep-' )
+				|| 1 === preg_match( '/(?:^|\s)(?:wp-menu-separator|ys-am-section-label|ys-am-copy|ys-am-custom|ys-am-promoted)(?:\s|$)/', $classes ) ) {
+				continue;
+			}
+			$key = self::slug_key( $slug );
+			if ( '' !== $key && ! isset( $tops[ $key ] ) ) {
+				$tops[ $key ] = [ 'slug' => $slug, 'title' => $plain( $item[0] ?? '' ), 'cap' => (string) ( $item[1] ?? '' ) ];
+			}
+		}
+		$subs = [];
+		foreach ( is_array( $submenu ) ? $submenu : [] as $parent => $rows ) {
+			foreach ( is_array( $rows ) ? $rows : [] as $sub ) {
+				if ( ! is_array( $sub ) ) {
+					continue;
+				}
+				$slug = (string) ( $sub[2] ?? '' );
+				if ( '' === $slug || 0 === strpos( $slug, 'ys-am-subhead-' ) || false !== strpos( (string) ( $sub[4] ?? '' ), 'ys-am-subhead' ) ) {
+					continue;
+				}
+				$key = self::slug_key( $slug );
+				if ( '' !== $key ) {
+					$subs[ $key ][] = [ 'slug' => $slug, 'title' => $plain( $sub[0] ?? '' ), 'cap' => (string) ( $sub[1] ?? '' ), 'parent' => (string) $parent ];
+				}
+			}
+		}
+		self::$menu_snapshot = [ 'taken' => true, 'tops' => $tops, 'subs' => $subs ];
+	}
+
+	/**
+	 * v1.12.0：這次請求的選單快照（remember_menu_snapshot()），加上本外掛套用規則之前登記過的頂層（registered_tops：鍵 => true）。
+	 * 沒記過時 taken 是 false、其他是空陣列。
+	 *
+	 * @return array{taken:bool,tops:array<string,array<string,string>>,subs:array<string,array<int,array<string,string>>>,registered_tops:array<string,bool>}
+	 */
+	public static function menu_snapshot(): array {
+		return self::$menu_snapshot + [ 'registered_tops' => self::$registered_top_keys ];
+	}
+
+	private static function remember_registered_menus(): void {
+		global $menu, $submenu;
+		// v1.12.0：列舉 REST 要求時也記（snapshot_wanted()）；「選單與權限」頁照舊。
+		if ( ! self::snapshot_wanted() ) {
+			return;
+		}
+		self::$registered_keys     = [];
+		self::$registered_top_keys = [];
 		foreach ( is_array( $menu ) ? $menu : [] as $item ) {
 			if ( is_array( $item ) && '' !== (string) ( $item[2] ?? '' ) ) {
-				self::$registered_keys[ self::slug_key( (string) $item[2] ) ] = true;
+				self::$registered_keys[ self::slug_key( (string) $item[2] ) ]     = true;
+				self::$registered_top_keys[ self::slug_key( (string) $item[2] ) ] = true;
 			}
 		}
 		foreach ( is_array( $submenu ) ? $submenu : [] as $rows ) {

@@ -498,16 +498,23 @@ class YSPermissionAdmin {
 			</div>
 			<?php
 			// v1.11.0：設定裡有、上面的表格沒列出來的頁面規則（不在你的側欄上，規則照樣生效）。讀不到側欄時不列，免得整份設定都被當成這一類。
+			// v1.12.0：帶這次請求的選單快照分辨原因（外掛在畫面輸出前拿掉、沒有上層選單）；「全部選單」分頁另外列出登記過、不在側欄上、
+			// 還沒有規則的頁面，並且一定有「新增一個不在側欄上的頁面規則」。
 			if ( ! empty( $items ) ) {
+				$listed   = array_map( static fn( array $it ): string => (string) ( $it['slug'] ?? '' ), $items );
+				$snapshot = YSMenuRouter::menu_snapshot();
 				self::render_unlisted_section(
 					$tab,
 					YSPermissionController::unlisted_rows(
 						$saved_config,
 						$tab,
-						array_map( static fn( array $it ): string => (string) ( $it['slug'] ?? '' ), $items ),
+						$listed,
 						get_current_user_id(),
-						YSMenuRouter::registered_menu_keys()
-					)
+						YSMenuRouter::registered_menu_keys(),
+						$snapshot
+					),
+					'ys_cart' === $tab ? YSPermissionController::hidden_page_candidates( $saved_config, $listed, get_current_user_id(), $snapshot ) : [],
+					'ys_cart' === $tab
 				);
 			}
 			?>
@@ -520,18 +527,27 @@ class YSPermissionAdmin {
 	 * 用中央元件的卡片與表格，列裡的「誰看得到」面板、隱藏勾選與主表格同一套（存檔時 JS 只送改過的與移除的，unlisted）。
 	 * 「僅限本人」綁給別的帳號的只讀：寫明綁給誰，不給任何控制項，存檔也不送。
 	 *
-	 * @param string                           $tab     'wp_native' | 'ys_cart'
+	 * v1.12.0：「全部選單」分頁（$can_add）這一區一定出現：規則列之後另成一段「還沒有設定規則的頁面」（$candidates，
+	 * YSPermissionController::hidden_page_candidates()；中央樣式的表格分段），最下面是「新增一個不在側欄上的頁面規則」欄位。
+	 * 這兩種列設定之後按「儲存設定」，JS 當成 unlisted.added 送出。主選單分頁照 1.11.0（沒有這類規則就不出現）。
+	 *
+	 * @param string                           $tab        'wp_native' | 'ys_cart'
 	 * @param array<int, array<string, mixed>> $entries
+	 * @param array<int, array<string, mixed>> $candidates v1.12.0：還沒有規則、不在側欄上的頁面。
+	 * @param bool                             $can_add    v1.12.0：顯示新增欄位（「全部選單」分頁）。
 	 */
-	private static function render_unlisted_section( string $tab, array $entries ): void {
-		if ( [] === $entries ) {
+	private static function render_unlisted_section( string $tab, array $entries, array $candidates = [], bool $can_add = false ): void {
+		if ( [] === $entries && [] === $candidates && ! $can_add ) {
 			return;
 		}
+		$more = $can_add
+			? '下面另外列出登記過、但不在側欄上、還沒有規則的頁面；其他頁面用最下面的「新增一個不在側欄上的頁面規則」加。'
+			: '要替不在側欄上的頁面新增規則，請到「全部選單（含子選單）」分頁。';
 		?>
 		<section class="ysca-card ys-ec-unlisted" id="ys-ec-unlisted" data-tab="<?php echo esc_attr( $tab ); ?>">
 			<div class="ysca-card__head"><div>
 				<h3 class="ysca-card__title"><?php echo esc_html( '不在側欄上的頁面規則（' . count( $entries ) . '）' ); ?></h3>
-				<p class="ysca-card__sub">這些規則對應的頁面不在上面的表格裡（不是選單的頁面、停用中外掛的頁面，或只有其他角色、帳號看得到的選單），規則照樣生效，直接開網址也照樣擋。可以在這裡改「誰看得到」與「隱藏」，或按 × 移除，改完按上方的「儲存設定」。「僅限本人」綁給別的帳號的只能看；綁定的帳號已不存在的只能移除。</p>
+				<p class="ysca-card__sub"><?php echo esc_html( '這些規則對應的頁面不在上面的表格裡（不是選單的頁面、停用中外掛的頁面、只有其他角色或帳號看得到的選單、外掛在畫面輸出前從側欄拿掉的頁，或沒有上層選單的頁），規則照樣生效，直接開網址也照樣擋。可以在這裡改「誰看得到」與「隱藏」，或按 × 移除，改完按上方的「儲存設定」。「僅限本人」綁給別的帳號的只能看；綁定的帳號已不存在的只能移除。' . $more ); ?></p>
 			</div></div>
 			<div class="ysca-table-wrap ysca-table-scroll">
 			<table class="ys-ec-permission-table ys-ec-unlisted-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>">
@@ -548,11 +564,77 @@ class YSPermissionAdmin {
 					foreach ( $entries as $entry ) {
 						self::render_unlisted_row( $entry );
 					}
+					if ( [] !== $candidates ) {
+						echo '<tr class="ys-admin-table-group"><th colspan="4" scope="colgroup">' . esc_html( '還沒有設定規則的頁面（' . count( $candidates ) . '）' )
+							. '<span>' . esc_html( '登記過、但不在側欄上：外掛在畫面輸出前從側欄拿掉的頁，或掛在側欄上沒有的上層選單底下的頁。設定「誰看得到」或「隱藏」後按「儲存設定」才會存成規則。' ) . '</span></th></tr>';
+						foreach ( $candidates as $candidate ) {
+							self::render_unlisted_candidate_row( $candidate );
+						}
+					}
 					?>
 				</tbody>
 			</table>
 			</div>
+			<?php if ( $can_add ) : ?>
+				<div class="ysca-card__body">
+					<div class="ysca-field">
+						<label for="ys-ec-unlisted-add-slug" class="ysca-field__label">新增一個不在側欄上的頁面規則</label>
+						<div class="ys-admin-actions">
+							<input type="text" id="ys-ec-unlisted-add-slug" class="ysca-input ys-admin-w-md" maxlength="300"
+								placeholder="例如：ys-ec-settings-payment、options.php" autocomplete="off" autocapitalize="off" spellcheck="false">
+							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-unlisted-add">新增</button>
+							<span id="ys-ec-unlisted-add-status" aria-live="polite"></span>
+						</div>
+						<p class="ysca-field__hint">外掛的頁面填網址上 admin.php?page= 後面那一段（例如 ys-ec-settings-payment），也可以直接貼上那一頁的網址；WordPress 自己的頁面填 wp-admin 底下的檔名，例如 options.php、edit.php?post_type=product、edit-tags.php?taxonomy=product_cat。加上之後在那一列設定「誰看得到」或「隱藏」，再按上方的「儲存設定」；兩個都沒設定的不會存。這些頁面不在側欄上，規則管的是直接開網址。</p>
+					</div>
+				</div>
+			<?php endif; ?>
 		</section>
+		<?php
+	}
+
+	/**
+	 * v1.12.0：「全部選單」分頁「不在側欄上的頁面規則」那一區、還沒有規則的頁面的一列（YSPermissionController::hidden_page_candidates() 的一筆）。
+	 * 控制項跟規則列同一套（「誰看得到」面板、隱藏勾選；本外掛自己的頁面只有角色）。設定之後按「儲存設定」，JS 當成 unlisted.added 送出
+	 * （data-slug、data-unlisted-level、data-unlisted-parent），伺服器加一列規則；沒設定的不送。
+	 *
+	 * @param array<string, mixed> $c
+	 */
+	private static function render_unlisted_candidate_row( array $c ): void {
+		$slug = (string) ( $c['slug'] ?? '' );
+		if ( '' === $slug ) {
+			return;
+		}
+		$level  = 'sub' === ( $c['level'] ?? 'top' ) ? 'sub' : 'top';
+		$parent = 'sub' === $level ? (string) ( $c['parent'] ?? '' ) : '';
+		$title  = (string) ( $c['title'] ?? '' );
+		$where  = '' !== (string) ( $c['parent_title'] ?? '' ) ? (string) $c['parent_title'] : $parent;
+		$why    = 'no_parent' === ( $c['kind'] ?? '' )
+			? '這一頁掛在側欄上沒有的上層選單底下（沒有上層選單），側欄上一直看不到。' . ( '' !== $parent ? '登記的上層：' . $parent . '。' : '' )
+			: '外掛在畫面輸出前把這一頁從側欄拿掉了（頁面照樣打得開）。' . ( '' !== $parent ? '登記在「' . $where . '」底下。' : '' );
+		?>
+		<tr data-unlisted-new="1" data-slug="<?php echo esc_attr( $slug ); ?>" data-unlisted-level="<?php echo esc_attr( $level ); ?>" data-unlisted-parent="<?php echo esc_attr( $parent ); ?>">
+			<td>
+				<div class="menu-line">
+					<?php if ( '' !== $title ) : ?>
+						<strong><?php echo esc_html( $title ); ?></strong>
+					<?php endif; ?>
+					<code><?php echo esc_html( $slug ); ?></code>
+					<span class="level-badge<?php echo 'sub' === $level ? ' level-sub' : ''; ?>"><?php echo 'sub' === $level ? '子頁' : '頂層'; ?></span>
+					<span class="ys-ec-preview-badges" aria-live="polite"></span>
+				</div>
+				<p class="description"><?php echo esc_html( $why ); ?></p>
+			</td>
+			<td>
+				<div class="role-cb-group">
+					<?php echo YSMenuRouter::is_own_page( $slug ) ? self::role_picker_html( [] ) : self::access_picker_html( [], null ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape ?>
+				</div>
+			</td>
+			<td class="ys-ec-hide-cb">
+				<input type="checkbox" class="ys-ec-hide-checkbox" title="勾選後這一頁對管理員以外的帳號隱藏（直接開網址也擋）">
+			</td>
+			<td class="ys-ec-row-actions"><span class="ysca-text-muted">設定後儲存</span></td>
+		</tr>
 		<?php
 	}
 
@@ -573,9 +655,13 @@ class YSPermissionAdmin {
 		$readonly = 'bound_to_other' === $kind;
 		// v1.11.0：綁給的帳號已不存在：沒有人打得開這一頁（連管理員也一樣），只給移除（存檔時當成 deleted 送出）。
 		$gone = 'bound_to_missing' === $kind;
+		$page_parent = (string) ( $e['page_parent'] ?? '' );
 		$why  = [
 			'not_registered'   => '這一頁目前沒有登記在選單上（不是選單的頁面、停用中外掛的頁面，或已經改名、拿掉的選單）。',
 			'other'            => '這一頁有登記在選單上，但只有其他角色或帳號的側欄有這個選單。',
+			// v1.12.0：照這次請求的選單快照分（YSPermissionController::unlisted_rows()）。
+			'removed_before_output' => '這一頁有登記在選單上，但外掛在畫面輸出前把這一頁從側欄拿掉了（例如 YS CART「商店設定」收編的頁）。',
+			'no_parent'        => '這一頁掛在側欄上沒有的上層選單底下（沒有上層選單），側欄上一直看不到。' . ( '' !== $page_parent ? '登記的上層：' . $page_parent . '。' : '' ),
 			'bound_to_other'   => '僅限本人：綁給 ' . self::user_label( (int) ( $e['bound_to'] ?? 0 ) ) . '，只有那個帳號能改。',
 			'bound_to_missing' => '僅限本人：綁定的帳號 #' . (int) ( $e['bound_to'] ?? 0 ) . ' 已不存在（刪掉的帳號，或從別站匯入的設定），這一頁現在連管理員也打不開。按 × 移除這個頁面的規則，再按「儲存設定」。',
 		][ $kind ] ?? '';

@@ -652,15 +652,15 @@ class YSPermissionController {
 		}
 
 		// v1.11.0：「不在側欄上的頁面規則」一次最多改 1000 個、移除 1000 個頁面。超過就整批不存（什麼都不寫，不會只存前面一部分），
-		// 回明確的錯誤，請分幾次儲存。
+		// 回明確的錯誤，請分幾次儲存。v1.12.0：新增（added）也一樣最多 1000 個。
 		if ( isset( $payload['unlisted'] ) && is_array( $payload['unlisted'] ) ) {
-			foreach ( [ 'changed', 'deleted' ] as $part ) {
+			foreach ( [ 'changed', 'deleted', 'added' ] as $part ) {
 				if ( is_array( $payload['unlisted'][ $part ] ?? null ) && count( $payload['unlisted'][ $part ] ) > self::MAX_UNLISTED ) {
 					return new \WP_REST_Response(
 						[
 							'success' => false,
 							'code'    => 'ys_admin_menu_unlisted_too_many',
-							'error'   => '「不在側欄上的頁面規則」一次最多修改 ' . self::MAX_UNLISTED . ' 個頁面、移除 ' . self::MAX_UNLISTED . ' 個頁面，這次超過了，什麼都沒有儲存。請分幾次修改後再儲存。',
+							'error'   => '「不在側欄上的頁面規則」一次最多新增、修改、移除各 ' . self::MAX_UNLISTED . ' 個頁面，這次超過了，什麼都沒有儲存。請分幾次修改後再儲存。',
 						],
 						400
 					);
@@ -929,15 +929,19 @@ class YSPermissionController {
 	 *     都打不開，只能移除（v1.11.0）。
 	 *   - not_registered：這次請求沒有這個選單（不是選單的頁面、停用中外掛的頁面、已經改名或拿掉的選單）。
 	 *   - other：有登記在選單上，但你的側欄沒有（只有其他角色或帳號的側欄有）。
+	 *   - removed_before_output（v1.12.0，要帶 $snapshot）：admin_menu 跑完時還在側欄上，畫面輸出前才被外掛拿掉（例：YS CART「商店設定」
+	 *     收編的頁在 admin_head 才拿掉）。page_parent＝它登記時的上層。
+	 *   - no_parent（v1.12.0，要帶 $snapshot）：子選單掛的上層不是頂層選單（虛擬上層，或沒有上層），側欄上看不到。page_parent＝那個上層。
 	 *
-	 * @param array<string,mixed> $config
-	 * @param string              $tab             'wp_native' | 'ys_cart'
-	 * @param array<int,mixed>    $listed_slugs    表格上列出的頁面（設定頁的 data-slug）。
-	 * @param int                 $user_id         打開設定頁的帳號。
-	 * @param array<int,mixed>    $registered_slugs 這次請求登記過的選單（YSMenuRouter::registered_menu_keys()）。
+	 * @param array<string,mixed>      $config
+	 * @param string                   $tab             'wp_native' | 'ys_cart'
+	 * @param array<int,mixed>         $listed_slugs    表格上列出的頁面（設定頁的 data-slug）。
+	 * @param int                      $user_id         打開設定頁的帳號。
+	 * @param array<int,mixed>         $registered_slugs 這次請求登記過的選單（YSMenuRouter::registered_menu_keys()）。
+	 * @param array<string,mixed>|null $snapshot        v1.12.0：YSMenuRouter::menu_snapshot()；不帶（null）時原因照 1.11.0 分。
 	 * @return array<int, array<string,mixed>>
 	 */
-	public static function unlisted_rows( array $config, string $tab, array $listed_slugs, int $user_id, array $registered_slugs ): array {
+	public static function unlisted_rows( array $config, string $tab, array $listed_slugs, int $user_id, array $registered_slugs, ?array $snapshot = null ): array {
 		$tab   = 'ys_cart' === $tab ? 'ys_cart' : 'wp_native';
 		$items = $config[ $tab ]['items'] ?? [];
 		if ( ! is_array( $items ) || [] === $items ) {
@@ -978,6 +982,7 @@ class YSPermissionController {
 		}
 
 		$sidebar_map = YSMenuRouter::sidebar_self_only_map( $config );
+		$on_sidebar  = null !== $snapshot ? self::sidebar_keys() : []; // v1.12.0
 		$out         = [];
 		foreach ( $found as $key => $rows ) {
 			$has_rules = false;
@@ -995,12 +1000,17 @@ class YSPermissionController {
 			$bound = self::bound_elsewhere( (string) $key, (string) $last['slug'], $config, $sidebar_map, $user_id );
 			$gone  = self::bound_accounts_gone( $bound );
 			$alive = array_values( array_filter( $bound, static fn( int $uid ): bool => false !== get_userdata( $uid ) ) );
+			// v1.12.0：有快照時先看是不是畫面輸出前才被拿掉、或沒有上層選單的頁；都不是才照 1.11.0 分（快照裡有也算登記過）。
+			$found_in = null !== $snapshot ? self::snapshot_kind( (string) $key, $snapshot, $user_id, $on_sidebar ) : [ '', [] ];
+			$kind     = '' !== $found_in[0] ? $found_in[0]
+				: ( isset( $registered[ $key ] ) || ( null !== $snapshot && self::in_snapshot( (string) $key, $snapshot ) ) ? 'other' : 'not_registered' );
 			$out[] = [
 				'key'           => (string) $key,
 				'slug'          => (string) $last['slug'],
 				'level'         => 'ys_cart' === $tab && 'sub' === ( $last['level'] ?? 'top' ) ? 'sub' : 'top',
 				'parent'        => is_string( $last['parent_slug'] ?? null ) ? $last['parent_slug'] : '',
-				'kind'          => [] === $bound ? ( isset( $registered[ $key ] ) ? 'other' : 'not_registered' ) : ( $gone ? 'bound_to_missing' : 'bound_to_other' ),
+				'page_parent'   => (string) ( $found_in[1]['parent'] ?? '' ),
+				'kind'          => [] === $bound ? $kind : ( $gone ? 'bound_to_missing' : 'bound_to_other' ),
 				'bound_to'      => $gone ? $bound[0] : ( $alive[0] ?? 0 ),
 				'rows'          => count( $rows ),
 				'hide'          => ! empty( $last['hide'] ),
@@ -1011,6 +1021,189 @@ class YSPermissionController {
 			];
 		}
 		return $out;
+	}
+
+	/**
+	 * v1.12.0：側欄上（設定頁表格裡）沒有的頁面，在這次請求的選單快照（YSMenuRouter::menu_snapshot()）裡是哪一種：
+	 *   - removed_before_output：admin_menu 跑完時還在側欄上（頂層；或子選單、而且它的上層也還在），畫面輸出前才被外掛拿掉。
+	 *     要你有那一頁的權限（沒有權限的是 WordPress 自己拿掉的，照 1.11.0 算 other）。
+	 *   - no_parent：子選單掛的上層從來不是頂層選單（快照裡的頂層、本外掛套用規則之前登記的頂層都沒有它；例：虛擬上層、空字串的上層），
+	 *     側欄上一直看不到。一樣要有那一頁的權限。
+	 *   - ''：都不是，或這一頁現在還在側欄上（$on_sidebar；例：主選單分頁的表格只列頂層，子選單不在那張表上，但還在側欄上）。
+	 *
+	 * @param array<string,mixed> $snapshot   YSMenuRouter::menu_snapshot()
+	 * @param array<string,bool>  $on_sidebar sidebar_keys()
+	 * @return array{0:string,1:array<string,string>} [ 種類, 快照裡的那一筆（slug、title、cap，子選單另有 parent） ]
+	 */
+	private static function snapshot_kind( string $key, array $snapshot, int $user_id, array $on_sidebar ): array {
+		if ( empty( $snapshot['taken'] ) || isset( $on_sidebar[ $key ] ) ) {
+			return [ '', [] ];
+		}
+		$tops     = is_array( $snapshot['tops'] ?? null ) ? $snapshot['tops'] : [];
+		$subs     = is_array( $snapshot['subs'][ $key ] ?? null ) ? $snapshot['subs'][ $key ] : [];
+		$reg_tops = is_array( $snapshot['registered_tops'] ?? null ) ? $snapshot['registered_tops'] : [];
+		$can      = static fn( array $entry ): bool => '' === (string) ( $entry['cap'] ?? '' ) || user_can( $user_id, (string) $entry['cap'] );
+		if ( isset( $tops[ $key ] ) && is_array( $tops[ $key ] ) ) {
+			return $can( $tops[ $key ] ) ? [ 'removed_before_output', $tops[ $key ] ] : [ '', [] ];
+		}
+		$orphan = null;
+		foreach ( $subs as $entry ) {
+			if ( ! is_array( $entry ) ) {
+				continue;
+			}
+			$parent_key = YSMenuRouter::slug_key( (string) ( $entry['parent'] ?? '' ) );
+			if ( '' !== $parent_key && isset( $tops[ $parent_key ] ) ) {
+				return $can( $entry ) ? [ 'removed_before_output', $entry ] : [ '', [] ];
+			}
+			if ( null === $orphan && ( '' === $parent_key || ! isset( $reg_tops[ $parent_key ] ) ) ) {
+				$orphan = $entry;
+			}
+		}
+		if ( null !== $orphan && [] === array_filter( $subs, static fn( $e ): bool => is_array( $e ) && isset( $reg_tops[ YSMenuRouter::slug_key( (string) ( $e['parent'] ?? '' ) ) ] ) ) ) {
+			return $can( $orphan ) ? [ 'no_parent', $orphan ] : [ '', [] ];
+		}
+		return [ '', [] ];
+	}
+
+	/** v1.12.0：快照裡有這個頁面（頂層或子選單）。 */
+	private static function in_snapshot( string $key, array $snapshot ): bool {
+		return ! empty( $snapshot['taken'] ) && ( isset( $snapshot['tops'][ $key ] ) || ! empty( $snapshot['subs'][ $key ] ) );
+	}
+
+	/**
+	 * v1.12.0：現在側欄上有的頁面（鍵 => true）：listing_menus() 的頂層，與上層也在側欄上的子選單（含這次被「誰看得到」拿掉、設定頁照樣列出的）。
+	 * 設定頁的頁面回呼（畫面輸出時）讀到的是輸出前的側欄；列舉 REST 讀到的是 admin_menu 跑完時的側欄。
+	 *
+	 * @return array<string,bool>
+	 */
+	private static function sidebar_keys(): array {
+		[ $menu, $submenu ] = self::listing_menus();
+		$out  = [];
+		$tops = [];
+		foreach ( $menu as $item ) {
+			$slug = is_array( $item ) ? (string) ( $item[2] ?? '' ) : '';
+			if ( '' !== $slug ) {
+				$out[ YSMenuRouter::slug_key( $slug ) ] = true;
+				$tops[ $slug ]                         = true;
+			}
+		}
+		foreach ( $submenu as $parent => $rows ) {
+			if ( ! isset( $tops[ (string) $parent ] ) || ! is_array( $rows ) ) {
+				continue;
+			}
+			foreach ( $rows as $row ) {
+				$slug = is_array( $row ) ? (string) ( $row[2] ?? '' ) : '';
+				if ( '' !== $slug ) {
+					$out[ YSMenuRouter::slug_key( $slug ) ] = true;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** v1.12.0：「全部選單」分頁一次最多列幾個還沒有規則、不在側欄上的頁面（hidden_page_candidates()；其他的用新增欄位加）。 */
+	private const MAX_HIDDEN_CANDIDATES = 200;
+
+	/**
+	 * v1.12.0：登記過、但不在側欄上（設定頁表格沒列出）、也還沒有規則的頁面，給「全部選單」分頁「不在側欄上的頁面規則」那一區列出來，
+	 * 直接設定「誰看得到」「隱藏」（存檔時當成 unlisted.added 送出）。只列 snapshot_kind() 是 removed_before_output 或 no_parent 的頁；
+	 * 兩個分頁任一個已經有帶規則的列的頁不列（它們在規則列裡）；頁面寫法收不進來的（unlisted_page_slug() 改得了或不收的）不列。
+	 * 畫面輸出前才被拿掉的排前面，各自照登記的順序；最多 MAX_HIDDEN_CANDIDATES 個。
+	 *
+	 * @param array<string,mixed> $config
+	 * @param array<int,mixed>    $listed_slugs 表格上列出的頁面。
+	 * @param array<string,mixed> $snapshot     YSMenuRouter::menu_snapshot()
+	 * @return array<int, array{key:string,slug:string,title:string,level:string,parent:string,parent_title:string,kind:string}>
+	 */
+	public static function hidden_page_candidates( array $config, array $listed_slugs, int $user_id, array $snapshot ): array {
+		if ( empty( $snapshot['taken'] ) ) {
+			return [];
+		}
+		$skip = [];
+		foreach ( $listed_slugs as $slug ) {
+			if ( is_string( $slug ) && '' !== $slug ) {
+				$skip[ YSMenuRouter::slug_key( $slug ) ] = true;
+			}
+		}
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $row ) {
+				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || '' === $row['slug'] ) {
+					continue;
+				}
+				if ( ! empty( $row['hide'] ) || [] !== array_filter( (array) ( $row['roles'] ?? [] ) ) || (int) ( $row['self_only_uid'] ?? 0 ) > 0
+					|| null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+					$skip[ YSMenuRouter::slug_key( $row['slug'] ) ] = true;
+				}
+			}
+		}
+		$tops       = is_array( $snapshot['tops'] ?? null ) ? $snapshot['tops'] : [];
+		$on_sidebar = self::sidebar_keys();
+		$found      = [ 'removed_before_output' => [], 'no_parent' => [] ];
+		$keys       = array_merge( array_keys( $tops ), array_keys( is_array( $snapshot['subs'] ?? null ) ? $snapshot['subs'] : [] ) );
+		foreach ( $keys as $key ) {
+			$key = (string) $key;
+			if ( '' === $key || isset( $skip[ $key ] ) ) {
+				continue;
+			}
+			$skip[ $key ]     = true;
+			[ $kind, $entry ] = self::snapshot_kind( $key, $snapshot, $user_id, $on_sidebar );
+			$slug             = (string) ( $entry['slug'] ?? '' );
+			if ( '' === $kind || '' === $slug || self::unlisted_page_slug( $slug ) !== $slug ) {
+				continue;
+			}
+			$parent           = (string) ( $entry['parent'] ?? '' );
+			$found[ $kind ][] = [
+				'key'          => $key,
+				'slug'         => $slug,
+				'title'        => (string) ( $entry['title'] ?? '' ),
+				'level'        => '' !== $parent ? 'sub' : 'top',
+				'parent'       => $parent,
+				'parent_title' => (string) ( $tops[ YSMenuRouter::slug_key( $parent ) ]['title'] ?? '' ),
+				'kind'         => $kind,
+			];
+		}
+		return array_slice( array_merge( $found['removed_before_output'], $found['no_parent'] ), 0, self::MAX_HIDDEN_CANDIDATES );
+	}
+
+	/** v1.12.0：wp-admin 底下不是頁面的檔案（admin.php 一定帶 page、另外兩個是處理請求的端點），新增規則不收。 */
+	private const NOT_A_PAGE_FILES = [ 'admin.php', 'admin-ajax.php', 'admin-post.php' ];
+
+	/**
+	 * v1.12.0：「新增一個不在側欄上的頁面規則」收的頁面寫法 → 存進設定的 slug（跟擋網址時算的頁面一樣）；收不了回空字串。
+	 * 設定頁的 JS（unlistedPageSlug()）用同一套規則先檢查，存檔時這裡再檢查一次。
+	 *   - 前面的網站網址、/wp-admin/（網站裝在子目錄也一樣）、開頭的 ./ 與 / 拿掉；&amp; 還原；# 後面不看。
+	 *   - admin.php?page=X 換成 X（只帶 page，沒有別的參數）。
+	 *   - wp-admin 底下的檔名：小寫英文、數字、- _ 加 .php（大寫轉小寫；admin.php、admin-ajax.php、admin-post.php 不收）。
+	 *     edit.php、post-new.php 可帶 ?post_type=X；edit-tags.php 可帶 ?taxonomy=X，再帶 &post_type=Y。post 是預設，不寫。
+	 *   - 外掛頁的代稱：英文字母、數字、- _ . /，第一個字是英數字、- 或 _，不能有 ..、結尾不能是 /，最多 200 字。
+	 *   - 其他寫法（帶別的參數、空白、其他符號）不收：擋網址時不看那些參數，存了也不會作用。
+	 */
+	public static function unlisted_page_slug( string $raw ): string {
+		$s = trim( str_replace( '&amp;', '&', $raw ) );
+		$s = (string) preg_replace( '#^https?://[^/?\#]*#i', '', $s );
+		$s = (string) preg_replace( '/#.*$/s', '', $s );
+		if ( 1 === preg_match( '#^(?:[^?]*/)?wp-admin/+(.*)$#is', $s, $m ) ) {
+			$s = $m[1];
+		}
+		$s = (string) preg_replace( '#^(?:\./|/)+#', '', $s );
+		if ( 1 === preg_match( '#^admin\.php\?page=([^&]+)$#i', $s, $m ) ) {
+			$s = rawurldecode( $m[1] );
+		}
+		if ( 1 === preg_match( '/^[a-z0-9_\-]+\.php$/i', $s ) ) {
+			$s = strtolower( $s );
+			return in_array( $s, self::NOT_A_PAGE_FILES, true ) ? '' : $s;
+		}
+		if ( 1 === preg_match( '/^(edit|post-new)\.php\?post_type=([a-z0-9_\-]+)$/i', $s, $m ) ) {
+			$type = strtolower( $m[2] );
+			return strtolower( $m[1] ) . '.php' . ( 'post' === $type ? '' : '?post_type=' . $type );
+		}
+		if ( 1 === preg_match( '/^edit-tags\.php\?taxonomy=([a-z0-9_\-]+)(?:&post_type=([a-z0-9_\-]+))?$/i', $s, $m ) ) {
+			return YSMenuRouter::taxonomy_page_key( strtolower( $m[1] ), strtolower( (string) ( $m[2] ?? '' ) ) );
+		}
+		if ( strlen( $s ) <= 200 && 1 === preg_match( '/^[A-Za-z0-9_\-][A-Za-z0-9_\-.\/]*$/', $s ) && false === strpos( $s, '..' ) && '/' !== substr( $s, -1 ) ) {
+			return $s;
+		}
+		return '';
 	}
 
 	/**
@@ -1061,6 +1254,10 @@ class YSPermissionController {
 	 *   - 「僅限本人」綁給別的帳號的頁面不動（設定頁也只讓看）；綁給的帳號都已經不存在的只准移除（bound_accounts_gone()）。
 	 *     格式不對的部分略過。
 	 *   - 這次表格送出或列出的頁面（$table_keys，table_keys()）不動：那些列以表格送來的為準（手寫的請求也一樣）。
+	 *   - v1.12.0 added（[ { slug, level, parent, roles, access, hide } ]）：新增頁面規則，只收「全部選單」分頁（tab＝ys_cart）：主選單分頁
+	 *     多一列頂層列，側欄就會改照設定的順序重排（沒用過主選單分頁的站原本照 WordPress 的順序）。頁面寫法照 unlisted_page_slug()；
+	 *     沒有任何規則（角色、誰看得到、隱藏都沒有）的不收；同一個頁面只看第一筆；同一個頁面也在 deleted、changed 或表格裡的不收。
+	 *     那個分頁已經有這個頁面的列時跟 changed 一樣改那幾列（綁給別人的照樣不動、不另外加），沒有才在最後加一列（不帶順序，不參與排序）。
 	 *
 	 * @param array<string,mixed> $config     已合併這次表格內容的設定。
 	 * @param array<string,mixed> $slice
@@ -1069,7 +1266,9 @@ class YSPermissionController {
 	 */
 	private static function apply_unlisted_edits( array $config, array $slice, int $user_id, array $table_keys = [] ): array {
 		$tab = 'ys_cart' === ( $slice['tab'] ?? null ) ? 'ys_cart' : 'wp_native';
-		if ( ! is_array( $config[ $tab ]['items'] ?? null ) ) {
+		// v1.12.0：「全部選單」分頁還沒有任何列時，新增（added）照樣收（真的有要加的才建清單）；其他情況照舊什麼都不做。
+		$no_items = ! is_array( $config[ $tab ]['items'] ?? null );
+		if ( $no_items && ( 'ys_cart' !== $tab || ! is_array( $slice['added'] ?? null ) || [] === $slice['added'] ) ) {
 			return $config;
 		}
 
@@ -1102,17 +1301,55 @@ class YSPermissionController {
 				'hide'   => ! empty( $edit['hide'] ),
 			];
 		}
-		if ( [] === $deleted && [] === $changed ) {
+		$added = [];
+		if ( 'ys_cart' === $tab ) {
+			foreach ( is_array( $slice['added'] ?? null ) ? $slice['added'] : [] as $add ) {
+				$slug = is_array( $add ) && is_string( $add['slug'] ?? null ) ? self::unlisted_page_slug( $add['slug'] ) : '';
+				$key  = '' !== $slug ? YSMenuRouter::slug_key( $slug ) : '';
+				if ( '' === $key || isset( $added[ $key ] ) || isset( $deleted[ $key ] ) || isset( $changed[ $key ] ) || isset( $table_keys[ $key ] ) ) {
+					continue;
+				}
+				$parent = is_string( $add['parent'] ?? null ) ? trim( $add['parent'] ) : '';
+				$is_sub = 'sub' === ( $add['level'] ?? null ) && '' !== $parent;
+				// 跟表格的列同一套清理（sanitize_ys_cart_items()：角色、誰看得到、隱藏；沒帶順序就不存順序）。
+				$rows = self::sanitize_ys_cart_items(
+					[
+						[
+							'slug'        => $slug,
+							'level'       => $is_sub ? 'sub' : 'top',
+							'parent_slug' => $is_sub ? $parent : '',
+							'roles'       => array_values( array_filter( is_array( $add['roles'] ?? null ) ? $add['roles'] : [], 'is_string' ) ),
+							'access'      => $add['access'] ?? null,
+							'hide'        => ! empty( $add['hide'] ),
+						],
+					]
+				);
+				$row = $rows[0] ?? null;
+				if ( ! is_array( $row ) || ( [] === $row['roles'] && empty( $row['hide'] ) && ! isset( $row['access'] ) ) ) {
+					continue;
+				}
+				$added[ $key ] = $row;
+			}
+		}
+		if ( [] === $deleted && [] === $changed && [] === $added ) {
 			return $config;
+		}
+		if ( $no_items ) {
+			$config[ $tab ]          = is_array( $config[ $tab ] ?? null ) ? $config[ $tab ] : [];
+			$config[ $tab ]['items'] = [];
 		}
 
 		$sidebar_map = YSMenuRouter::sidebar_self_only_map( $config );
 		$out         = [];
+		$had_rows    = []; // v1.12.0：added 裡已經有列的頁面（照 changed 改，不另外加）。
 		foreach ( $config[ $tab ]['items'] as $row ) {
 			$key = is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) ? YSMenuRouter::slug_key( $row['slug'] ) : '';
-			if ( '' === $key || ( ! isset( $deleted[ $key ] ) && ! isset( $changed[ $key ] ) ) ) {
+			if ( '' === $key || ( ! isset( $deleted[ $key ] ) && ! isset( $changed[ $key ] ) && ! isset( $added[ $key ] ) ) ) {
 				$out[] = $row;
 				continue;
+			}
+			if ( isset( $added[ $key ] ) ) {
+				$had_rows[ $key ] = true;
 			}
 			// 綁給別的帳號的頁面不動；綁給的帳號都已經不存在時只准移除（改照樣不准）。
 			$bound = self::bound_elsewhere( $key, (string) $row['slug'], $config, $sidebar_map, $user_id );
@@ -1123,13 +1360,23 @@ class YSPermissionController {
 			if ( isset( $deleted[ $key ] ) ) {
 				continue;
 			}
-			$row['roles'] = $changed[ $key ]['roles'];
-			$row['hide']  = $changed[ $key ]['hide'];
+			$edit         = $changed[ $key ] ?? [
+				'roles'  => $added[ $key ]['roles'],
+				'access' => $added[ $key ]['access'] ?? null,
+				'hide'   => ! empty( $added[ $key ]['hide'] ),
+			];
+			$row['roles'] = $edit['roles'];
+			$row['hide']  = $edit['hide'];
 			unset( $row['access'] );
-			if ( null !== $changed[ $key ]['access'] ) {
-				$row['access'] = $changed[ $key ]['access'];
+			if ( null !== $edit['access'] ) {
+				$row['access'] = $edit['access'];
 			}
 			$out[] = $row;
+		}
+		foreach ( $added as $key => $row ) {
+			if ( ! isset( $had_rows[ $key ] ) ) {
+				$out[] = $row;
+			}
 		}
 		$config[ $tab ]['items'] = $out;
 		return $config;
@@ -1272,13 +1519,23 @@ class YSPermissionController {
 	 * 主動 do_action( 'admin_menu' )，避免 REST 請求時拿到空陣列。
 	 */
 	public static function enumerate_menus( \WP_REST_Request $request ): \WP_REST_Response {
-		self::ensure_admin_menu_populated();
+		// v1.12.0：這次請求也記選單（YSMenuRouter::want_menu_snapshot()）：admin_menu 由下面觸發時，本外掛在 admin_menu 的最後記快照；
+		// admin_menu 這次請求已經跑過（沒有觸發）或沒記到時，照現在的側欄記一次。回應多 hidden_pages：登記過、不在側欄上、
+		// 也還沒有規則的頁（hidden_page_candidates()；REST 沒有畫面輸出，列得到的是沒有上層選單的頁）。
+		YSMenuRouter::want_menu_snapshot();
+		if ( ! self::ensure_admin_menu_populated() || empty( YSMenuRouter::menu_snapshot()['taken'] ) ) {
+			YSMenuRouter::remember_menu_snapshot();
+		}
+		$native = self::get_all_admin_menu_items();
+		$cart   = self::get_all_ys_cart_endpoints();
+		$listed = array_merge( array_column( $native, 'slug' ), array_column( $cart, 'slug' ) );
 
 		return new \WP_REST_Response(
 			[
 				'success'           => true,
-				'wp_native_top'     => self::get_all_admin_menu_items(),
-				'ys_cart_endpoints' => self::get_all_ys_cart_endpoints(),
+				'wp_native_top'     => $native,
+				'ys_cart_endpoints' => $cart,
+				'hidden_pages'      => self::hidden_page_candidates( YSMenuRouter::get_config(), $listed, get_current_user_id(), YSMenuRouter::menu_snapshot() ),
 			],
 			200
 		);
@@ -1289,12 +1546,14 @@ class YSPermissionController {
 	 *
 	 * REST API 預設不載入 wp-admin context，$menu 通常為空。
 	 * 我們需要動態列舉 sidebar 內容，所以主動 trigger admin_menu hook。
+	 *
+	 * @return bool v1.12.0：這一次有沒有觸發 admin_menu。
 	 */
-	private static function ensure_admin_menu_populated(): void {
+	private static function ensure_admin_menu_populated(): bool {
 		global $menu, $submenu;
 
 		if ( ! empty( $menu ) ) {
-			return;
+			return false;
 		}
 
 		// 載入 admin menu 系統檔案（含 $menu / $submenu globals 與相關 helpers）
@@ -1312,7 +1571,9 @@ class YSPermissionController {
 		if ( did_action( 'admin_menu' ) === 0 ) {
 			do_action( '_admin_menu' );
 			do_action( 'admin_menu' );
+			return true;
 		}
+		return false;
 	}
 
 	/**

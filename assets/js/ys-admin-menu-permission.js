@@ -118,6 +118,37 @@
                 unlistedTable.addEventListener( 'change', markDirty );
             }
         }
+        // v1.12.0：「新增一個不在側欄上的頁面規則」（「全部選單」分頁）：寫法對、表上與這一區都還沒有，才在這一區最後加一列。
+        var addSlugInput = document.getElementById( 'ys-ec-unlisted-add-slug' );
+        var addSlugBtn = document.getElementById( 'ys-ec-unlisted-add' );
+        var addSlugStatus = document.getElementById( 'ys-ec-unlisted-add-status' );
+        if ( unlistedTbody && addSlugInput && addSlugBtn ) {
+            var addUnlisted = function () {
+                var slug = unlistedPageSlug( addSlugInput.value );
+                if ( '' === slug ) {
+                    setStatus( addSlugStatus, '寫法不對：外掛的頁面填 admin.php?page= 後面那一段，WordPress 的頁面填 wp-admin 底下的檔名（見下面的說明）', '#dc2626' );
+                    addSlugInput.focus();
+                    return;
+                }
+                var dup = findPageRow( slug );
+                if ( dup ) {
+                    setStatus( addSlugStatus, '這一頁已經在上面的表格或這一區裡，直接在那一列設定', '#b45309' );
+                    flashRow( dup );
+                    return;
+                }
+                unlistedTbody.appendChild( buildUnlistedRow( slug ) );
+                addSlugInput.value = '';
+                setStatus( addSlugStatus, '已加在這一區的最後一列，設定「誰看得到」或「隱藏」後按「儲存設定」', '#16a34a', 4000 );
+                markDirty();
+            };
+            addSlugBtn.addEventListener( 'click', addUnlisted );
+            addSlugInput.addEventListener( 'keydown', function ( e ) {
+                if ( 'Enter' === e.key ) {
+                    e.preventDefault();
+                    addUnlisted();
+                }
+            } );
+        }
         syncCopyButtons();
         if ( 'wp_native' !== tab ) {
             addApplyChildrenButtons( tbody );
@@ -370,16 +401,27 @@
         var hideCb = row.querySelector( '.ys-ec-hide-checkbox' );
         return { roles: who.roles, access: who.access, hide: hideCb ? !! hideCb.checked : false };
     }
+    // v1.12.0：「全部選單」分頁還沒有規則的頁面（候選）與自己新增的頁面（tr[data-unlisted-new]）。快照裡的鍵是 NEW_KEY＋頁面，
+    // 跟已有規則的列（data-unlisted-key）分開；頁面的鍵不會有換行。
+    var NEW_KEY = '\n';
     function unlistedSnapshot( tbody ) {
         var out = {};
         Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-unlisted-key]' ), function ( row ) {
             out[ row.getAttribute( 'data-unlisted-key' ) ] = JSON.stringify( unlistedState( row ) );
         } );
+        Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-unlisted-new]' ), function ( row ) {
+            out[ NEW_KEY + ( row.getAttribute( 'data-slug' ) || '' ) ] = JSON.stringify( unlistedState( row ) );
+        } );
         return out;
     }
+    function unlistedHasRules( s ) {
+        return !! ( s && ( ( s.roles && s.roles.length ) || s.access || s.hide ) );
+    }
     // 存檔要送的：改過的（跟載入時不同）與移除的（載入時有、現在沒有）；沒動的不送，伺服器照原樣保留。
+    // v1.12.0：新增的頁面（added）：設了規則、而且跟上次存成功時不同的才送；上次存過規則、現在規則都拿掉或那一列移除了，送 deleted（以頁面）。
     function unlistedPayload( tbody, initial, tab ) {
         var changed = [];
+        var added = [];
         var present = {};
         Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-unlisted-key]' ), function ( row ) {
             var key = row.getAttribute( 'data-unlisted-key' );
@@ -389,8 +431,90 @@
                 changed.push( { key: key, roles: now.roles, access: now.access, hide: now.hide } );
             }
         } );
-        var deleted = Object.keys( initial ).filter( function ( key ) { return ! present[ key ]; } );
-        return { tab: tab, changed: changed, deleted: deleted };
+        var deleted = Object.keys( initial ).filter( function ( key ) { return 0 !== key.indexOf( NEW_KEY ) && ! present[ key ]; } );
+        var seenNew = {};
+        Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-unlisted-new]' ), function ( row ) {
+            var slug = row.getAttribute( 'data-slug' ) || '';
+            if ( '' === slug || seenNew[ slug ] ) { return; }
+            seenNew[ slug ] = true;
+            var now = unlistedState( row );
+            var was = initial[ NEW_KEY + slug ];
+            if ( was === JSON.stringify( now ) ) { return; }
+            if ( unlistedHasRules( now ) ) {
+                added.push( { slug: slug, level: row.getAttribute( 'data-unlisted-level' ) || 'top', parent: row.getAttribute( 'data-unlisted-parent' ) || '', roles: now.roles, access: now.access, hide: now.hide } );
+            } else if ( unlistedHasRules( parseJson( was ) ) ) {
+                deleted.push( slug );
+            }
+        } );
+        Object.keys( initial ).forEach( function ( key ) {
+            if ( 0 !== key.indexOf( NEW_KEY ) ) { return; }
+            var slug = key.slice( NEW_KEY.length );
+            if ( '' !== slug && ! seenNew[ slug ] && unlistedHasRules( parseJson( initial[ key ] ) ) ) {
+                deleted.push( slug );
+            }
+        } );
+        return { tab: tab, changed: changed, deleted: deleted, added: added };
+    }
+
+    // v1.12.0：「新增一個不在側欄上的頁面規則」收的頁面寫法（跟 PHP YSPermissionController::unlisted_page_slug() 同一套；存檔時伺服器再檢查一次）。
+    // 收不了回空字串。
+    var NOT_A_PAGE_FILES = [ 'admin.php', 'admin-ajax.php', 'admin-post.php' ];
+    function unlistedPageSlug( raw ) {
+        var s = trimStr( String( raw || '' ).replace( /&amp;/g, '&' ) );
+        s = s.replace( /^https?:\/\/[^\/?#]*/i, '' ).replace( /#[\s\S]*$/, '' );
+        var m = s.match( /^(?:[^?]*\/)?wp-admin\/+([\s\S]*)$/i );
+        if ( m ) { s = m[1]; }
+        s = s.replace( /^(?:\.\/|\/)+/, '' );
+        m = s.match( /^admin\.php\?page=([^&]+)$/i );
+        if ( m ) {
+            try { s = decodeURIComponent( m[1] ); } catch ( e ) { return ''; }
+        }
+        if ( /^[a-z0-9_\-]+\.php$/i.test( s ) ) {
+            s = s.toLowerCase();
+            return NOT_A_PAGE_FILES.indexOf( s ) >= 0 ? '' : s;
+        }
+        m = s.match( /^(edit|post-new)\.php\?post_type=([a-z0-9_\-]+)$/i );
+        if ( m ) {
+            var type = m[2].toLowerCase();
+            return m[1].toLowerCase() + '.php' + ( 'post' === type ? '' : '?post_type=' + type );
+        }
+        m = s.match( /^edit-tags\.php\?taxonomy=([a-z0-9_\-]+)(?:&post_type=([a-z0-9_\-]+))?$/i );
+        if ( m ) {
+            var postType = ( m[2] || '' ).toLowerCase();
+            return 'edit-tags.php?taxonomy=' + m[1].toLowerCase() + ( '' !== postType && 'post' !== postType ? '&post_type=' + postType : '' );
+        }
+        if ( s.length <= 200 && /^[A-Za-z0-9_\-][A-Za-z0-9_\-.\/]*$/.test( s ) && s.indexOf( '..' ) < 0 && '/' !== s.slice( -1 ) ) {
+            return s;
+        }
+        return '';
+    }
+
+    // v1.12.0：表格或「不在側欄上的頁面規則」那一區已經有這一頁（&amp; 當成 &）。
+    function findPageRow( slug ) {
+        var norm = function ( v ) { return String( v || '' ).replace( /&amp;/g, '&' ); };
+        var want = norm( slug );
+        var rows = document.querySelectorAll( '#ys-ec-permission-rows tr[data-slug], #ys-ec-unlisted-rows tr[data-slug]' );
+        for ( var i = 0; i < rows.length; i++ ) {
+            if ( norm( rows[ i ].getAttribute( 'data-slug' ) ) === want ) { return rows[ i ]; }
+        }
+        return null;
+    }
+
+    // v1.12.0：自己新增的頁面一列（存成頂層、沒有上層；跟候選列同一套控制項，另有 × 拿掉）。
+    function buildUnlistedRow( slug ) {
+        var row = document.createElement( 'tr' );
+        row.setAttribute( 'data-unlisted-new', '1' );
+        row.setAttribute( 'data-unlisted-typed', '1' );
+        row.setAttribute( 'data-slug', slug );
+        row.setAttribute( 'data-unlisted-level', 'top' );
+        row.setAttribute( 'data-unlisted-parent', '' );
+        row.innerHTML = '<td><div class="menu-line"><code>' + escHtml( slug ) + '</code><span class="level-badge">頂層</span>'
+            + '<span class="ys-ec-preview-badges" aria-live="polite"></span></div>'
+            + '<p class="description">' + escHtml( '你新增的頁面（還沒儲存）。設定「誰看得到」或「隱藏」後按「儲存設定」；兩個都沒設定的不會存。' ) + '</p></td>'
+            + '<td><div class="role-cb-group">' + accessPickerHtml( [], null, false ) + '</div></td>'
+            + '<td class="ys-ec-hide-cb"><input type="checkbox" class="ys-ec-hide-checkbox" title="勾選後這一頁對管理員以外的帳號隱藏（直接開網址也擋）"></td>'
+            + '<td class="ys-ec-row-actions"><button type="button" class="ysca-btn ysca-btn--ghost ysca-btn--sm ys-ec-unlisted-remove" title="移除這個頁面的規則（按「儲存設定」後生效）">×</button></td>';
+        return row;
     }
 
     // ── 建立 payload ──
