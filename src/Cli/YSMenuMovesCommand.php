@@ -26,6 +26,7 @@ final class YSMenuMovesCommand {
 
 	/**
 	 * 顯示 YS CART 有沒有提供搬家對照、遷移標記、鎖、備份與後台提醒的狀態。
+	 * 有過靜默的遷移（其他外掛要求不出提醒）時，另列最近一次那一輪的明細：每一種調整幾筆。
 	 *
 	 * ## EXAMPLES
 	 *
@@ -76,6 +77,21 @@ final class YSMenuMovesCommand {
 				: sprintf( '%s UTC，版本 %s，%s，新套用 %d 筆', gmdate( 'Y-m-d H:i:s', (int) ( $last['at'] ?? 0 ) ), (string) ( $last['version'] ?? '' ), ! empty( $last['changed'] ) ? '改了設定' : '設定不用改', count( (array) ( $last['applied'] ?? [] ) ) )
 					. ( ! empty( $last['silent'] ) ? '；靜默啟用之後的第一次，沒有出提醒' : '' ),
 		];
+		// v1.12.0：靜默的那一輪不出後台提醒，明細只在遷移紀錄裡。列出最近一次那一輪每一種調整幾筆（從那一輪的 entries 算，不另外記），
+		// 客服遇到「某一頁打不開」時從這裡看那一輪改了什麼（例如改成隱藏、僅限本人綁不同帳號）。沒有靜默過就不列。
+		$silent_run = null;
+		foreach ( array_reverse( $log['runs'] ) as $run ) {
+			if ( ! empty( $run['silent'] ) ) {
+				$silent_run = $run;
+				break;
+			}
+		}
+		if ( null !== $silent_run ) {
+			$rows[] = [
+				'項目' => '最近一次靜默遷移的明細',
+				'值'   => gmdate( 'Y-m-d H:i:s', (int) ( $silent_run['at'] ?? 0 ) ) . ' UTC：' . self::entry_counts( (array) ( $silent_run['entries'] ?? [] ) ),
+			];
+		}
 		$event  = empty( $log['events'] ) ? null : $log['events'][ count( $log['events'] ) - 1 ];
 		$rows[] = [
 			'項目' => '啟用時的處理',
@@ -241,6 +257,28 @@ final class YSMenuMovesCommand {
 			return '[' . implode( ',', array_map( static fn( $x ) => is_scalar( $x ) ? (string) $x : '…', $v ) ) . ']';
 		}
 		return (string) $v;
+	}
+
+	/**
+	 * v1.12.0：一輪遷移紀錄的 entries 每一種幾筆，照第一次出現的順序，例如「「綁定的帳號原本看不到，改成隱藏」2 筆、…」；沒有回「沒有明細」。
+	 *
+	 * @param array<int,mixed> $entries
+	 */
+	private static function entry_counts( array $entries ): string {
+		$counts = [];
+		foreach ( $entries as $e ) {
+			$type            = is_array( $e ) && is_string( $e['type'] ?? null ) ? $e['type'] : '';
+			$counts[ $type ] = ( $counts[ $type ] ?? 0 ) + 1;
+		}
+		if ( [] === $counts ) {
+			return '沒有明細';
+		}
+		$parts = [];
+		foreach ( $counts as $type => $n ) {
+			$type    = (string) $type;
+			$parts[] = '「' . ( '' === $type ? '其他' : self::label( $type ) ) . '」' . $n . ' 筆';
+		}
+		return implode( '、', $parts );
 	}
 
 	/**
