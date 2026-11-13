@@ -194,7 +194,36 @@ class YSMenuRouter {
 			. '#adminmenu .wp-submenu li.ys-am-subhead>a{pointer-events:none;cursor:default;font-size:11px !important;font-weight:600;'
 			. 'letter-spacing:.06em;text-transform:uppercase;opacity:.62;padding-top:8px !important;box-shadow:none !important;background:transparent !important;}'
 			. '#adminmenu .wp-submenu li.ys-am-subhead:first-child>a{padding-top:4px !important;}'
+			. self::section_label_yield_css()
 			. '</style>';
+	}
+
+	/**
+	 * v1.12.0：站上有 YS CART 時，分組標籤與子選單標題的外觀讓位給 YS CART 的「原生選單樣式」。
+	 *
+	 * 只在 YS CART 的選單樣式套用的頁面（body.ys-theme-active）生效：字色、字級、行高、字重與左右內距改讀 YS CART 印的變數，
+	 * 跟 YS CART 選單畫布的分組標題同一組，左側選單與 YS CART 頁面裡的選單長得一樣。上面本外掛自己的規則照印，
+	 * YS CART 的選單樣式沒套用的頁面照本外掛的設定。結構規則（不可點、藏圖示與箭頭、名稱左內距 0、圖示列收掉）不在這裡、不變。
+	 * 選擇器多一個 body class，權重比本外掛自己的規則高；滑過、聚焦、浮出開著的那條跟本外掛的同權重，靠較晚印勝出。
+	 */
+	private static function section_label_yield_css(): string {
+		if ( ! \YangSheep\AdminMenu\Theme\YSAdminThemeRenderer::yields_to_ys_cart() ) {
+			return '';
+		}
+
+		return 'body.ys-theme-active #adminmenu li.ys-am-section-label>a.menu-top{'
+			. 'margin:.75em 0 .25em !important;padding:0 var(--ys-theme-menu-item-x) !important;'
+			. 'color:var(--ys-theme-submenu-text) !important;opacity:1 !important;background:transparent !important;'
+			. 'font-size:var(--ys-theme-submenu-font-size) !important;font-weight:700 !important;}'
+			. 'body.ys-theme-active #adminmenu li.ys-am-section-label>a.menu-top .wp-menu-name{line-height:var(--ys-theme-submenu-line-height) !important;}'
+			. 'body.ys-theme-active #adminmenu li.ys-am-section-label>a.menu-top:hover,'
+			. 'body.ys-theme-active #adminmenu li.ys-am-section-label>a.menu-top:focus,'
+			. 'body.ys-theme-active #adminmenu li.ys-am-section-label.opensub>a.menu-top{'
+			. 'background:transparent !important;color:var(--ys-theme-submenu-text) !important;}'
+			. 'body.ys-theme-active #adminmenu .wp-submenu li.ys-am-subhead>a{'
+			. 'color:var(--ys-theme-submenu-text) !important;opacity:1 !important;'
+			. 'font-size:var(--ys-theme-submenu-font-size) !important;font-weight:700 !important;'
+			. 'line-height:var(--ys-theme-submenu-line-height) !important;}';
 	}
 
 	/**

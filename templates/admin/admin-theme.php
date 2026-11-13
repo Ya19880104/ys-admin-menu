@@ -151,7 +151,7 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 	<?php if ( ! empty( $ys_cart_notice ) ) : // v1.11.0：有 YS CART 時本頁的皮膚設定不會套用（YSAdminThemeRenderer 讓位）。 ?>
 		<div class="ys-admin-note ys-admin-note--warning">
 			<p>
-				<strong>已安裝 YS CART：</strong>後台左側選單的配色、字級與留白由 YS CART 的「原生選單樣式」頁設定，這一頁的「啟用」「顏色」「文字大小」「選單項留白」「子選單項」目前不會套用，停用 YS CART 後才會生效；「分組標籤樣式」不受影響，照樣套用。設定照樣可以儲存。
+				<strong>已安裝 YS CART：</strong>後台左側選單的配色、字級與留白由 YS CART 的「原生選單樣式」頁設定，這一頁的「啟用」「顏色」「文字大小」「選單項留白」「子選單項」目前不會套用，停用 YS CART 後才會生效；「分組標籤樣式」也一樣：YS CART 的選單樣式套用時，分組標籤與子選單標題的字色、字級和行高跟著 YS CART 的子選單設定，這裡的設定在其他頁面與停用 YS CART 後生效。設定照樣可以儲存。
 				<?php if ( '' !== (string) ( $ys_cart_notice['url'] ?? '' ) ) : ?>
 					<a href="<?php echo esc_url( (string) $ys_cart_notice['url'] ); ?>">前往 YS CART 的原生選單樣式</a>
 				<?php endif; ?>
@@ -212,6 +212,9 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 
 		<section class="ysca-card">
 			<div class="ysca-card__head"><div><h3 class="ysca-card__title">分組標籤樣式</h3><p class="ysca-card__sub">「分組標籤」＝在選單排序頁插入的「帶標題分隔列」，會在側欄顯示為不可點的區塊小標；此區可調整其外觀，且不套用 hover 效果。</p></div></div>
+			<?php if ( ! empty( $ys_cart_notice ) ) : ?>
+				<div class="ys-admin-note ys-admin-note--info"><p>已安裝 YS CART：YS CART 的選單樣式套用的頁面，分組標籤與子選單標題的字色、字級和行高照 YS CART 的子選單設定；這一區的設定在其他頁面與停用 YS CART 後生效。</p></div>
+			<?php endif; ?>
 			<div class="ysca-card__body">
 				<div class="ys-admin-grid-2">
 					<?php
