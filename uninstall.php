@@ -5,6 +5,7 @@
  * 預設「保留」所有設定 — 只有使用者在白牌設定頁明確勾選
  * 「刪除外掛時一併清除所有設定」（option `ys_admin_menu_purge_on_uninstall` = 'yes'）
  * 時，才會移除本外掛的所有 wp_options。
+ * 多站網路每個站看自己的勾選、刪自己的（v1.12.0 起；以前只看主站的勾選、只刪主站的）。
  *
  * 注意：本外掛的選單設定與樣式設定皆儲存於 wp_options；v1.6.0 的登入次數限制另有三張資料表（見下面，一律刪）。
  * v1.3.0 的「複製到主選單」（top_copies）與複製項的排序、名稱、圖示（wp_native.items[]）都存在
@@ -20,15 +21,39 @@
 
 defined( 'WP_UNINSTALL_PLUGIN' ) || exit;
 
+// v1.12.0：多站網路逐站做的事都走這裡。每次向 get_sites() 取一批站（100 個站的 ID），逐站切過去做完再切回來，
+// 取到不滿一批為止；不一次取全部的站。同一個站在同一件事只做一次：有外掛改寫站台查詢、不理 offset 而每次都回同一批時也會停。
+$ys_admin_menu_each_site = static function ( callable $task ): void {
+	$done   = array();
+	$offset = 0;
+	do {
+		$batch = get_sites( array( 'fields' => 'ids', 'number' => 100, 'offset' => $offset ) );
+		$batch = is_array( $batch ) ? $batch : array();
+		$fresh = 0;
+		foreach ( $batch as $site_id ) {
+			$site_id = (int) $site_id;
+			if ( $site_id < 1 || isset( $done[ $site_id ] ) ) {
+				continue;
+			}
+			$done[ $site_id ] = true;
+			++$fresh;
+			switch_to_blog( $site_id );
+			$task();
+			restore_current_blog();
+		}
+		$offset += 100;
+	} while ( 100 === count( $batch ) && $fresh > 0 );
+};
+
 // v1.4.0：Cloudflare Turnstile 的 Secret Key 不論有沒有勾「刪除外掛時一併清除所有設定」都刪掉——
 // 金鑰不該留在已移除外掛的資料庫裡。重新安裝後要重新填 Secret Key；在那之前 Turnstile 不會生效（不會擋登入）。
-// 多站網路：每個站都有自己的 option，逐站刪除（其他設定的清除照舊只看主站的勾選）。
+// 多站網路：每個站都有自己的 option，逐站刪除（其他設定看各站自己的勾選，見最下面）。
 if ( is_multisite() ) {
-	foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $ys_admin_menu_site_id ) {
-		switch_to_blog( (int) $ys_admin_menu_site_id );
-		delete_option( 'ys_admin_menu_turnstile_secret_key' );
-		restore_current_blog();
-	}
+	$ys_admin_menu_each_site(
+		static function (): void {
+			delete_option( 'ys_admin_menu_turnstile_secret_key' );
+		}
+	);
 } else {
 	delete_option( 'ys_admin_menu_turnstile_secret_key' );
 }
@@ -47,18 +72,14 @@ $ys_admin_menu_drop_login_guard = static function () {
 	wp_clear_scheduled_hook( 'ys_admin_menu_login_guard_cleanup' );
 };
 if ( is_multisite() ) {
-	foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $ys_admin_menu_site_id ) {
-		switch_to_blog( (int) $ys_admin_menu_site_id );
-		$ys_admin_menu_drop_login_guard();
-		restore_current_blog();
-	}
+	$ys_admin_menu_each_site( $ys_admin_menu_drop_login_guard );
 } else {
 	$ys_admin_menu_drop_login_guard();
 }
 
 // v1.5.0：YS CART 選單搬家的遷移標記、遷移紀錄、遷移鎖、遷移前備份（ys_admin_menu_config_pre_moves_<版本>），以及啟用時
 // 另存的 YS CART 那份（ys_admin_menu_core_copy_pre_activation）。
-// 勾了「刪除外掛時一併清除所有設定」才刪；多站網路逐站看那個站自己的勾選、刪那個站的（單站在下面一起刪）。
+// 勾了「刪除外掛時一併清除所有設定」才刪，跟下面其他設定一起刪（多站網路看那個站自己的勾選、刪那個站的）。
 $ys_admin_menu_purge_moves = static function () {
 	global $wpdb;
 	foreach ( array( 'ys_admin_menu_moves_applied', 'ys_admin_menu_moves_log', 'ys_admin_menu_moves_lock', 'ys_admin_menu_core_copy_pre_activation' ) as $ys_admin_menu_moves_option ) {
@@ -69,21 +90,8 @@ $ys_admin_menu_purge_moves = static function () {
 		delete_option( (string) $ys_admin_menu_backup );
 	}
 };
-if ( is_multisite() ) {
-	foreach ( get_sites( array( 'fields' => 'ids', 'number' => 0 ) ) as $ys_admin_menu_site_id ) {
-		switch_to_blog( (int) $ys_admin_menu_site_id );
-		if ( 'yes' === get_option( 'ys_admin_menu_purge_on_uninstall', 'no' ) ) {
-			$ys_admin_menu_purge_moves();
-		}
-		restore_current_blog();
-	}
-}
 
-// 未勾選清除 → 保留其他所有設定（重新安裝時沿用）。
-if ( 'yes' !== get_option( 'ys_admin_menu_purge_on_uninstall', 'no' ) ) {
-	return;
-}
-
+// 勾了「刪除外掛時一併清除所有設定」才刪的設定（沒勾＝保留，重新安裝時沿用）。
 $ys_admin_menu_options = [
 	'ys_admin_menu_config',
 	'ys_admin_menu_theme_config',
@@ -174,7 +182,9 @@ $ys_admin_menu_options = [
 // 只有「確定沒裝」才刪：外掛目錄讀得到、每個外掛子目錄都讀得到、硬碟上沒有 ys-cart.php、重新讀的外掛清單與啟用中清單都沒有
 // YS CART（主檔 ys-cart.php、名稱 YS CART 或 Text Domain ys-cart）。get_plugins() 讀不到外掛目錄時回空陣列、讀不到的子目錄直接
 // 略過，清單也可能是快取，所以清單是空的或少東西都不能當成沒裝；讀不到、不確定時一律保留。
-$ys_admin_menu_ys_cart_absent = static function (): bool {
+// v1.12.0：常數、外掛目錄、外掛清單、網路啟用清單整個網路都一樣，第一次用到時查一次就記住（多站網路很多站勾了清除時
+// 不重複讀外掛目錄）；每個站自己的啟用中清單在各站查（下面的 $ys_admin_menu_ys_cart_absent）。
+$ys_admin_menu_ys_cart_not_installed = static function (): bool {
 	if ( defined( 'YS_ECOMMERCE_VERSION' ) ) {
 		return false;
 	}
@@ -223,32 +233,63 @@ $ys_admin_menu_ys_cart_absent = static function (): bool {
 			return false;
 		}
 	}
-	// 3. 啟用中清單（單站與網路啟用）有 YS CART 的主檔：外掛檔暫時讀不到也不刪。
-	$active = (array) get_option( 'active_plugins', [] );
+	// 3. 網路啟用的清單有 YS CART 的主檔：外掛檔暫時讀不到也不刪。
 	if ( is_multisite() && function_exists( 'get_site_option' ) ) {
-		$active = array_merge( $active, array_keys( (array) get_site_option( 'active_sitewide_plugins', [] ) ) );
+		foreach ( array_keys( (array) get_site_option( 'active_sitewide_plugins', [] ) ) as $file ) {
+			if ( is_string( $file ) && 'ys-cart.php' === basename( $file ) ) {
+				return false;
+			}
+		}
 	}
-	foreach ( $active as $file ) {
+	return true;
+};
+$ys_admin_menu_ys_cart_not_installed_memo = null;
+$ys_admin_menu_ys_cart_absent             = static function () use ( $ys_admin_menu_ys_cart_not_installed, &$ys_admin_menu_ys_cart_not_installed_memo ): bool {
+	if ( null === $ys_admin_menu_ys_cart_not_installed_memo ) {
+		$ys_admin_menu_ys_cart_not_installed_memo = $ys_admin_menu_ys_cart_not_installed();
+	}
+	if ( ! $ys_admin_menu_ys_cart_not_installed_memo ) {
+		return false;
+	}
+	// 4. 這個站的啟用中清單有 YS CART 的主檔：外掛檔暫時讀不到也不刪。
+	foreach ( (array) get_option( 'active_plugins', [] ) as $file ) {
 		if ( is_string( $file ) && 'ys-cart.php' === basename( $file ) ) {
 			return false;
 		}
 	}
 	return true;
 };
-if ( $ys_admin_menu_ys_cart_absent() ) {
-	$ys_admin_menu_options[] = 'ys_ec_menu_config';
-}
 
-foreach ( $ys_admin_menu_options as $ys_admin_menu_option ) {
-	delete_option( $ys_admin_menu_option );
-}
-
-// v1.5.0：單站的遷移標記、紀錄、鎖、備份（多站已在上面逐站處理）。
-if ( ! is_multisite() ) {
+// 勾了清除的站要刪的：上面的設定清單（確定沒裝 YS CART 時加上 ys_ec_menu_config）、選單搬家的紀錄與備份，
+// 以及 v1.4.0 Turnstile 事件紀錄的節流暫存（一分鐘後本來就會過期）。
+$ys_admin_menu_purge_site = static function () use ( $ys_admin_menu_options, $ys_admin_menu_ys_cart_absent, $ys_admin_menu_purge_moves ): void {
+	$options = $ys_admin_menu_options;
+	if ( $ys_admin_menu_ys_cart_absent() ) {
+		$options[] = 'ys_ec_menu_config';
+	}
+	foreach ( $options as $option ) {
+		delete_option( $option );
+	}
 	$ys_admin_menu_purge_moves();
+	foreach ( [ 'unreachable', 'config_blocked', 'secret_invalid' ] as $reason ) {
+		delete_transient( 'ys_admin_menu_ts_log_' . $reason );
+	}
+};
+
+// 多站網路：逐站看那個站自己的勾選，勾了的站刪那個站的（v1.12.0；以前只看主站的勾選、只刪主站的，其他站的設定會留著）。
+if ( is_multisite() ) {
+	$ys_admin_menu_each_site(
+		static function () use ( $ys_admin_menu_purge_site ): void {
+			if ( 'yes' === get_option( 'ys_admin_menu_purge_on_uninstall', 'no' ) ) {
+				$ys_admin_menu_purge_site();
+			}
+		}
+	);
+	return;
 }
 
-// v1.4.0：Turnstile 事件紀錄的節流暫存（一分鐘後本來就會過期）。
-foreach ( [ 'unreachable', 'config_blocked', 'secret_invalid' ] as $ys_admin_menu_reason ) {
-	delete_transient( 'ys_admin_menu_ts_log_' . $ys_admin_menu_reason );
+// 單站：未勾選清除 → 保留其他所有設定（重新安裝時沿用）。
+if ( 'yes' !== get_option( 'ys_admin_menu_purge_on_uninstall', 'no' ) ) {
+	return;
 }
+$ys_admin_menu_purge_site();
