@@ -269,6 +269,8 @@ class YSMenuRouter {
 
 		// v1.11.0：「選單與權限」頁記下套用規則之前登記過的選單（「不在側欄上的頁面規則」分辨沒有這個選單、還是你的側欄看不到）。
 		self::remember_registered_menus();
+		// v1.12.0：設定裡有勾「底下的子選單也照這個設定」的上層時，記下這次請求「子頁 → 上層」的登記結構（本外掛的規則還沒動選單）。
+		self::remember_page_parents( $config );
 
 		// v1.5.1：「電商工具箱」的共用整理（Hub client 2.0.4 起）先在這裡跑，本外掛的設定在它之後生效。
 		self::take_over_toolbox_normalizer();
@@ -3531,6 +3533,221 @@ class YSMenuRouter {
 		return $out;
 	}
 
+	// ─────────────────────────────────────────────
+	// v1.12.0：子頁跟著上層擋（上層列的 access_cascade；做成選項，不預設繼承）
+	//
+	//   - 上層列勾了「底下的子選單也照這個設定（包括之後才出現的子選單）」（access_cascade＝true，要有 access）時，
+	//     沒有自己 access 列的子頁，側欄與直接網址都照上層的 access 判斷（index_denies() → cascade_denies()）。
+	//   - 子頁自己有 access 列就只看自己的；本外掛自己的頁面不跟著擋，也不當串聯的上層。
+	//   - 只看直接上層；原本的上層與現在顯示的上層都算（page_parent_keys()），只會更嚴。
+	// ─────────────────────────────────────────────
+
+	/** v1.12.0：這次請求的「子頁 → 上層」登記結構（remember_page_parents()；頂層記成沒有上層）。 @var array<string,array<int,string>> */
+	private static array $page_parents = [];
+
+	/** v1.12.0：filter ys_admin_menu_page_parents 的結果（每個請求每頁問一次；remember_page_parents() 清掉）。 @var array<string,array<int,string>> */
+	private static array $filtered_parents = [];
+
+	/**
+	 * v1.12.0：設定裡有沒有勾了「底下的子選單也照這個設定」的上層列（試算要不要先把後台選單跑一次也看這個）。
+	 *
+	 * @param array<string,mixed> $config
+	 */
+	public static function has_cascade_rows( array $config ): bool {
+		return null !== self::cascade_context( $config );
+	}
+
+	/**
+	 * v1.12.0：串聯要用的資料；設定裡沒有勾串聯的上層列時回 null（不記、不查，現有的站零成本）。
+	 *   - rows：上層的鍵 => [ 清過的 access, … ]（兩個分頁的頂層列；全部選單分頁只看 level=top；本外掛自己的頁面不算）。
+	 *   - parents：全部選單分頁存過的列：頁 => [ 原本的上層（子選單列的 parent_slug）、顯示的上層（display_parent） ]。
+	 *   - promoted：已移到主選單的頂層連結的鍵 => 那一頁的鍵（promoted_page_keys()）。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array{rows:array<string,array<int,array<string,mixed>>>,parents:array<string,array<string,bool>>,promoted:array<string,string>}|null
+	 */
+	private static function cascade_context( array $config ): ?array {
+		$rows = [];
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $item ) {
+				if ( ! is_array( $item ) || empty( $item['access_cascade'] ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null )
+					|| ( 'ys_cart' === $tab && 'top' !== ( $item['level'] ?? 'top' ) ) ) {
+					continue;
+				}
+				$access = self::sanitize_access( $item['access'] ?? null );
+				$key    = self::slug_key( $item['slug'] );
+				if ( null !== $access && '' !== $key && ! self::is_own_page( $key ) ) {
+					$rows[ $key ][] = $access;
+				}
+			}
+		}
+		if ( [] === $rows ) {
+			return null;
+		}
+		$parents = [];
+		foreach ( is_array( $config['ys_cart']['items'] ?? null ) ? $config['ys_cart']['items'] : [] as $item ) {
+			if ( ! is_array( $item ) || ! empty( $item['separator'] ) || ! is_string( $item['slug'] ?? null ) ) {
+				continue;
+			}
+			$key = self::slug_key( $item['slug'] );
+			foreach ( [ 'sub' === ( $item['level'] ?? 'top' ) ? ( $item['parent_slug'] ?? '' ) : '', $item['display_parent'] ?? '' ] as $p ) {
+				$p = is_string( $p ) ? self::slug_key( $p ) : '';
+				if ( '' !== $key && '' !== $p && $p !== $key ) {
+					$parents[ $key ][ $p ] = true;
+				}
+			}
+		}
+		return [ 'rows' => $rows, 'parents' => $parents, 'promoted' => self::promoted_page_keys( $config ) ];
+	}
+
+	/**
+	 * v1.12.0：apply_config() 一開頭（本外掛的規則還沒搬、還沒拿掉選單）記下「子頁 → 上層」：頂層記成沒有上層，子選單記它登記在
+	 * 哪個上層底下。admin_init 時本外掛已經搬過、拿掉過選單（移到主選單的子頁已經不在原上層底下），所以在這裡記。
+	 * 設定裡沒有勾串聯的列時什麼都不記。
+	 *
+	 * @param array<string,mixed> $config
+	 */
+	private static function remember_page_parents( array $config ): void {
+		global $menu, $submenu;
+		self::$page_parents     = [];
+		self::$filtered_parents = [];
+		if ( null === self::cascade_context( $config ) ) {
+			return;
+		}
+		foreach ( is_array( $menu ) ? $menu : [] as $item ) {
+			$key = is_array( $item ) ? self::slug_key( (string) ( $item[2] ?? '' ) ) : '';
+			if ( '' !== $key ) {
+				self::$page_parents[ $key ] ??= [];
+			}
+		}
+		foreach ( is_array( $submenu ) ? $submenu : [] as $parent => $rows ) {
+			$p = self::slug_key( (string) $parent );
+			foreach ( is_array( $rows ) ? $rows : [] as $sub ) {
+				$key = is_array( $sub ) ? self::slug_key( (string) ( $sub[2] ?? '' ) ) : '';
+				if ( '' !== $key && '' !== $p && $key !== $p && ! in_array( $p, self::$page_parents[ $key ] ?? [], true ) ) {
+					self::$page_parents[ $key ][] = $p;
+				}
+			}
+		}
+	}
+
+	/**
+	 * v1.12.0：這一頁的直接上層（不一路往上找），四處合併、只會更嚴：
+	 *   1. 側欄判斷時呼叫端給的 $parent（現在顯示在誰底下）；
+	 *   2. 這次請求記的登記結構（remember_page_parents()）；沒記到的頁（本外掛的 admin_menu 之後才登記的，或這個請求沒有記）
+	 *      看現在的 $submenu；
+	 *   3. 全部選單分頁存過的列（原本的 parent_slug 與顯示的 display_parent）；
+	 *   4. filter ys_admin_menu_page_parents（外掛宣告側欄上看不出來的對照）。
+	 *
+	 * @param array<string,mixed> $cascade cascade_context()
+	 * @return array<int,string>
+	 */
+	private static function page_parent_keys( string $key, ?string $parent, array $cascade ): array {
+		global $submenu;
+		$out = [];
+		if ( null !== $parent && '' !== $parent ) {
+			$out[ self::slug_key( $parent ) ] = true;
+		}
+		if ( isset( self::$page_parents[ $key ] ) ) {
+			foreach ( self::$page_parents[ $key ] as $p ) {
+				$out[ $p ] = true;
+			}
+		} else {
+			foreach ( is_array( $submenu ) ? $submenu : [] as $p => $rows ) {
+				foreach ( is_array( $rows ) ? $rows : [] as $sub ) {
+					if ( is_array( $sub ) && self::slug_key( (string) ( $sub[2] ?? '' ) ) === $key ) {
+						$out[ self::slug_key( (string) $p ) ] = true;
+					}
+				}
+			}
+		}
+		foreach ( array_keys( $cascade['parents'][ $key ] ?? [] ) as $p ) {
+			$out[ (string) $p ] = true;
+		}
+		foreach ( self::filtered_parents( $key ) as $p ) {
+			$out[ $p ] = true;
+		}
+		unset( $out[ $key ], $out[''] );
+		return array_map( 'strval', array_keys( $out ) );
+	}
+
+	/**
+	 * v1.12.0：filter ys_admin_menu_page_parents（$parents, $page）：外掛宣告某一頁在側欄上看不出來的上層（例：收編到別的設定頁的頁、
+	 * 掛在虛擬上層的頁）。每個請求每頁問一次；回傳的不是陣列、callback 出錯都當成沒有。
+	 *
+	 * @return array<int,string>
+	 */
+	private static function filtered_parents( string $key ): array {
+		if ( ! array_key_exists( $key, self::$filtered_parents ) ) {
+			try {
+				$raw = apply_filters( 'ys_admin_menu_page_parents', [], $key );
+			} catch ( \Throwable $e ) {
+				$raw = [];
+			}
+			$out = [];
+			foreach ( is_array( $raw ) ? $raw : [] as $p ) {
+				$p = is_string( $p ) ? self::slug_key( $p ) : '';
+				if ( '' !== $p && $p !== $key && ! in_array( $p, $out, true ) ) {
+					$out[] = $p;
+				}
+			}
+			self::$filtered_parents[ $key ] = $out;
+		}
+		return self::$filtered_parents[ $key ];
+	}
+
+	/**
+	 * v1.12.0：這一頁的上層裡，有沒有勾了串聯、而且擋這個帳號的（直接網址只看 block；側欄只藏選單也算）。
+	 *
+	 * @param array<string,mixed> $cascade cascade_context()
+	 * @param array<int,string>   $roles
+	 */
+	private static function cascade_denies( array $cascade, string $key, ?string $parent, int $user_id, array $roles, bool $is_super, bool $for_url ): bool {
+		foreach ( self::page_parent_keys( $key, $parent, $cascade ) as $p ) {
+			foreach ( $cascade['rows'][ $p ] ?? [] as $access ) {
+				if ( ( ! $for_url || 'block' === $access['scope'] ) && ! self::access_allows( $access, $user_id, $roles, $is_super ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * v1.12.0：存檔前拿掉不該有的 access_cascade。只有頂層列（主選單分頁的一般列、全部選單分頁 level=top）、而且有「誰看得到」時
+	 * 留著；分隔、子選單列、複製項、自訂連結、已移到主選單的連結列、本外掛自己的頁面都拿掉。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array<string,mixed>
+	 */
+	public static function strip_invalid_cascade( array $config ): array {
+		$links = self::copy_row_keys( $config ) + self::promoted_page_keys( $config );
+		foreach ( is_array( $config['custom_items']['items'] ?? null ) ? $config['custom_items']['items'] : [] as $custom ) {
+			$slug = is_array( $custom ) ? self::custom_menu_key( self::sanitize_custom_url( (string) ( $custom['url'] ?? '' ) ) ) : '';
+			if ( '' !== $slug ) {
+				$links[ self::slug_key( $slug ) ] = true;
+			}
+		}
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			if ( ! is_array( $config[ $tab ]['items'] ?? null ) ) {
+				continue;
+			}
+			foreach ( $config[ $tab ]['items'] as $i => $item ) {
+				if ( ! is_array( $item ) || ! array_key_exists( 'access_cascade', $item ) ) {
+					continue;
+				}
+				$key = is_string( $item['slug'] ?? null ) ? self::slug_key( $item['slug'] ) : '';
+				$ok  = true === $item['access_cascade'] && empty( $item['separator'] ) && '' !== $key && ! self::is_own_page( $key )
+					&& null !== self::sanitize_access( $item['access'] ?? null )
+					&& ( 'ys_cart' === $tab ? 'top' === ( $item['level'] ?? 'top' ) : ! isset( $links[ $key ] ) );
+				if ( ! $ok ) {
+					unset( $config[ $tab ]['items'][ $i ]['access_cascade'] );
+				}
+			}
+		}
+		return $config;
+	}
+
 	/** @return array<int,string> */
 	private static function user_roles_of( int $user_id ): array {
 		$user = $user_id > 0 ? get_userdata( $user_id ) : false;
@@ -3558,14 +3775,18 @@ class YSMenuRouter {
 		if ( [] === $index ) {
 			return false;
 		}
-		return self::index_denies( $index, $slug, $user_id, self::user_roles_of( $user_id ), $is_super ?? self::is_super_user( $user_id ), $for_url, $parent );
+		return self::index_denies( $index, $slug, $user_id, self::user_roles_of( $user_id ), $is_super ?? self::is_super_user( $user_id ), $for_url, $parent, self::cascade_context( $config ) );
 	}
 
 	/**
-	 * @param array<string, array<int, array<string,mixed>>> $index access_rows()
+	 * v1.12.0：$cascade（cascade_context()）不是 null 時，這一頁自己沒有 access 列（移到主選單的連結另外看它那一頁）就看它的上層：
+	 * 任何一個勾了串聯的上層擋這個帳號就擋（cascade_denies()）。側欄只藏選單的上層也算，直接網址只看 block，跟這一頁自己有這一列一樣。
+	 *
+	 * @param array<string, array<int, array<string,mixed>>> $index   access_rows()
 	 * @param array<int,string>                              $roles
+	 * @param array<string,mixed>|null                       $cascade cascade_context()
 	 */
-	private static function index_denies( array $index, string $slug, int $user_id, array $roles, bool $is_super, bool $for_url, ?string $parent ): bool {
+	private static function index_denies( array $index, string $slug, int $user_id, array $roles, bool $is_super, bool $for_url, ?string $parent, ?array $cascade = null ): bool {
 		$key = self::slug_key( $slug );
 		if ( '' === $key || self::is_own_page( $key ) ) {
 			return false;
@@ -3575,11 +3796,18 @@ class YSMenuRouter {
 				return true;
 			}
 		}
+		if ( null !== $cascade && ! isset( $index[ $key ] ) ) {
+			$page = $cascade['promoted'][ $key ] ?? $key;
+			if ( ! isset( $index[ $page ] ) && ! self::is_own_page( $page )
+				&& self::cascade_denies( $cascade, $page, $page === $key ? $parent : null, $user_id, $roles, $is_super, $for_url ) ) {
+				return true;
+			}
+		}
 		if ( $for_url ) {
 			return false;
 		}
 		$target = self::nav_target( $key, $parent );
-		return $target !== $key && self::index_denies( $index, $target, $user_id, $roles, $is_super, true, null );
+		return $target !== $key && self::index_denies( $index, $target, $user_id, $roles, $is_super, true, null, $cascade );
 	}
 
 	/**
@@ -3597,10 +3825,11 @@ class YSMenuRouter {
 			return;
 		}
 		$is_super = self::is_super_user( $user_id );
+		$cascade  = self::cascade_context( $config );
 		if ( is_array( $menu ) ) {
 			foreach ( $menu as $position => $item ) {
 				if ( is_array( $item ) && '' !== (string) ( $item[2] ?? '' )
-					&& self::index_denies( $index, (string) $item[2], $user_id, $user_roles, $is_super, false, null ) ) {
+					&& self::index_denies( $index, (string) $item[2], $user_id, $user_roles, $is_super, false, null, $cascade ) ) {
 					self::$access_hidden['top'][] = $item;
 					unset( $menu[ $position ] );
 				}
@@ -3613,12 +3842,12 @@ class YSMenuRouter {
 				}
 				foreach ( $rows as $idx => $sub ) {
 					if ( is_array( $sub ) && '' !== (string) ( $sub[2] ?? '' )
-						&& self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, false, (string) $parent ) ) {
+						&& self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, false, (string) $parent, $cascade ) ) {
 						self::$access_hidden['sub'][ (string) $parent ][] = $sub;
 						// 只藏選單、而且就是目前這一頁：先留著。WordPress 在 admin_menu 之後靠這一列找回外掛頁（?page=）的上層，
 						// 拿掉的話 user_can_access_admin_page() 找不到 page hook，連照設定進得去的人都回 403。輸出側欄前才拿掉。
 						if ( self::copy_matches_request( (string) $sub[2] )
-							&& ! self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, true, (string) $parent ) ) {
+							&& ! self::index_denies( $index, (string) $sub[2], $user_id, $user_roles, $is_super, true, (string) $parent, $cascade ) ) {
 							self::$deferred_rows[] = [ (string) $parent, (string) $sub[2] ];
 							continue;
 						}

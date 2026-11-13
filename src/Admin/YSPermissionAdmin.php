@@ -376,6 +376,8 @@ class YSPermissionAdmin {
 		$defaults     = (array) ( $saved_config['defaults'] ?? [] );
 		$self_mismatch = self::self_only_mismatch_count( $saved_config );
 		self::$self_only_map = YSMenuRouter::sidebar_self_only_map( $saved_config );
+		// v1.12.0：勾了「底下的子選單也照這個設定」的上層（子頁列的小標「跟著上層」用）。
+		self::$cascading_parents = self::cascading_parent_keys( $saved_config );
 		?>
 		<div class="ys-ec-permission-admin ysca-section">
 			<?php // v2.45.20：page title 由 YSAdminApp::open() 的 page-head 提供，不再 echo <h1>。 ?>
@@ -1268,6 +1270,8 @@ class YSPermissionAdmin {
 		$new_tab        = '_blank' === ( $saved['target'] ?? null );
 		$custom         = ( 'wp_native' === $tab && is_array( $extra['custom'] ?? null ) ) ? $extra['custom'] : null;
 		$own_page       = YSMenuRouter::is_own_page( $slug );
+		// v1.12.0：頂層列（不是複製項、自訂連結、已移到主選單的連結、本外掛自己的頁面）可以勾「底下的子選單也照這個設定」。
+		$cascadable     = 'sub' !== $level && null === $copy && null === $custom && ! $is_promoted_top && ! $own_page && empty( $item['separator'] );
 		$display_parent = (string) ( $saved['display_parent'] ?? '' );
 		$can_move       = 'wp_native' !== $tab && ! $own_page && ( 'sub' === $level || ! empty( $extra['can_demote'] ) );
 		// v1.7.0：「僅限本人」顯示側欄實際生效的綁定（同一個選單在兩個分頁都有列時，後面的列蓋前面）；存檔時兩個分頁一起改。
@@ -1325,6 +1329,7 @@ class YSPermissionAdmin {
 					<strong><?php echo esc_html( $title ); ?></strong>
 					<code><?php echo esc_html( null !== $copy ? $copy['slug'] : ( null !== $custom ? (string) $custom['url'] : $slug ) ); ?></code>
 					<span class="level-badge<?php echo $is_sub ? ' level-sub' : ''; ?>"><?php echo $is_sub ? '子頁' : '頂層'; ?></span>
+					<?php echo self::follows_parent_badge( [ 'level' => $level, 'parent_slug' => $parent_slug, 'access' => $saved['access'] ?? null ], self::$cascading_parents ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串 ?>
 					<?php if ( $is_promoted_top ) : ?>
 						<span class="level-badge level-promoted" title="此項由「全部選單（含子選單）」的子頁提升而來；到該分頁取消勾選「升頂層」即可還原">已提升</span>
 					<?php endif; ?>
@@ -1388,7 +1393,7 @@ class YSPermissionAdmin {
 					<?php
 					// v1.7.0：「誰看得到」面板；本外掛自己的頁面只有角色（access 對它不生效，誰能用本外掛由「外掛使用權限」管）。
 					// 複製項、自訂連結的規則只管側欄上的那個連結，面板不提供「只藏選單」。
-					echo $own_page ? self::role_picker_html( $roles ) : self::access_picker_html( $roles, $access, null !== $copy || null !== $custom ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape
+					echo $own_page ? self::role_picker_html( $roles ) : self::access_picker_html( $roles, $access, null !== $copy || null !== $custom, $cascadable, true === ( $saved['access_cascade'] ?? null ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 兩個函式內已逐欄 escape
 					?>
 				</div>
 					<label class="ys-ec-self-only-label" title="勾選後此選單只有目前登入的帳號看得到（含其他管理員）">
@@ -2044,6 +2049,42 @@ class YSPermissionAdmin {
 	/** v1.7.0：側欄「僅限本人」實際生效的帳號：鍵 => 帳號（render_rest_ui() 準備；YSMenuRouter::sidebar_self_only_map()）。 @var array<string,int> */
 	private static array $self_only_map = [];
 
+	/** v1.12.0：勾了「底下的子選單也照這個設定」的上層：鍵 => true（render_rest_ui() 準備）。 @var array<string,bool> */
+	private static array $cascading_parents = [];
+
+	/**
+	 * v1.12.0：已存設定裡勾了串聯、而且有「誰看得到」的頂層列（兩個分頁；全部選單分頁只看 level=top）。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array<string,bool>
+	 */
+	private static function cascading_parent_keys( array $config ): array {
+		$out = [];
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $row ) {
+				if ( is_array( $row ) && true === ( $row['access_cascade'] ?? null ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null )
+					&& ( 'ys_cart' !== $tab || 'top' === ( $row['level'] ?? 'top' ) ) && null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+					$out[ YSMenuRouter::slug_key( $row['slug'] ) ] = true;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.0：子頁列的小標「跟著上層」：上層勾了串聯、這一列自己沒有「誰看得到」時才有（照已存的設定；改了勾選要存檔後重新整理才會變）。
+	 *
+	 * @param array<string,mixed> $row       這一列（level、parent_slug、access）。
+	 * @param array<string,bool>  $cascading cascading_parent_keys()
+	 */
+	private static function follows_parent_badge( array $row, array $cascading ): string {
+		$parent = is_string( $row['parent_slug'] ?? null ) ? YSMenuRouter::slug_key( $row['parent_slug'] ) : '';
+		if ( 'sub' !== ( $row['level'] ?? 'top' ) || '' === $parent || ! isset( $cascading[ $parent ] ) || null !== YSMenuRouter::sanitize_access( $row['access'] ?? null ) ) {
+			return '';
+		}
+		return '<span class="level-badge" title="' . esc_attr( '上層勾了「底下的子選單也照這個設定」，這一列沒有自己的「誰看得到」，照上層判斷。' ) . '">跟著上層</span>';
+	}
+
 	/** v1.7.0：複製項、自訂連結的「誰看得到」面板說明（JS 的 LINK_ONLY_NOTE 相同）。 */
 	private const LINK_ONLY_NOTE = '這一列只管側欄上的這個連結；直接開網址照那一頁原本的設定。';
 
@@ -2082,10 +2123,12 @@ class YSPermissionAdmin {
 	 *
 	 * @param array<int, mixed>        $roles     這一列存的角色（舊欄位）。
 	 * @param array<string,mixed>|null $access    這一列存的 access（YSMenuRouter::sanitize_access() 清過的）。
-	 * @param bool                     $link_only 複製項、自訂連結：規則只管側欄上的這個連結（直接開網址照那一頁原本的設定），
-	 *                                            不提供「只藏選單」，改放一行說明。
+	 * @param bool                     $link_only  複製項、自訂連結：規則只管側欄上的這個連結（直接開網址照那一頁原本的設定），
+	 *                                             不提供「只藏選單」，改放一行說明。
+	 * @param bool                     $cascadable v1.12.0：頂層列（不是複製項、自訂連結、已移到主選單的連結）：多一個「底下的子選單也照這個設定」。
+	 * @param bool                     $cascade    v1.12.0：這一列存的 access_cascade。
 	 */
-	private static function access_picker_html( array $roles, ?array $access, bool $link_only = false ): string {
+	private static function access_picker_html( array $roles, ?array $access, bool $link_only = false, bool $cascadable = false, bool $cascade = false ): string {
 		$choices = self::role_choices();
 		if ( null !== $access ) {
 			$mode      = 'deny' === $access['others'] ? 'only' : 'except';
@@ -2139,7 +2182,7 @@ class YSPermissionAdmin {
 		return '<details class="ys-ec-roles ys-ec-access" data-mode="' . esc_attr( $mode ) . '"'
 			. ( null !== $access ? ' data-access="' . esc_attr( (string) wp_json_encode( $access ) ) . '"' : '' )
 			. ( $complex ? ' data-complex="1"' : '' ) . '>'
-			. '<summary class="ys-ec-roles__sum" title="誰看得到這個選單">' . esc_html( self::access_summary( $mode, $labels, $admins, $menu_only ) ) . '</summary>'
+			. '<summary class="ys-ec-roles__sum" title="誰看得到這個選單">' . esc_html( self::access_summary( $mode, $labels, $admins, $menu_only, $cascadable && $cascade ) ) . '</summary>'
 			. '<div class="ys-ec-roles__panel">'
 			. '<div class="ys-ec-access__modes" role="radiogroup" aria-label="誰看得到">' . $modes . '</div>'
 			. '<div class="ys-ec-access__roles">' . $boxes . '</div>'
@@ -2150,16 +2193,24 @@ class YSPermissionAdmin {
 			. ( $link_only
 				? '<p class="ys-ec-access__note">' . esc_html( self::LINK_ONLY_NOTE ) . '</p>'
 				: '<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-menu-only"' . checked( $menu_only, true, false ) . '> 只藏選單（網址照樣進得去）</label>' )
+			// v1.12.0：子頁跟著上層擋。選「不限」時不能勾（存檔時 access 是 null，這個勾選也不存）。
+			. ( $cascadable && ! $link_only
+				? '<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-cascade"' . checked( $cascade, true, false ) . disabled( 'any' === $mode, true, false ) . '> 底下的子選單也照這個設定（包括之後才出現的子選單）</label>'
+					. '<p class="ys-ec-access__note">' . esc_html( self::CASCADE_NOTE ) . '</p>'
+				: '' )
 			. ( $complex ? '<p class="ys-ec-access__note">這一列同時有「只有」與「除了」兩種名單（匯入或手動寫入的規則）；沒改動就照原樣保留，改動後改成上面選的模式。</p>' : '' )
 			. '</div></details>';
 	}
+
+	/** v1.12.0：「底下的子選單也照這個設定」的說明（套用到底下的子選單時，JS applyToChildren() 連同這一段拿掉）。 */
+	private const CASCADE_NOTE = '子選單沒有自己的「誰看得到」時，跟著這一列判斷（側欄與直接開網址）；子選單自己設了就照自己的。';
 
 	/**
 	 * v1.7.0：「誰看得到」面板收合時的摘要（JS 的 accessSummary() 同一套規則）。
 	 *
 	 * @param array<int, string> $labels 勾選的角色名稱與帳號名稱。
 	 */
-	private static function access_summary( string $mode, array $labels, bool $admins, bool $menu_only ): string {
+	private static function access_summary( string $mode, array $labels, bool $admins, bool $menu_only, bool $cascade = false ): string {
 		if ( 'any' === $mode ) {
 			return '不限';
 		}
@@ -2174,6 +2225,9 @@ class YSPermissionAdmin {
 		}
 		if ( $menu_only ) {
 			$text .= '・只藏選單';
+		}
+		if ( $cascade ) {
+			$text .= '・含子選單';
 		}
 		return $text;
 	}

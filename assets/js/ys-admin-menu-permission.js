@@ -569,6 +569,10 @@
         // v1.7.0：逐項目權限（只在舊欄位表達不了時才有）、開新分頁、換到別的上層顯示。
         if ( who.access ) {
             item.access = who.access;
+            // v1.12.0：上層列勾了「底下的子選單也照這個設定」（伺服器只留在有「誰看得到」的頂層列）。
+            if ( who.cascade ) {
+                item.access_cascade = true;
+            }
         }
         if ( newTabCb && newTabCb.checked ) {
             item.target = '_blank';
@@ -1024,7 +1028,7 @@
         // v1.7.0：「誰看得到」面板：模式、角色、也套用到管理員、只藏選單。
         var accessBox = cb.closest && cb.closest( '.ys-ec-access' );
         if ( accessBox && ( cb.classList.contains( 'ys-ec-role-cb' ) || cb.classList.contains( 'ys-ec-access-mode' )
-            || cb.classList.contains( 'ys-ec-access-admins' ) || cb.classList.contains( 'ys-ec-access-menu-only' ) ) ) {
+            || cb.classList.contains( 'ys-ec-access-admins' ) || cb.classList.contains( 'ys-ec-access-menu-only' ) || cb.classList.contains( 'ys-ec-access-cascade' ) ) ) {
             accessBox.setAttribute( 'data-touched', '1' );
             updateAccessSummary( accessBox );
             return;
@@ -1047,6 +1051,8 @@
     var accessSeq = 0;
     // 複製項、自訂連結的面板說明（與 PHP YSPermissionAdmin::LINK_ONLY_NOTE 相同）。
     var LINK_ONLY_NOTE = '這一列只管側欄上的這個連結；直接開網址照那一頁原本的設定。';
+    // v1.12.0：「底下的子選單也照這個設定」（.ys-ec-access-cascade）只有 PHP 畫的頂層列面板有（access_picker_html()）；
+    // JS 新增的列（複製項、自訂連結）都不能串聯。
 
     function parseJson( s ) {
         if ( ! s ) { return null; }
@@ -1062,7 +1068,8 @@
                 return { id: parseInt( chip.getAttribute( 'data-uid' ) || '0', 10 ) || 0, name: chip.getAttribute( 'data-name' ) || '' };
             } ).filter( function ( u ) { return u.id > 0; } ),
             admins:   !! ( box.querySelector( '.ys-ec-access-admins' ) || {} ).checked,
-            menuOnly: !! ( box.querySelector( '.ys-ec-access-menu-only' ) || {} ).checked
+            menuOnly: !! ( box.querySelector( '.ys-ec-access-menu-only' ) || {} ).checked,
+            cascade:  !! ( box.querySelector( '.ys-ec-access-cascade' ) || {} ).checked
         };
     }
 
@@ -1075,18 +1082,19 @@
         if ( ! box.classList.contains( 'ys-ec-access' ) ) {
             return { roles: checkedRoles( row ), access: null }; // 本外掛自己的頁面：只有角色。
         }
+        var s = accessState( box );
         if ( box.getAttribute( 'data-complex' ) === '1' && box.getAttribute( 'data-touched' ) !== '1' ) {
             var original = parseJson( box.getAttribute( 'data-access' ) );
             if ( original ) {
-                return { roles: [], access: original }; // 複合規則沒動過：原樣送回。
+                return { roles: [], access: original, cascade: s.cascade }; // 複合規則沒動過：原樣送回。
             }
         }
-        var s = accessState( box );
         if ( 'any' === s.mode ) {
             return { roles: [], access: null };
         }
         var ids = s.users.map( function ( u ) { return u.id; } );
-        if ( 'only' === s.mode && s.roles.length && ! ids.length && ! s.admins && ! s.menuOnly ) {
+        // v1.12.0：勾了「底下的子選單也照這個設定」時照送 access（串聯讀的是 access），不折回 roles。
+        if ( 'only' === s.mode && s.roles.length && ! ids.length && ! s.admins && ! s.menuOnly && ! s.cascade ) {
             return { roles: s.roles, access: null };
         }
         var side = { roles: s.roles, users: ids };
@@ -1100,11 +1108,12 @@
                 others:      'only' === s.mode ? 'deny' : 'inherit',
                 super_admin: s.admins ? 'apply' : 'exempt',
                 scope:       s.menuOnly ? 'menu_only' : 'block'
-            }
+            },
+            cascade: s.cascade
         };
     }
 
-    function accessSummary( mode, labels, admins, menuOnly ) {
+    function accessSummary( mode, labels, admins, menuOnly, cascade ) {
         if ( 'any' === mode ) {
             return '不限';
         }
@@ -1121,6 +1130,9 @@
         if ( menuOnly ) {
             text += '・只藏選單';
         }
+        if ( cascade ) {
+            text += '・含子選單';
+        }
         return text;
     }
 
@@ -1131,9 +1143,14 @@
         } );
         s.users.forEach( function ( u ) { labels.push( u.name || ( '#' + u.id ) ); } );
         box.setAttribute( 'data-mode', s.mode );
+        // v1.12.0：選「不限」時不能勾「底下的子選單也照這個設定」（存檔時 access 是 null，這個勾選也不存）。
+        var cascadeCb = box.querySelector( '.ys-ec-access-cascade' );
+        if ( cascadeCb ) {
+            cascadeCb.disabled = 'any' === s.mode;
+        }
         var sum = box.querySelector( '.ys-ec-roles__sum' );
         if ( sum ) {
-            sum.textContent = accessSummary( s.mode, labels, s.admins, s.menuOnly );
+            sum.textContent = accessSummary( s.mode, labels, s.admins, s.menuOnly, s.cascade && 'any' !== s.mode );
         }
     }
 
@@ -1349,7 +1366,9 @@
         var source = row ? row.querySelector( '.ys-ec-access' ) : null;
         if ( ! tbody || ! source ) { return; }
         var kids = childRows( tbody, row.getAttribute( 'data-slug' ) );
-        var html = panelHtmlOf( row ).replace( /<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost ys-ec-access-apply-children">[^<]*<\/button>/, '' );
+        var html = panelHtmlOf( row ).replace( /<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost ys-ec-access-apply-children">[^<]*<\/button>/, '' )
+            // v1.12.0：「底下的子選單也照這個設定」只給頂層列，帶給子選單時拿掉（連同說明）。
+            .replace( /<label class="ys-ec-access__opt"><input type="checkbox" class="ys-ec-access-cascade"[^>]*>[^<]*<\/label>(?:<p class="ys-ec-access__note">[^<]*<\/p>)?/, '' );
         kids.forEach( function ( kid ) {
             var group = kid.querySelector( '.role-cb-group' );
             if ( ! group || ! group.querySelector( '.ys-ec-access' ) ) { return; } // 本外掛自己的頁面只有角色，不套。

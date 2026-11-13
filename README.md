@@ -30,10 +30,17 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
   - 「誰看得到」（v1.7.0，取代「角色可見」）：點開面板選「不限」「只有」或「除了」，再勾角色、搜尋加帳號。列出站上全部角色；站上已經沒有的角色也會列出並標示，取消勾選後儲存才移除。
     - 「也套用到管理員」：管理員也照這一列的規則（沒勾時管理員不受限，跟角色、隱藏一樣）。帳號被指定時，不論是不是管理員都照指定的。
     - 「只藏選單」：只從側欄與工具列拿掉，直接開網址照樣進得去。複製項與自訂連結沒有這個選項：它們的規則本來就只管側欄上的那個連結，直接開網址照那一頁原本的設定。
-    - 沒勾「只藏選單」時，擋的是那一個網址（跟隱藏一樣）：編輯畫面（例如 `post.php`）、底下的子頁、AJAX、REST 不在範圍內。擋頂層時，底下的子頁要各自設定，或在全部選單分頁按「套用到底下的子選單」。主選單分頁對「已移到主選單」的項目設的，也擋那一頁的網址。
+    - 沒勾「只藏選單」時，擋的是那一個網址（跟隱藏一樣）：編輯畫面（例如 `post.php`）、底下的子頁、AJAX、REST 不在範圍內。擋頂層時，底下的子頁要各自設定，或在全部選單分頁按「套用到底下的子選單」，或勾「底下的子選單也照這個設定」（v1.12.0，見下面）。主選單分頁對「已移到主選單」的項目設的，也擋那一頁的網址。
     - 分類列表頁（v1.11.0 起）：「分類」「標籤」與自訂文章類型的分類選單，設的隱藏、角色、僅限本人與「誰看得到」也擋直接開 `edit-tags.php?taxonomy=…` 的網址（1.10.0 以前只藏側欄）。網址不帶 taxonomy 時跟 WordPress 一樣是「標籤」；網址拿掉 post_type、或帶了不用這個分類的文章類型時，照這個分類每一個選單項的設定；同一個分類給兩種文章類型用時，各自照各自的選單項。編輯單一分類（`term.php`）不在範圍內。使用者覆寫的可見清單照舊（以某位使用者試算、其他外掛用 `url_allows()` 問分類列表頁時，照問的那一頁判斷）。自訂文章類型的分類選單（例如商品分類）在側欄上與設定頁存下的寫法不同，1.4.0～1.10.0 存下的隱藏、角色、僅限本人在側欄套不上、設定表格也顯示成沒設定；v1.11.0 起對得上，以前存下的這些設定開始生效。
     - 跟隱藏、僅限本人、使用者覆寫一起生效（全部都過才看得到）。「只有這些角色」照舊存成 1.6.0 的格式；用到「除了」、指定帳號、套用到管理員、只藏選單時才用新格式（列上的 `access`）。
     - 「全部選單」分頁有子選單的頂層選單，面板裡有「套用到底下的子選單」。本外掛自己的頁面只看角色。
+    - 「底下的子選單也照這個設定（包括之後才出現的子選單）」（v1.12.0，頂層選單的面板，預設不勾）：子頁沒有自己的規則時，跟著勾了串聯的上層，側欄與直接開網址都照上層判斷；之後才出現的子頁也算。
+      - 子頁自己設了「誰看得到」就照自己的；子頁選「不限」等於沒有自己的規則，要例外請替那個子頁設它自己的規則。
+      - 上層「只藏選單」時，子頁網址照樣進得去；移到主選單、複製到主選單的子頁在側欄上一起藏。
+      - 「上層」包括原本登記的上層、現在顯示在誰底下（「顯示在」），以及其他外掛用 filter `ys_admin_menu_page_parents` 宣告的上層（見「給其他外掛的介面」），只看直接上層。
+      - 勾了這一項時，「只有這些角色」也存成新格式（`access`，加上列上的 `access_cascade`）。選「不限」時不能勾。本外掛自己的頁面不跟著擋。
+      - 「全部選單」分頁的子頁列，上層勾了、自己沒有規則的，標「跟著上層」（照已存的設定，改了要存檔後重新整理）。
+      - 跟「套用到底下的子選單」不同：那顆按鈕是把設定一次複製到現在的子頁列；這一項是每次都照上層判斷。帶參數的連結（例如 `admin.php?page=X&tab=Y`）指向的網址不算在這裡：串聯擋的是子頁本身。
   - 「以某位使用者試算」（v1.7.0）：搜尋一個帳號，表上每一列標出他在側欄看不看得到、直接開網址進不進得去。照已儲存的設定與 WordPress 權限算，不切換身分；WordPress 自己的選單規則（例如子選單全部沒權限時頂層也不顯示）、「顯示在別的上層」（照原本的上層算）與「新出現的頂層選單」不在試算範圍。一次最多算 600 列（表格的列在前、「不在側欄上的頁面規則」在後），超過時畫面寫明最後幾列沒有算（v1.11.0）。
   - 「新出現的頂層選單」（v1.7.0，主選單分頁，預設「所有人照一般規則」）：改成「先只給能使用本外掛的帳號看」時，設定裡還沒有的頂層選單（主選單分頁存過之後才裝的外掛加的）只有能使用本外掛的人在側欄看得到；在主選單分頁存一次之後照一般規則。只管側欄；WordPress 核心選單、自訂連結、本外掛的選單不算新的。只有其他角色才看得到的頂層選單（你自己的側欄沒有）不會出現在你的表上，也就存不進設定：開了這個選項，它們會一直藏著。
   - 「僅限本人」（v1.7.0 起兩個分頁一致）：表上顯示側欄實際生效的設定；存檔時同一個選單在另一個分頁的列也改成同一個帳號。兩個分頁設得不一樣時（1.6.0 以前存的），設定頁會提示，存一次就統一。
@@ -263,6 +270,11 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - `ys_ec_menu_config` 是本外掛設定的完整副本，含使用者覆寫裡的帳號名稱與 email；確定沒裝 YS CART 之前刪除本外掛也會留著它（YS CART 自己刪除時也不刪），不需要時請手動刪除。
 - 主選單顏色的狀態條件用到 CSS 的 `:focus-within`；不支援它的舊瀏覽器不會套用設定的顏色。
 
+### 已知限制與降版（v1.12.0）
+
+- 子頁跟著上層擋：「子頁 → 上層」的登記結構只有後台頁面請求才記。其他外掛在 REST 或前台呼叫 `url_allows()`、`sidebar_allows()` 時，只看「全部選單」分頁存過的列與 filter `ys_admin_menu_page_parents`；沒在全部選單分頁存過、也沒有 filter 宣告的新子頁，這時看不出串聯。真正擋網址的守門在後台頁面請求，不受影響。
+- 降回 1.11.0 後子頁限制會變寬：「底下的子選單也照這個設定」留在設定裡但不作用，子頁只照自己的規則；1.11.0 在設定頁儲存時保留這個欄位，升回 1.12.0 又會作用。
+
 ## 給其他外掛的介面（v1.11.0 起）
 
 其他外掛（例如 YS CART）要問本外掛的判斷時，請用下面的公開介面，不要讀寫本外掛的 option。改版前兩邊要對這兩張表。
@@ -272,7 +284,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 | 介面 | 說明 |
 |------|------|
 | `YangSheep\AdminMenu\Api\YSAdminMenuApi` | 1.11.0 起的正式介面，`API_VERSION` 是 2（v1.12.0 加 `activation_log()`；1.11.0 是 1）。`version()`、`owns_menu_routing()`、`url_allows( string $page, int $user_id )`（直接開網址進不進得去）、`sidebar_allows( string $slug, int $user_id, ?string $parent = null )`（側欄看不看得到）、`can_manage( ?int $user_id = null )`（能不能使用 YS 選單管理，null＝目前登入的人）、`login_page_enabled()`。只讀、不掛 hook；出錯時回 false（進不去、看不到、不能管、沒開）。使用前先 `class_exists()` 再看 `API_VERSION`。`url_allows()` 除了下面「頁面寫法」那一列，也收網址（前面帶網站網址、`/wp-admin/`）、`admin.php?page=X`、參數順序不同或帶 `&amp;` 的 `edit-tags.php?…`；空字串、帳號 0 或認不得的寫法一律回 false（`sidebar_allows()` 的空字串與帳號 0 也是），比舊方法嚴。授權目前這個請求請用不帶參數的 `can_manage()`，帶帳號 ID 的問法只用來顯示或試算。參數型別不對時 PHP 照樣拋 TypeError |
-| `YSAdminMenuApi::ACCESS_FORMAT_VERSION`、`ACCESS_FEATURES` | 列上「誰看得到」（`access`）的格式版本（1）與認得的規則：`allow.roles`、`allow.users`、`deny.roles`、`deny.users`、`others:inherit`、`others:deny`、`super_admin:exempt`、`super_admin:apply`、`scope:block`、`scope:menu_only`。格式改版時升版本，舊格式照樣讀得懂；新規則往後加 |
+| `YSAdminMenuApi::ACCESS_FORMAT_VERSION`、`ACCESS_FEATURES` | 列上「誰看得到」（`access`）的格式版本（1）與認得的規則：`allow.roles`、`allow.users`、`deny.roles`、`deny.users`、`others:inherit`、`others:deny`、`super_admin:exempt`、`super_admin:apply`、`scope:block`、`scope:menu_only`；v1.12.0 加 `cascade`（頂層列上的 `access_cascade`＝true，不在 `access` 裡）。格式改版時升版本，舊格式照樣讀得懂；新規則往後加 |
+| filter `ys_admin_menu_page_parents` | v1.12.0。`( array $parents, string $page )`，回傳那一頁還有哪些上層（選單代稱的陣列），給側欄上看不出來的對照用（例如收編到別的設定頁的頁、掛在虛擬上層的頁）：上層勾了「底下的子選單也照這個設定」時，這一頁沒有自己的規則就跟著上層擋。只會更嚴（多一個上層只會多擋）。設定裡沒有勾串聯的上層時不會呼叫；每個請求每頁問一次；回傳的不是陣列或 callback 出錯時當成沒有 |
 | filter `ys_admin_menu_activation_notices`、`YSAdminMenuApi::activation_log()` | v1.12.0。在背景替店家啟用本外掛的程式（例如排程），只在自己啟用本外掛的那個請求裡掛這個 filter 並回傳 false：這次啟用不出本外掛的後台提醒，之後第一次配合同一份 YS CART 搬家對照調整選單設定也不提醒（設定照樣調整、紀錄照記）。filter 收到 `( true, 'activation', 請求種類 )`，請求種類是 `wp-cli`、`cron`、`ajax`、`rest`、`admin` 或 `other`；只有回傳 false 才算，callback 出錯時照常提醒。`activation_log()` 唯讀回傳啟用時記的事件（最多 10 筆，舊的在前），每筆有 `at`、`type`、`silent`，靜默的另有 `source`；出錯時回 `[]`。注意：WordPress 的 `activate_plugin()` 第四個參數 `$silent` 為 true 時不會呼叫外掛的啟用 hook，本外掛啟用時的處理與這個 filter 都不會跑（也不會記下靜默啟用，之後第一次配合 YS CART 搬家調整設定時照常提醒）；要不出提醒，請照一般方式啟用並掛這個 filter |
 | `YS_ADMIN_MENU_OWNS_MENU_ROUTING` | 外掛主檔載入時宣告為 true：本外掛負責選單路由 |
 | `YSMenuRouter::url_allows( string $page, array $config, int $user_id ): bool`、`YSMenuRouter::get_config(): array`、`YSMenuRouter::current_user_can_access_admin_slug( string $slug, ?int $user_id = null, ?string $parent = null ): bool`、`YSAccess::can_manage(): bool`、`YSLoginPage::is_enabled(): bool` | 供 YS CART 直接呼叫（其中 `YSLoginPage::is_enabled()` YS CART 3.0.1 起就在呼叫），簽章與意思不改；新寫的程式請改用 `YSAdminMenuApi` |

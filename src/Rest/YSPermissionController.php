@@ -42,10 +42,10 @@ class YSPermissionController {
 	private const MAX_TOP_COPIES = 100;
 
 	/** v1.7.0：sanitize_native_items() 認得的欄位（keep_unknown_fields() 用；其他欄位存檔時照已存的值保留）。 */
-	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target' ];
+	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade' ];
 
 	/** v1.7.0：sanitize_ys_cart_items() 認得的欄位。 */
-	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent' ];
+	private const YS_CART_FIELDS = [ 'slug', 'order', 'roles', 'level', 'parent_slug', 'hide', 'self_only_uid', 'promote_to_top', 'title_override', 'access', 'target', 'display_parent', 'access_cascade' ];
 
 	/** v1.7.0：設定格式版本。1.7.0 起用設定頁存檔或匯入時寫進設定（1.6.0 以前沒有這個鍵＝第 1 版）。 */
 	public const SCHEMA_VERSION = 2;
@@ -198,7 +198,7 @@ class YSPermissionController {
 
 			// v1.7.0：設定裡指到這個站上沒有的帳號（僅限本人、指定帳號、使用者覆寫）：照樣匯入，回傳提示讓管理員檢查。
 			$warnings = self::unknown_user_warnings( $existing );
-			YSMenuConfigBridge::save_authoritative( self::stamp_schema( $existing ) );
+			YSMenuConfigBridge::save_authoritative( self::stamp_schema( YSMenuRouter::strip_invalid_cascade( $existing ) ) );
 		}
 
 		// 2. theme（原生選單樣式）
@@ -433,6 +433,11 @@ class YSPermissionController {
 			return new \WP_REST_Response( [ 'success' => false, 'error' => '找不到這個帳號' ], 404 );
 		}
 		$config = YSMenuRouter::get_config();
+		// v1.12.0：有勾「底下的子選單也照這個設定」的上層時，先把後台選單跑一次（跟列舉 REST 同一個做法），
+		// 試算才看得到這次請求登記的「子頁 → 上層」（設定裡沒有那一頁的列也算得到）。
+		if ( YSMenuRouter::has_cascade_rows( $config ) ) {
+			self::ensure_admin_menu_populated();
+		}
 		$rows   = is_array( $body['rows'] ?? null ) ? array_slice( $body['rows'], 0, self::MAX_PREVIEW_ROWS ) : [];
 		$out    = [];
 		foreach ( $rows as $row ) {
@@ -818,6 +823,9 @@ class YSPermissionController {
 		foreach ( $synced as $rows ) {
 			$existing = self::sync_self_only( $existing, $rows );
 		}
+
+		// v1.12.0：「底下的子選單也照這個設定」只留在有「誰看得到」的頂層列（YSMenuRouter::strip_invalid_cascade()）。
+		$existing = YSMenuRouter::strip_invalid_cascade( $existing );
 
 		YSMenuConfigBridge::save_authoritative( self::stamp_schema( $existing ) );
 
@@ -1951,15 +1959,21 @@ class YSPermissionController {
 	 */
 	private static function with_row_extras( array $item, array $row ): array {
 		$access = YSMenuRouter::sanitize_access( $row['access'] ?? null );
+		// v1.12.0：勾了「底下的子選單也照這個設定」（access_cascade）的列照存 access、不折回 roles：串聯讀的是 access。
+		// 哪些列留得住這個欄位，存檔前由 YSMenuRouter::strip_invalid_cascade() 再過濾一次。
+		$cascade = null !== $access && true === ( $row['access_cascade'] ?? null );
 		if ( null !== $access ) {
 			$only_roles = 'deny' === $access['others'] && 'exempt' === $access['super_admin'] && 'block' === $access['scope']
 				&& [] !== $access['allow']['roles'] && [] === $access['allow']['users']
 				&& [] === $access['deny']['roles'] && [] === $access['deny']['users'];
-			if ( $only_roles && empty( $item['roles'] ) ) {
+			if ( $only_roles && empty( $item['roles'] ) && ! $cascade ) {
 				$item['roles'] = $access['allow']['roles'];
 			} else {
 				$item['access'] = $access;
 			}
+		}
+		if ( $cascade ) {
+			$item['access_cascade'] = true;
 		}
 		if ( '_blank' === ( $row['target'] ?? null ) ) {
 			$item['target'] = '_blank';
