@@ -47,7 +47,18 @@ final class YSMenuConfigBridge {
 	}
 
 	public static function activate(): void {
-		self::synchronize( true );
+		// v1.12.0：先問這次啟用要不要出後台提醒（filter ys_admin_menu_activation_notices），啟用結束後恢復。
+		$migrator = class_exists( YSMenuMovesMigrator::class );
+		if ( $migrator ) {
+			YSMenuMovesMigrator::begin_activation();
+		}
+		try {
+			self::synchronize( true );
+		} finally {
+			if ( $migrator ) {
+				YSMenuMovesMigrator::end_activation();
+			}
+		}
 	}
 
 	public static function deactivate(): void {

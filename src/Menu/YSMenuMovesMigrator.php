@@ -76,6 +76,9 @@ final class YSMenuMovesMigrator {
 	/** 關閉後台提醒的 admin-post 動作。 */
 	public const DISMISS_ACTION = 'ys_admin_menu_dismiss_moves_notice';
 
+	/** v1.12.0：啟用本外掛時要不要出後台提醒（filter，預設 true；回 false＝這次啟用不出提醒，見 begin_activation()）。 */
+	public const ACTIVATION_NOTICES_FILTER = 'ys_admin_menu_activation_notices';
+
 	/** 紀錄最多留幾輪、每輪最多幾筆（防止異常資料塞爆 option）。 */
 	private const MAX_RUNS    = 10;
 	private const MAX_ENTRIES = 300;
@@ -87,6 +90,9 @@ final class YSMenuMovesMigrator {
 
 	/** plan() 裡標記「這一列要拿掉」（不用 null，以免誤刪設定裡原本的值）。 */
 	private static ?object $gone = null;
+
+	/** v1.12.0：這個請求正在做的啟用是靜默的（值是請求種類）；不在啟用中、或這次啟用要出提醒時是 null。 */
+	private static ?string $silent_source = null;
 
 	public static function register(): void {
 		add_action( 'admin_menu', [ self::class, 'maybe_migrate' ], 9000 );
@@ -370,8 +376,12 @@ final class YSMenuMovesMigrator {
 			$entries[] = [ 'type' => 'invalid' ] + $bad;
 		}
 
-		$runs   = $log['runs'];
-		$runs[] = [
+		// v1.12.0：靜默啟用之後，第一次配合同一份對照（版本與 sha256 都相同）搬家：這一輪照記（標 silent），內容不放進後台提醒。
+		// 對照已經不同（啟用之後又更新了 YS CART）就照常提醒。兩種情況待辦都在這裡用掉（寫回時不帶 silent_activation）。
+		$pending = $log['silent_activation'];
+		$silent  = null !== $pending && $pending['version'] === $core['version'] && $pending['sha256'] === $core['hash'];
+
+		$run = [
 			'at'      => time(),
 			'version' => $core['version'],
 			'sha256'  => $core['hash'],
@@ -380,22 +390,23 @@ final class YSMenuMovesMigrator {
 			'applied' => $plan['applied'],
 			'entries' => array_slice( $entries, 0, self::MAX_ENTRIES ),
 		];
+		if ( $silent ) {
+			$run['silent'] = true;
+		}
+		$runs   = $log['runs'];
+		$runs[] = $run;
 
-		$notice    = self::merge_notice( $log['notice'], $plan['notice'] );
-		$fresh     = $notice !== $log['notice'];
-		$notice    = self::with_titles( $notice );
-		$dismissed = $fresh ? false : $log['dismissed'];
+		if ( $silent ) {
+			$notice    = $log['notice'];
+			$dismissed = $log['dismissed'];
+		} else {
+			$notice    = self::merge_notice( $log['notice'], $plan['notice'] );
+			$fresh     = $notice !== $log['notice'];
+			$notice    = self::with_titles( $notice );
+			$dismissed = $fresh ? false : $log['dismissed'];
+		}
 
-		update_option(
-			self::LOG_OPTION,
-			[
-				'runs'      => array_slice( $runs, -self::MAX_RUNS ),
-				'notice'    => $notice,
-				'dismissed' => $dismissed,
-				'events'    => $log['events'],
-			],
-			false
-		);
+		self::write_log( array_slice( $runs, -self::MAX_RUNS ), $notice, $dismissed, $log['events'], null );
 		return ! $dismissed && self::notice_has_content( $notice );
 	}
 
@@ -418,42 +429,168 @@ final class YSMenuMovesMigrator {
 	 *   - core_backup：YS CART V3 已經自己搬過一次選單設定，改用它的搬家前備份交給本外掛遷移（備份的 option、Core 那份另存的
 	 *     option、備份是不是就是上次鏡像）；提醒 core_backup。
 	 *   - core_copy_v2：照 1.4.0 沿用 YS CART 那份，裡面有本外掛看不懂的 v2 規則；提醒 v2_rules（列出選單）。
+	 * v1.12.0：靜默啟用（begin_activation()）時事件照記，另加 silent 與 source；內容不放進後台提醒，提醒旗標不動。
 	 *
 	 * @param array<string,mixed> $data
 	 * @param array<string,mixed> $notice 要併進後台提醒的內容（empty_notice() 的鍵）。
 	 */
 	public static function record_activation( string $type, array $data, array $notice = [] ): void {
-		$log      = self::read_log( self::db_value( self::LOG_OPTION ) );
-		$events   = $log['events'];
-		$events[] = [ 'at' => time(), 'type' => $type ] + $data;
+		$log    = self::read_log( self::db_value( self::LOG_OPTION ) );
+		$events = $log['events'];
+		if ( null !== self::$silent_source ) {
+			$events[] = [ 'at' => time(), 'type' => $type, 'silent' => true, 'source' => self::$silent_source ] + $data;
+			self::write_log( $log['runs'], $log['notice'], $log['dismissed'], array_slice( $events, -self::MAX_RUNS ), $log['silent_activation'] );
+			return;
+		}
+		$events[]  = [ 'at' => time(), 'type' => $type ] + $data;
 		$notice    = self::merge_notice( $log['notice'], $notice );
 		$fresh     = $notice !== $log['notice'];
 		$dismissed = $fresh ? false : $log['dismissed'];
 
-		update_option(
-			self::LOG_OPTION,
-			[
-				'runs'      => $log['runs'],
-				'notice'    => $notice,
-				'dismissed' => $dismissed,
-				'events'    => array_slice( $events, -self::MAX_RUNS ),
-			],
-			false
-		);
+		self::write_log( $log['runs'], $notice, $dismissed, array_slice( $events, -self::MAX_RUNS ), $log['silent_activation'] );
 		self::set_notice_flag( ! $dismissed && self::notice_has_content( $notice ) );
 	}
 
 	/**
+	 * v1.12.0：啟用本外掛時（YSMenuConfigBridge::activate() 一開始）問一次 filter：
+	 *   apply_filters( 'ys_admin_menu_activation_notices', true, 'activation', $source )
+	 * $source 是這個請求的種類（wp-cli、cron、ajax、rest、admin、other）。只有回傳 false 才算靜默啟用（callback 丟例外時照一般啟用）：
+	 *   - 遷移紀錄的 events 記一筆 activated（silent、source；有 YS CART 的搬家對照時加上它的版本與 sha256）。
+	 *   - 這次啟用記的其他事件（record_activation()）也標 silent 與 source，內容不放進後台提醒，提醒旗標不動。
+	 *   - YS CART 有本外掛還沒套用的搬家時，記下待辦（silent_activation：當下對照的版本與 sha256）。之後第一次配合同一份對照搬家
+	 *     也不提醒（save_log()）；對照不同就照常提醒。
+	 * 一般啟用照舊；還沒用掉的待辦作廢（最近一次啟用要提醒）。
+	 * 給在背景替店家啟用本外掛的程式用：只在自己啟用本外掛的那個請求裡掛 filter。
+	 */
+	public static function begin_activation(): void {
+		self::$silent_source = null;
+		$source              = self::request_source();
+		try {
+			$show = apply_filters( self::ACTIVATION_NOTICES_FILTER, true, 'activation', $source );
+		} catch ( \Throwable $e ) {
+			$show = true;
+		}
+
+		$log = self::read_log( self::db_value( self::LOG_OPTION ) );
+		if ( false !== $show ) {
+			if ( null !== $log['silent_activation'] ) {
+				self::write_log( $log['runs'], $log['notice'], $log['dismissed'], $log['events'], null );
+			}
+			return;
+		}
+
+		self::$silent_source = $source;
+		$core                = self::detect();
+		$event               = [ 'at' => time(), 'type' => 'activated', 'silent' => true, 'source' => $source ];
+		$pending             = null;
+		if ( null !== $core ) {
+			$event['moves'] = [ 'version' => $core['version'], 'sha256' => $core['hash'] ];
+			if ( ! self::marker_is_current( self::read_marker( self::db_value( self::MARKER_OPTION ) ), $core ) ) {
+				$pending = [ 'at' => $event['at'], 'source' => $source, 'version' => $core['version'], 'sha256' => $core['hash'] ];
+			}
+		}
+		$events   = $log['events'];
+		$events[] = $event;
+		self::write_log( $log['runs'], $log['notice'], $log['dismissed'], array_slice( $events, -self::MAX_RUNS ), $pending );
+	}
+
+	/**
+	 * v1.12.0：啟用結束（YSMenuConfigBridge::activate() 最後）。之後同一個請求記的事件照常提醒。
+	 */
+	public static function end_activation(): void {
+		self::$silent_source = null;
+	}
+
+	/**
+	 * v1.12.0：啟用時記的事件（遷移紀錄的 events，舊的在前，最多 10 筆），給 YSAdminMenuApi::activation_log()。只讀。
+	 * 每筆一定有 at（int）、type（string）、silent（bool）；其他欄位照事件原樣。
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	public static function activation_events(): array {
+		$out = [];
+		foreach ( self::read_log( get_option( self::LOG_OPTION, null ) )['events'] as $event ) {
+			$event['at']     = is_numeric( $event['at'] ?? null ) ? (int) $event['at'] : 0;
+			$event['type']   = is_string( $event['type'] ?? null ) ? $event['type'] : '';
+			$event['silent'] = true === ( $event['silent'] ?? null );
+			$out[]           = $event;
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.0：這個請求的種類（給 ys_admin_menu_activation_notices 與紀錄用）。
+	 */
+	private static function request_source(): string {
+		if ( defined( 'WP_CLI' ) && WP_CLI ) {
+			return 'wp-cli';
+		}
+		if ( function_exists( 'wp_doing_cron' ) && wp_doing_cron() ) {
+			return 'cron';
+		}
+		if ( function_exists( 'wp_doing_ajax' ) && wp_doing_ajax() ) {
+			return 'ajax';
+		}
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+			return 'rest';
+		}
+		if ( function_exists( 'is_admin' ) && is_admin() ) {
+			return 'admin';
+		}
+		return 'other';
+	}
+
+	/**
+	 * 寫遷移紀錄（autoload no）。v1.12.0：只有在有靜默啟用的待辦時才多一個 silent_activation 鍵，平常跟 1.11.0 一樣是四個鍵。
+	 *
+	 * @param array<int,array<string,mixed>> $runs
+	 * @param array<string,mixed>            $notice
+	 * @param array<int,array<string,mixed>> $events
+	 * @param array<string,mixed>|null       $silent 靜默啟用的待辦；null＝沒有。
+	 */
+	private static function write_log( array $runs, array $notice, bool $dismissed, array $events, ?array $silent ): void {
+		$value = [
+			'runs'      => $runs,
+			'notice'    => $notice,
+			'dismissed' => $dismissed,
+			'events'    => $events,
+		];
+		if ( null !== $silent ) {
+			$value['silent_activation'] = $silent;
+		}
+		update_option( self::LOG_OPTION, $value, false );
+	}
+
+	/**
 	 * @param mixed $raw
-	 * @return array{runs:array<int,array<string,mixed>>,notice:array<string,mixed>,dismissed:bool,events:array<int,array<string,mixed>>}
+	 * @return array{runs:array<int,array<string,mixed>>,notice:array<string,mixed>,dismissed:bool,events:array<int,array<string,mixed>>,silent_activation:array{at:int,source:string,version:string,sha256:string}|null}
 	 */
 	public static function read_log( $raw ): array {
 		$raw = is_array( $raw ) ? $raw : [];
 		return [
-			'runs'      => array_values( array_filter( (array) ( $raw['runs'] ?? [] ), 'is_array' ) ),
-			'notice'    => self::merge_notice( self::empty_notice(), is_array( $raw['notice'] ?? null ) ? $raw['notice'] : [] ),
-			'dismissed' => ! empty( $raw['dismissed'] ),
-			'events'    => array_values( array_filter( (array) ( $raw['events'] ?? [] ), 'is_array' ) ),
+			'runs'              => array_values( array_filter( (array) ( $raw['runs'] ?? [] ), 'is_array' ) ),
+			'notice'            => self::merge_notice( self::empty_notice(), is_array( $raw['notice'] ?? null ) ? $raw['notice'] : [] ),
+			'dismissed'         => ! empty( $raw['dismissed'] ),
+			'events'            => array_values( array_filter( (array) ( $raw['events'] ?? [] ), 'is_array' ) ),
+			'silent_activation' => self::read_silent_activation( $raw['silent_activation'] ?? null ),
+		];
+	}
+
+	/**
+	 * v1.12.0：靜默啟用的待辦（begin_activation() 記的）。讀不懂就當成沒有。
+	 *
+	 * @param mixed $raw
+	 * @return array{at:int,source:string,version:string,sha256:string}|null
+	 */
+	private static function read_silent_activation( $raw ): ?array {
+		if ( ! is_array( $raw ) || ! is_string( $raw['version'] ?? null ) || '' === $raw['version'] || ! is_string( $raw['sha256'] ?? null ) || '' === $raw['sha256'] ) {
+			return null;
+		}
+		return [
+			'at'      => is_numeric( $raw['at'] ?? null ) ? (int) $raw['at'] : 0,
+			'source'  => is_string( $raw['source'] ?? null ) ? $raw['source'] : '',
+			'version' => $raw['version'],
+			'sha256'  => $raw['sha256'],
 		];
 	}
 

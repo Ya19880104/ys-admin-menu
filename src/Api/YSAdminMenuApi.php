@@ -6,7 +6,7 @@
  * 請用這裡的方法，不要直接叫內部類別，也不要讀寫本外掛的 option。使用前先確認：
  *   class_exists( '\YangSheep\AdminMenu\Api\YSAdminMenuApi' )，再看 API_VERSION。
  *
- * 承諾（API_VERSION 1）：
+ * 承諾（API_VERSION 1 起；2 是 v1.12.0，加了 activation_log()）：
  *   - 方法名稱、參數、回傳型別與意思不改；要改就加新方法、升 API_VERSION，舊方法留著。
  *   - 每個方法自己接住例外，出錯時回比較嚴的答案（false：進不去、看不到、不能管、沒開），不讓呼叫端 fatal。
  *     參數型別不對（例如傳 null 給 string）時 PHP 在進方法之前就拋 TypeError，方法接不到。
@@ -29,14 +29,15 @@ namespace YangSheep\AdminMenu\Api;
 
 use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Login\YSLoginPage;
+use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
 
 defined( 'ABSPATH' ) || exit;
 
 final class YSAdminMenuApi {
 
-	/** 介面版本（1.11.0 起）。 */
-	public const API_VERSION = 1;
+	/** 介面版本：1（1.11.0）；2（1.12.0，加 activation_log()）。 */
+	public const API_VERSION = 2;
 
 	/** 列上 access 欄位的格式版本（＝YSMenuRouter::ACCESS_FORMAT_VERSION，YSMenuRouter::sanitize_access() 寫的 v）。 */
 	public const ACCESS_FORMAT_VERSION = YSMenuRouter::ACCESS_FORMAT_VERSION;
@@ -206,6 +207,26 @@ final class YSAdminMenuApi {
 			return YSLoginPage::is_enabled();
 		} catch ( \Throwable $e ) {
 			return false;
+		}
+	}
+
+	/**
+	 * v1.12.0：啟用本外掛時記的事件（最多 10 筆，舊的在前），例如在背景替店家啟用之後，確認那次啟用沒有出提醒。
+	 *
+	 * 每筆都有 at（UNIX 秒）、type、silent（bool）：
+	 *   - type：activated（filter ys_admin_menu_activation_notices 回 false 的那次啟用）、core_backup、core_copy_v2（啟用時沿用
+	 *     YS CART 那份設定的方式）。
+	 *   - silent：那次啟用 filter 回 false 為 true。靜默的另有 source（啟用時的請求種類：wp-cli、cron、ajax、rest、admin、other）；
+	 *     activated 在有 YS CART 搬家對照時另有 moves（version、sha256）。其他欄位照事件。
+	 * 只讀。
+	 *
+	 * @return array<int,array<string,mixed>> 讀不懂或出錯時回 []。
+	 */
+	public static function activation_log(): array {
+		try {
+			return YSMenuMovesMigrator::activation_events();
+		} catch ( \Throwable $e ) {
+			return [];
 		}
 	}
 }

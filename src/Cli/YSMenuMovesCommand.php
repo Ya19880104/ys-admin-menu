@@ -73,7 +73,8 @@ final class YSMenuMovesCommand {
 			'項目' => '最後一次遷移',
 			'值'   => null === $last
 				? '沒有紀錄'
-				: sprintf( '%s UTC，版本 %s，%s，新套用 %d 筆', gmdate( 'Y-m-d H:i:s', (int) ( $last['at'] ?? 0 ) ), (string) ( $last['version'] ?? '' ), ! empty( $last['changed'] ) ? '改了設定' : '設定不用改', count( (array) ( $last['applied'] ?? [] ) ) ),
+				: sprintf( '%s UTC，版本 %s，%s，新套用 %d 筆', gmdate( 'Y-m-d H:i:s', (int) ( $last['at'] ?? 0 ) ), (string) ( $last['version'] ?? '' ), ! empty( $last['changed'] ) ? '改了設定' : '設定不用改', count( (array) ( $last['applied'] ?? [] ) ) )
+					. ( ! empty( $last['silent'] ) ? '；靜默啟用之後的第一次，沒有出提醒' : '' ),
 		];
 		$event  = empty( $log['events'] ) ? null : $log['events'][ count( $log['events'] ) - 1 ];
 		$rows[] = [
@@ -81,7 +82,14 @@ final class YSMenuMovesCommand {
 			'值'   => null === $event
 				? '沒有紀錄'
 				: sprintf( '%s UTC，%s', gmdate( 'Y-m-d H:i:s', (int) ( $event['at'] ?? 0 ) ), self::label( (string) ( $event['type'] ?? '' ) ) )
-					. ( is_string( $event['saved'] ?? null ) ? '（YS CART 那份另存在 ' . $event['saved'] . '）' : '' ),
+					. ( is_string( $event['saved'] ?? null ) ? '（YS CART 那份另存在 ' . $event['saved'] . '）' : '' )
+					. ( ! empty( $event['silent'] ) ? '；靜默啟用（請求種類 ' . ( is_string( $event['source'] ?? null ) ? $event['source'] : '' ) . '），沒有出提醒' : '' ),
+		];
+		$rows[] = [
+			'項目' => '靜默啟用的待辦',
+			'值'   => null === $log['silent_activation']
+				? '沒有'
+				: sprintf( '有：之後第一次配合 YS CART 搬家對照 %s（sha256 %s）調整設定時不出提醒', $log['silent_activation']['version'], $log['silent_activation']['sha256'] ),
 		];
 		$rows[] = [
 			'項目' => '後台提醒',
@@ -248,6 +256,7 @@ final class YSMenuMovesCommand {
 			'mirror_failed'      => 'Core 那份鏡像沒寫成（指紋沒更新）',
 			'core_backup'        => 'YS CART 已經自己搬過一次：選單列改用它的搬家前備份由本外掛重搬，帳號設定照 YS CART 那份（那份不在時也用備份）',
 			'core_copy_v2'       => '沿用 YS CART 那份設定，裡面有本外掛看不懂的 v2 規則（已提醒）',
+			'activated'          => '啟用（呼叫的外掛要求不出提醒）',
 			'rules_row'          => '新增只帶規則的列',
 			'convert'            => '頂層改成子選單',
 			'merge_self'         => '併入同 slug 的子選單列',
