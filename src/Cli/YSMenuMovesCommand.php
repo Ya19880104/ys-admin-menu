@@ -81,7 +81,7 @@ final class YSMenuMovesCommand {
 			'項目' => '啟用時的處理',
 			'值'   => null === $event
 				? '沒有紀錄'
-				: sprintf( '%s UTC，%s', gmdate( 'Y-m-d H:i:s', (int) ( $event['at'] ?? 0 ) ), self::label( (string) ( $event['type'] ?? '' ) ) )
+				: sprintf( '%s UTC，%s', gmdate( 'Y-m-d H:i:s', (int) ( $event['at'] ?? 0 ) ), self::event_label( $event ) )
 					. ( is_string( $event['saved'] ?? null ) ? '（YS CART 那份另存在 ' . $event['saved'] . '）' : '' )
 					. ( ! empty( $event['silent'] ) ? '；靜默啟用（請求種類 ' . ( is_string( $event['source'] ?? null ) ? $event['source'] : '' ) . '），沒有出提醒' : '' ),
 		];
@@ -241,6 +241,16 @@ final class YSMenuMovesCommand {
 			return '[' . implode( ',', array_map( static fn( $x ) => is_scalar( $x ) ? (string) $x : '…', $v ) ) . ']';
 		}
 		return (string) $v;
+	}
+
+	/**
+	 * 啟用時記的事件的名稱（status 的「啟用時的處理」）。靜默啟用時記的事件沒有出提醒，名稱不帶「（已提醒）」。
+	 *
+	 * @param array<string,mixed> $event
+	 */
+	private static function event_label( array $event ): string {
+		$label = self::label( (string) ( $event['type'] ?? '' ) );
+		return empty( $event['silent'] ) ? $label : (string) preg_replace( '/（已提醒）$/u', '', $label );
 	}
 
 	private static function label( string $type ): string {

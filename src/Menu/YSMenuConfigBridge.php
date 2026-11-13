@@ -48,11 +48,16 @@ final class YSMenuConfigBridge {
 
 	public static function activate(): void {
 		// v1.12.0：先問這次啟用要不要出後台提醒（filter ys_admin_menu_activation_notices），啟用結束後恢復。
+		// 問的這一步自己出錯（例如讀寫遷移紀錄時資料庫出錯）不擋啟用：照一般啟用處理（照常提醒）。
 		$migrator = class_exists( YSMenuMovesMigrator::class );
-		if ( $migrator ) {
-			YSMenuMovesMigrator::begin_activation();
-		}
 		try {
+			if ( $migrator ) {
+				try {
+					YSMenuMovesMigrator::begin_activation();
+				} catch ( \Throwable $e ) {
+					YSMenuMovesMigrator::end_activation();
+				}
+			}
 			self::synchronize( true );
 		} finally {
 			if ( $migrator ) {

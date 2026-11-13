@@ -94,7 +94,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 
 ### 多站台（v1.12.0 補充說明）
 
-- **網路啟用與逐站啟用都可以。** 網路啟用時，啟用當下的處理（沿用 YS CART 那份選單設定等，見上面「配合 YS CART V3 的選單分組」）只在主站做；其他站在第一次打開後台時照各自的資料同步。
+- **網路啟用與逐站啟用都可以。** 網路啟用時，啟用當下的處理（沿用 YS CART 那份選單設定等，見上面「配合 YS CART V3 的選單分組」）只在主站做；其他站在各自第一次載入本外掛時照各自的資料同步設定，選單搬家在第一次打開後台時做。
 - **設定每個站各一份**，存在各站自己的資料表：選單與權限、原生選單樣式、白牌、後台精簡、登入防護、外掛使用權限都是，沒有整個網路共用的設定。
 - **網路的超級管理員一律能使用 YS 選單管理**（「外掛使用權限」選了只有指定帳號也一樣），也不受隱藏、角色限制與使用者覆寫影響；例外跟單站的管理員相同：「僅限本人」，以及勾了「也套用到管理員」或指定了帳號的「誰看得到」。
 - **站台的管理員跟單站不同**：多站網路裡，只有超級管理員不受限制，各站的管理員（administrator 角色）跟其他角色一樣會被隱藏、角色限制與使用者覆寫擋住，也要在「外掛使用權限」的範圍內才能使用本外掛。
@@ -273,7 +273,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 |------|------|
 | `YangSheep\AdminMenu\Api\YSAdminMenuApi` | 1.11.0 起的正式介面，`API_VERSION` 是 2（v1.12.0 加 `activation_log()`；1.11.0 是 1）。`version()`、`owns_menu_routing()`、`url_allows( string $page, int $user_id )`（直接開網址進不進得去）、`sidebar_allows( string $slug, int $user_id, ?string $parent = null )`（側欄看不看得到）、`can_manage( ?int $user_id = null )`（能不能使用 YS 選單管理，null＝目前登入的人）、`login_page_enabled()`。只讀、不掛 hook；出錯時回 false（進不去、看不到、不能管、沒開）。使用前先 `class_exists()` 再看 `API_VERSION`。`url_allows()` 除了下面「頁面寫法」那一列，也收網址（前面帶網站網址、`/wp-admin/`）、`admin.php?page=X`、參數順序不同或帶 `&amp;` 的 `edit-tags.php?…`；空字串、帳號 0 或認不得的寫法一律回 false（`sidebar_allows()` 的空字串與帳號 0 也是），比舊方法嚴。授權目前這個請求請用不帶參數的 `can_manage()`，帶帳號 ID 的問法只用來顯示或試算。參數型別不對時 PHP 照樣拋 TypeError |
 | `YSAdminMenuApi::ACCESS_FORMAT_VERSION`、`ACCESS_FEATURES` | 列上「誰看得到」（`access`）的格式版本（1）與認得的規則：`allow.roles`、`allow.users`、`deny.roles`、`deny.users`、`others:inherit`、`others:deny`、`super_admin:exempt`、`super_admin:apply`、`scope:block`、`scope:menu_only`。格式改版時升版本，舊格式照樣讀得懂；新規則往後加 |
-| filter `ys_admin_menu_activation_notices`、`YSAdminMenuApi::activation_log()` | v1.12.0。在背景替店家啟用本外掛的程式（例如排程），只在自己啟用本外掛的那個請求裡掛這個 filter 並回傳 false：這次啟用不出本外掛的後台提醒，之後第一次配合同一份 YS CART 搬家對照調整選單設定也不提醒（設定照樣調整、紀錄照記）。filter 收到 `( true, 'activation', 請求種類 )`，請求種類是 `wp-cli`、`cron`、`ajax`、`rest`、`admin` 或 `other`；只有回傳 false 才算，callback 出錯時照常提醒。`activation_log()` 唯讀回傳啟用時記的事件（最多 10 筆，舊的在前），每筆有 `at`、`type`、`silent`，靜默的另有 `source` |
+| filter `ys_admin_menu_activation_notices`、`YSAdminMenuApi::activation_log()` | v1.12.0。在背景替店家啟用本外掛的程式（例如排程），只在自己啟用本外掛的那個請求裡掛這個 filter 並回傳 false：這次啟用不出本外掛的後台提醒，之後第一次配合同一份 YS CART 搬家對照調整選單設定也不提醒（設定照樣調整、紀錄照記）。filter 收到 `( true, 'activation', 請求種類 )`，請求種類是 `wp-cli`、`cron`、`ajax`、`rest`、`admin` 或 `other`；只有回傳 false 才算，callback 出錯時照常提醒。`activation_log()` 唯讀回傳啟用時記的事件（最多 10 筆，舊的在前），每筆有 `at`、`type`、`silent`，靜默的另有 `source`；出錯時回 `[]`。注意：WordPress 的 `activate_plugin()` 第四個參數 `$silent` 為 true 時不會呼叫外掛的啟用 hook，本外掛啟用時的處理與這個 filter 都不會跑（也不會記下靜默啟用，之後第一次配合 YS CART 搬家調整設定時照常提醒）；要不出提醒，請照一般方式啟用並掛這個 filter |
 | `YS_ADMIN_MENU_OWNS_MENU_ROUTING` | 外掛主檔載入時宣告為 true：本外掛負責選單路由 |
 | `YSMenuRouter::url_allows( string $page, array $config, int $user_id ): bool`、`YSMenuRouter::get_config(): array`、`YSMenuRouter::current_user_can_access_admin_slug( string $slug, ?int $user_id = null, ?string $parent = null ): bool`、`YSAccess::can_manage(): bool`、`YSLoginPage::is_enabled(): bool` | 供 YS CART 直接呼叫（其中 `YSLoginPage::is_enabled()` YS CART 3.0.1 起就在呼叫），簽章與意思不改；新寫的程式請改用 `YSAdminMenuApi` |
 | `url_allows()` 的頁面寫法 | `admin.php?page=X` 的 X、`.php` 檔名、`edit.php?post_type=X`；分類列表頁是 `edit-tags.php?taxonomy=X`，自訂文章類型的分類另帶 `&post_type=Y`（`YSMenuRouter::taxonomy_page_key()`） |
