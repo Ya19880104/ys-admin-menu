@@ -265,8 +265,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 | `YSMenuRouter::url_allows( string $page, array $config, int $user_id ): bool`、`YSMenuRouter::get_config(): array`、`YSMenuRouter::current_user_can_access_admin_slug( string $slug, ?int $user_id = null, ?string $parent = null ): bool`、`YSAccess::can_manage(): bool`、`YSLoginPage::is_enabled(): bool` | 供 YS CART 直接呼叫（其中 `YSLoginPage::is_enabled()` YS CART 3.0.1 起就在呼叫），簽章與意思不改；新寫的程式請改用 `YSAdminMenuApi` |
 | `url_allows()` 的頁面寫法 | `admin.php?page=X` 的 X、`.php` 檔名、`edit.php?post_type=X`；分類列表頁是 `edit-tags.php?taxonomy=X`，自訂文章類型的分類另帶 `&post_type=Y`（`YSMenuRouter::taxonomy_page_key()`） |
 | 「白牌設定 › 登入頁」 | `admin.php?page=ys-admin-menu-whitelabel&tab=login`（`YSMenuPage::SLUG_SETTINGS`） |
-| 選單上的字串 `ys-ec-sep-`、`ys-am-subhead`、`ys-am-newtab` | 帶標題的分組標籤，選單代稱以 `ys-ec-sep-` 開頭；子選單標題的 class 是 `ys-am-subhead`（選單代稱 `ys-am-subhead-…`）；設了開新分頁的項目 class 是 `ys-am-newtab`（class 都在 `$menu`／`$submenu` 的第 5 欄）。YS CART 3.0.2 起的選單畫布認這三個字串（v1.12.0 起列為穩定，改名要兩邊一起改） |
-| `ys_ec_menu_config` | 本外掛每次存檔與停用時，把 `ys_admin_menu_config` 原樣寫進這一份；停用本外掛時 YS CART 讀它，本外掛啟用中 YS CART（3.0.2 起）的選單畫布也讀這一份的各項顏色。刪除本外掛時，除非確定沒裝 YS CART，否則保留（讀不到外掛目錄、不確定時也保留） |
+| 選單上的字串 `ys-ec-sep-`、`ys-am-subhead`、`ys-am-newtab` | 帶標題的分組標籤，選單代稱以 `ys-ec-sep-` 開頭；子選單標題的 class 是 `ys-am-subhead`（選單代稱 `ys-am-subhead-…`）；設了開新分頁的項目 class 是 `ys-am-newtab`（class 都在 `$menu`／`$submenu` 的第 5 欄）。YS CART 的選單畫布認這三個字串（v1.12.0 起列為穩定，改名要兩邊一起改） |
+| `ys_ec_menu_config` | 本外掛每次存檔與停用時，把 `ys_admin_menu_config` 原樣寫進這一份；停用本外掛時 YS CART 讀它；本外掛啟用中，YS CART 的選單畫布也讀這一份的各項顏色。刪除本外掛時，除非確定沒裝 YS CART，否則保留（讀不到外掛目錄、不確定時也保留） |
 
 **本外掛讀 YS CART 的（YS CART 改這些時，本外掛要一起改）**
 
