@@ -92,6 +92,23 @@ final class YSMenuMovesCommand {
 				'值'   => gmdate( 'Y-m-d H:i:s', (int) ( $silent_run['at'] ?? 0 ) ) . ' UTC：' . self::entry_counts( (array) ( $silent_run['entries'] ?? [] ) ),
 			];
 		}
+		// v1.12.0：搬家時一列的移轉來的限制已滿、多的沒帶過去（also_overflow）的頁面，可能比搬家前鬆。不管那一輪有沒有出後台提醒都列
+		// （遷移紀錄只留最近 MAX_RUNS 輪；從每一輪的 entries 算，不另外記）。後面再有沒丟東西的一輪，前一輪沒帶過去的照樣列著。
+		$overflow = [];
+		foreach ( $log['runs'] as $run ) {
+			foreach ( (array) ( $run['entries'] ?? [] ) as $e ) {
+				if ( is_array( $e ) && 'also_overflow' === ( $e['type'] ?? null ) ) {
+					$overflow[] = self::clean( is_string( $e['slug'] ?? null ) ? $e['slug'] : '?' )
+						. '（' . gmdate( 'Y-m-d', (int) ( $run['at'] ?? 0 ) ) . '，少 ' . (int) ( $e['dropped'] ?? 0 ) . ' 條）';
+				}
+			}
+		}
+		if ( [] !== $overflow ) {
+			$rows[] = [
+				'項目' => '搬家時沒帶過去的限制',
+				'值'   => count( $overflow ) . ' 筆：' . implode( '、', $overflow ) . '。這些頁面可能比搬家前鬆，請到「選單與權限」確認誰看得到',
+			];
+		}
 		// v1.12.0：合併匯入（import_merge、import_restore）跟啟用的事件記在同一份清單，分開列。
 		$event  = null;
 		$import = null;
@@ -367,6 +384,17 @@ final class YSMenuMovesCommand {
 			'invalid'            => '格式不對，略過',
 		];
 		return $labels[ $type ] ?? $type;
+	}
+
+	/**
+	 * v1.12.0：印到終端機之前拿掉控制字元（C0、C1、DEL）與雙向文字控制字元，最長 300 字（跟其他 WP-CLI 指令同一個做法）。
+	 */
+	private static function clean( string $value, int $max = 300 ): string {
+		if ( 1 !== preg_match( '//u', $value ) ) {
+			$value = function_exists( 'mb_scrub' ) ? (string) mb_scrub( $value, 'UTF-8' ) : (string) preg_replace( '/[\x80-\xFF]/', '', $value );
+		}
+		$value = (string) preg_replace( '/[\x{0000}-\x{001F}\x{007F}-\x{009F}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]/u', '', $value );
+		return function_exists( 'mb_substr' ) ? mb_substr( $value, 0, $max ) : substr( $value, 0, $max );
 	}
 
 	/**

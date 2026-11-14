@@ -993,7 +993,7 @@ final class YSMenuMovesMigrator {
 			} else {
 				$from      = $move['from'];
 				$p_rules   = self::effective_rules( $snapshot, $from );
-				$p_access  = self::parent_access( $snapshot, $from ); // v1.7.0：舊上層的 access（改成只藏選單帶給子選單）。
+				$p_access  = self::parent_access( $snapshot, $from ); // v1.7.0：舊上層的 access（改成只藏選單帶給子選單；v1.12.0 起串聯的照原樣）。
 				$from_rows = self::find_rows( $items, $slug, $from );
 				// 搬之前新上層底下就有的同一頁的列（例如搭配 1.4.0 時在新選單存過一次）。在搬這一筆的列之前先找好：
 				// 這一筆搬過去的列不算進來（同一頁兩列各自原樣搬過去，不互相合併）。
@@ -1423,11 +1423,16 @@ final class YSMenuMovesMigrator {
 
 	/**
 	 * v1.7.0：舊上層的逐項目權限（access）。子選單原本跟著上層一起被藏（上層不在側欄，底下的子選單也不顯示），搬到新上層之後
-	 * 要照樣藏：把上層的 access 改成「只藏選單」帶給子選單（子選單的網址原本就不受上層的 access 影響，不會變嚴）。
+	 * 要照樣藏：把上層的 access 改成「只藏選單」帶給子選單（子選單的網址原本就不受上層的 access 影響，不會變嚴；v1.12.0 起串聯的除外，見下）。
 	 * 上層有好幾列不同的 access 時帶第一列。RULES_VERSION 不動：1.7.0 以前沒有 access，已套用的搬家照舊跳過。
 	 *
 	 * v1.12.0：上層的移轉來的限制（access_also，每一列的都收、重複的只留一條）也一樣藏著子選單，同樣改成「只藏選單」帶過去
 	 * （旗標不帶：子選單列不能串聯，帶參數的寫法看的是上層自己的網址）。
+	 *
+	 * v1.12.0：上層勾了「底下的子選單也照這個設定」（串聯）的規則，搬家前就擋著沒有自己規則的子選單的網址，所以照原樣帶（block
+	 * 就是 block），不改成只藏選單；沒串聯的照舊改成只藏選單。哪些列的規則算串聯跟 YSMenuRouter::cascade_context() 一樣：主選單
+	 * 分頁的列與全部選單分頁的頂層列，列上的 access_cascade（那一列的 access）或那一條的 cascade（access_also）。第一列以外的列
+	 * 自己的 access 有串聯時放進 also 帶過去（來源 moves），不因為「帶第一列」就丟掉。RULES_VERSION 照樣不動（已套用的搬家不重跑）。
 	 *
 	 * @param array<string,mixed> $config
 	 * @return array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null 都沒有時回 null。
@@ -1437,24 +1442,36 @@ final class YSMenuMovesMigrator {
 		$access = null;
 		$also   = [];
 		$seen   = [];
+		$keep   = static function ( array $carried ) use ( &$also, &$seen ): void {
+			$k = YSMenuRouter::access_also_key( $carried );
+			if ( ! isset( $seen[ $k ] ) ) {
+				$seen[ $k ] = true;
+				$also[]     = $carried;
+			}
+		};
 		foreach ( [ 'wp_native', 'ys_cart' ] as $section ) {
 			foreach ( self::list_section( $config, $section ) as $row ) {
 				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || YSMenuRouter::slug_key( $row['slug'] ) !== $key ) {
 					continue;
 				}
-				$own = YSMenuRouter::sanitize_access( $row['access'] ?? null );
-				if ( null === $access && null !== $own ) {
-					$own['scope'] = 'menu_only';
-					$access       = $own;
+				$can_cascade = 'ys_cart' !== $section || 'top' === ( $row['level'] ?? 'top' );
+				$own         = YSMenuRouter::sanitize_access( $row['access'] ?? null );
+				if ( null !== $own ) {
+					$cascades = $can_cascade && ! empty( $row['access_cascade'] );
+					if ( ! $cascades ) {
+						$own['scope'] = 'menu_only';
+					}
+					if ( null === $access ) {
+						$access = $own;
+					} elseif ( $cascades ) {
+						$keep( [ 'access' => $own, 'source' => 'moves', 'at' => 0 ] );
+					}
 				}
 				foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
-					$entry['access']['scope'] = 'menu_only';
-					$carried                  = [ 'access' => $entry['access'], 'source' => $entry['source'], 'at' => $entry['at'] ];
-					$k                        = YSMenuRouter::access_also_key( $carried );
-					if ( ! isset( $seen[ $k ] ) ) {
-						$seen[ $k ] = true;
-						$also[]     = $carried;
+					if ( ! $can_cascade || empty( $entry['cascade'] ) ) {
+						$entry['access']['scope'] = 'menu_only';
 					}
+					$keep( [ 'access' => $entry['access'], 'source' => $entry['source'], 'at' => $entry['at'] ] );
 				}
 			}
 		}
@@ -2352,7 +2369,8 @@ final class YSMenuMovesMigrator {
 		if ( ! empty( $n['moved'] ) ) {
 			$lines[] = sprintf( '這些選單換到新的位置，原本的順序、名稱與顯示設定已經跟著搬過去：%s。', implode( $sep, array_map( $name, $n['moved'] ) ) );
 			if ( $n['rules'] ) {
-				$lines[] = '原本因為看不到上層選單而看不到這些頁面的角色或帳號，搬到新位置後照樣看不到，直接開網址或從頁面裡的連結也會被擋。';
+				// v1.12.0：只寫實際帶過去的效果：隱藏、角色、僅限本人與串聯的「誰看得到」也擋網址；其他「誰看得到」只藏選單（搬家前也不擋網址）。
+				$lines[] = sprintf( '原本因為看不到上層選單而看不到這些頁面的角色或帳號，搬到新位置後在側欄照樣看不到（移轉來的限制每一頁最多帶 %d 條）；上層的「隱藏」「角色」「僅限本人」與勾了「底下的子選單也照這個設定」的「誰看得到」，直接開網址也照樣擋，其他的「誰看得到」只藏選單，跟搬家前一樣不擋網址。', YSMenuRouter::ACCESS_ALSO_MAX );
 			}
 		}
 		foreach ( $n['group_titles'] as $g ) {
