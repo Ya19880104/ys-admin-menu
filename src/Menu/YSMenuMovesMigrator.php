@@ -1041,7 +1041,8 @@ final class YSMenuMovesMigrator {
 					}
 					$notice['moved'][] = $slug;
 
-					// 升頂層的項目原本就不在上層底下顯示，沒有「跟著上層一起隱藏」的效果，不必合併規則。
+					// 升頂層的項目原本就不在上層底下顯示，沒有「跟著上層一起隱藏」的效果，不必合併舊格式的規則（隱藏、角色、僅限本人）
+					// 與沒串聯的「誰看得到」；v1.12.0 起上層串聯的規則另外帶（下面的 elseif）。
 					if ( $first && ! $promoted ) {
 						$s_rules                     = self::effective_rules( $snapshot, $slug );
 						$merged                      = self::combine_rules( $s_rules, $p_rules );
@@ -1067,6 +1068,20 @@ final class YSMenuMovesMigrator {
 							$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $from, 'dropped' => $dropped_also ];
 						}
 						$gates[ $slug ] = [ 'from' => $from, 'to' => $to, 'sub' => true ];
+					} elseif ( $first ) {
+						// v1.12.0：已移到主選單的子選單。串聯看的是它登記在哪個上層底下、不看顯示在哪，搬家前上層串聯的規則照樣擋它
+						// （網址與主選單上的連結）；沒串聯的規則本來就不擋它。所以只帶串聯的；子選單自己有規則時串聯本來就不管它，
+						// 什麼都不帶（parent_access() 的 $cascade_only）。帶到它在全部選單分頁的列上，擋網址；主選單上的連結看主選單分頁
+						// 那一列，搬家不改（README 的已知限制）。
+						$dropped_also = 0;
+						$p_cascade    = self::parent_access( $snapshot, $from, isset( $own_keys[ YSMenuRouter::slug_key( $slug ) ] ), true );
+						if ( self::carry_access( $items, $native, $slug, $p_cascade, $dropped_also ) ) {
+							$notice['rules'] = true;
+							$log[]           = [ 'type' => 'access', 'slug' => $slug, 'from' => $from ];
+						}
+						if ( $dropped_also > 0 ) {
+							$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $from, 'dropped' => $dropped_also ];
+						}
 					}
 				} elseif ( $old && $first && ( self::rules_restrict( $p_rules ) || null !== $p_access ) && ! self::slug_has_rows( $items, $native, $slug, $gone ) ) {
 					// 子選單沒有任何已存的列，舊上層有規則，而且這一筆是舊分組時存下的：新增一列只帶規則、不寫順序。
@@ -1439,14 +1454,23 @@ final class YSMenuMovesMigrator {
 	 * 自己的 access 有串聯時放進 also 帶過去（來源 moves），不因為「帶第一列」就丟掉。RULES_VERSION 照樣不動（已套用的搬家不重跑）。
 	 *
 	 * v1.12.0：子選單自己有規則（$child_has_rule：列上自己的 access 或舊格式的「只有這些角色」，YSMenuRouter::own_rule_keys()）時，
-	 * 搬家前串聯本來就不管它的網址，所以串聯的規則也一律改成只藏選單帶過去（帶哪幾條跟沒有自己規則時一樣，只有 scope 不同）：
-	 * 搬家前後子選單的網址結果相同。
+	 * 搬家前串聯本來就不管它的網址，所以串聯的規則也一律改成只藏選單帶過去（這裡收哪幾條跟沒有自己規則時一樣，只有 scope 不同）：
+	 * 搬家前後子選單的網址結果相同。寫到子選單那一列時去重的比對鍵含 scope（YSMenuRouter::access_also_key()）：那一列已經有
+	 * 同一條規則、scope 是 block 時，會多一條只藏選單的重複條（網址不變）；那一列快滿時它也佔一格，可能讓後面的帶不過去
+	 * （照樣記 also_overflow）。
+	 *
+	 * v1.12.0：$cascade_only（已移到主選單的子選單用）：只收串聯的規則，沒串聯的列與條目不收（它顯示在主選單上，搬家前那些規則
+	 * 本來就不擋它的網址與連結）；子選單自己有規則時串聯也不管它，回 null。收到的照上面的規則帶（scope 照原樣）。
 	 *
 	 * @param array<string,mixed> $config
 	 * @param bool                $child_has_rule 搬走的子選單在搬家前的設定裡有沒有自己的規則。
+	 * @param bool                $cascade_only   只收串聯的規則（已移到主選單的子選單）。
 	 * @return array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null 都沒有時回 null。
 	 */
-	private static function parent_access( array $config, string $from, bool $child_has_rule = false ): ?array {
+	private static function parent_access( array $config, string $from, bool $child_has_rule = false, bool $cascade_only = false ): ?array {
+		if ( $cascade_only && $child_has_rule ) {
+			return null; // 已移到主選單的子選單自己有規則：串聯本來就不管它，沒有東西要帶。
+		}
 		$key    = YSMenuRouter::slug_key( $from );
 		$access = null;
 		$also   = [];
@@ -1465,7 +1489,7 @@ final class YSMenuMovesMigrator {
 				}
 				$can_cascade = 'ys_cart' !== $section || 'top' === ( $row['level'] ?? 'top' );
 				$own         = YSMenuRouter::sanitize_access( $row['access'] ?? null );
-				if ( null !== $own ) {
+				if ( null !== $own && ( ! $cascade_only || ( $can_cascade && ! empty( $row['access_cascade'] ) ) ) ) {
 					$cascades = $can_cascade && ! empty( $row['access_cascade'] );
 					if ( ! $cascades || $child_has_rule ) {
 						$own['scope'] = 'menu_only';
@@ -1477,6 +1501,9 @@ final class YSMenuMovesMigrator {
 					}
 				}
 				foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+					if ( $cascade_only && ( ! $can_cascade || empty( $entry['cascade'] ) ) ) {
+						continue; // 只收串聯的：沒串聯的條目搬家前本來就不擋已移到主選單的子選單。
+					}
 					if ( ! $can_cascade || empty( $entry['cascade'] ) || $child_has_rule ) {
 						$entry['access']['scope'] = 'menu_only';
 					}
@@ -2381,7 +2408,8 @@ final class YSMenuMovesMigrator {
 				// v1.12.0：只寫實際帶過去的效果：隱藏、角色、僅限本人也擋網址；串聯的「誰看得到」搬家前擋著子選單網址的照樣擋（子選單
 				// 自己有規則時搬家前不擋，帶過去也只藏選單）；其他「誰看得到」只藏選單（搬家前也不擋網址）。移轉來的限制的上限是每一列；
 				// 側欄的兩種例外（子選單自己有 access 時不帶上層第一列的 access、上層幾列不同又沒串聯的 access 只帶第一列，1.7.0 起）見 README 的已知限制。
-				$lines[] = sprintf( '原本因為看不到上層選單而看不到這些頁面的角色或帳號，搬到新位置後在側欄照樣看不到（移轉來的限制每一列最多帶 %d 條；子選單自己設了「誰看得到」、或上層有幾列不同的「誰看得到」時，側欄可能比搬家前寬）；上層的「隱藏」「角色」「僅限本人」帶過去後，直接開網址也會擋；勾了「底下的子選單也照這個設定」的「誰看得到」，搬家前擋著子選單網址的照樣擋；其他的「誰看得到」只藏選單，跟搬家前一樣不擋網址。', YSMenuRouter::ACCESS_ALSO_MAX );
+				// 其他例外（上限多的不帶、已移到主選單的子選單在主選單上的連結、拆頂層時沒搬的頁…）都在 README 的已知限制，句尾指過去。
+				$lines[] = sprintf( '原本因為看不到上層選單而看不到這些頁面的角色或帳號，搬到新位置後在側欄照樣看不到（移轉來的限制每一列最多帶 %d 條；子選單自己設了「誰看得到」、或上層有幾列不同的「誰看得到」時，側欄可能比搬家前寬）；上層的「隱藏」「角色」「僅限本人」帶過去後，直接開網址也會擋；勾了「底下的子選單也照這個設定」的「誰看得到」，搬家前擋著子選單網址的照樣擋；其他的「誰看得到」只藏選單，跟搬家前一樣不擋網址。例外見外掛說明的「已知限制」。', YSMenuRouter::ACCESS_ALSO_MAX );
 			}
 		}
 		foreach ( $n['group_titles'] as $g ) {

@@ -94,7 +94,7 @@ final class YSMenuMovesCommand {
 				'值'   => gmdate( 'Y-m-d H:i:s', (int) ( $silent_run['at'] ?? 0 ) ) . ' UTC：' . self::entry_counts( (array) ( $silent_run['entries'] ?? [] ) ),
 			];
 		}
-		// v1.12.0：搬家時一列的移轉來的限制已滿、多的沒帶過去（also_overflow）的頁面，可能比搬家前鬆。不管那一輪有沒有出後台提醒都列
+		// v1.12.0：搬家時一列的移轉來的限制已滿、多的沒帶過去（also_overflow）的頁面，可能比搬家前寬。不管那一輪有沒有出後台提醒都列
 		// （遷移紀錄只留最近 MAX_RUNS 輪；從每一輪的 entries 算，不另外記）。後面再有沒丟東西的一輪，前一輪沒帶過去的照樣列著。
 		$overflow = [];
 		foreach ( $log['runs'] as $run ) {
@@ -108,7 +108,7 @@ final class YSMenuMovesCommand {
 		if ( [] !== $overflow ) {
 			$rows[] = [
 				'項目' => '搬家時沒帶過去的限制',
-				'值'   => count( $overflow ) . ' 筆：' . implode( '、', $overflow ) . '。這些頁面可能比搬家前鬆，請到「選單與權限」確認誰看得到',
+				'值'   => count( $overflow ) . ' 筆：' . implode( '、', $overflow ) . '。這些頁面可能比搬家前寬，請到「選單與權限」確認誰看得到',
 			];
 		}
 		// v1.12.0：合併匯入（import_merge、import_restore）跟啟用的事件記在同一份清單，分開列。
