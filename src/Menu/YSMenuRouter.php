@@ -3700,6 +3700,27 @@ class YSMenuRouter {
 	}
 
 	/**
+	 * v1.12.0：設定裡「自己有規則」的頁的鍵 => true，跟 cascade_context() 的 own_access 與 own 同一套收法：列上自己的 access
+	 * （access_rows( $config, true )，已移到主選單的連結也對到那一頁的鍵）或舊格式的「只有這些角色」（rule_rows()）。隱藏、僅限本人、
+	 * access_also 不算。這種頁不看上層的串聯；YSMenuMovesMigrator 搬家時用它判斷上層的串聯規則要不要照原樣擋網址。
+	 *
+	 * @param array<string,mixed> $config
+	 * @return array<string,bool>
+	 */
+	public static function own_rule_keys( array $config ): array {
+		$out = array_fill_keys( array_keys( self::access_rows( $config, true ) ), true );
+		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
+			foreach ( self::rule_rows( $config, $tab ) as $item ) {
+				if ( is_array( $item ) && empty( $item['separator'] ) && is_string( $item['slug'] ?? null )
+					&& [] !== array_filter( array_map( 'sanitize_key', (array) ( $item['roles'] ?? [] ) ) ) ) {
+					$out[ self::slug_key( $item['slug'] ) ] = true;
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * v1.12.0：串聯要用的資料；設定裡沒有勾串聯的上層列時回 null（不記、不查，現有的站零成本）。
 	 *   - rows：上層的鍵 => [ 清過的 access, … ]（兩個分頁的頂層列；全部選單分頁只看 level=top；本外掛自己的頁面不算）。
 	 *   - parents：全部選單分頁存過的列：頁 => [ 原本的上層（子選單列的 parent_slug）、顯示的上層（display_parent） ]。
