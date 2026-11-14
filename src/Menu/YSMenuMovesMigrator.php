@@ -1019,10 +1019,15 @@ final class YSMenuMovesMigrator {
 
 						if ( ! empty( $pre_to ) ) {
 							// 併進新上層那一列（名稱、順序以它為準）。這一輪才搬過來的列不互相合併：同一頁兩列各自的綁定原樣保留。
-							$t           = $pre_to[0];
-							$items[ $t ] = self::merge_rows( $items[ $t ], $row, $i < $t );
-							$items[ $i ] = $gone;
-							$log[]       = [ 'type' => 'merge', 'slug' => $slug, 'to' => $to ];
+							$t            = $pre_to[0];
+							$dropped_also = 0;
+							$items[ $t ]  = self::merge_rows( $items[ $t ], $row, $i < $t, $dropped_also );
+							$items[ $i ]  = $gone;
+							$log[]        = [ 'type' => 'merge', 'slug' => $slug, 'to' => $to ];
+							if ( $dropped_also > 0 ) {
+								// v1.12.0：一列的移轉來的限制已滿 ACCESS_ALSO_MAX 條，多的沒帶過去。
+								$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'to' => $to, 'dropped' => $dropped_also ];
+							}
 						} else {
 							$items[ $i ] = $row;
 							if ( empty( $row['promote_to_top'] ) ) {
@@ -1049,9 +1054,13 @@ final class YSMenuMovesMigrator {
 							$inherited[ $slug ] = $merged['inherit'];
 							$log[]              = [ 'type' => 'bind', 'slug' => $slug, 'from' => $from, 'user_id' => $merged['inherit'] ];
 						}
-						if ( self::carry_access( $items, $native, $slug, $p_access ) ) {
+						$dropped_also = 0;
+						if ( self::carry_access( $items, $native, $slug, $p_access, $dropped_also ) ) {
 							$notice['rules'] = true;
 							$log[]           = [ 'type' => 'access', 'slug' => $slug, 'from' => $from ];
+						}
+						if ( $dropped_also > 0 ) {
+							$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $from, 'dropped' => $dropped_also ];
 						}
 						$gates[ $slug ] = [ 'from' => $from, 'to' => $to, 'sub' => true ];
 					}
@@ -1063,8 +1072,12 @@ final class YSMenuMovesMigrator {
 					$notice['moved'][] = $slug;
 					$notice['rules']   = true;
 					$log[]             = [ 'type' => 'rules_row', 'slug' => $slug, 'from' => $from, 'to' => $to ];
-					if ( self::carry_access( $items, $native, $slug, $p_access ) ) {
+					$dropped_also      = 0;
+					if ( self::carry_access( $items, $native, $slug, $p_access, $dropped_also ) ) {
 						$log[] = [ 'type' => 'access', 'slug' => $slug, 'from' => $from ];
+					}
+					if ( $dropped_also > 0 ) {
+						$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $from, 'dropped' => $dropped_also ];
 					}
 					if ( $merged['inherit'] > 0 ) {
 						$inherited[ $slug ] = $merged['inherit'];
@@ -1453,13 +1466,14 @@ final class YSMenuMovesMigrator {
 	 *
 	 * v1.12.0：子選單的 access_also 不算它自己的 access（只有 access_also 的子選單照樣帶上層的 access）。上層的 access_also 每一條
 	 * 不管子選單自己有沒有 access 都加進子選單每一列的 access_also（也要過；同一條已經在就不重複；一列已有 ACCESS_ALSO_MAX 條時
-	 * 那一列不再加，原有的照留）。
+	 * 那一列不再加，原有的照留；沒加的條數加到 $dropped，plan() 在遷移紀錄記一筆 also_overflow）。
 	 *
 	 * @param array<int,mixed>                                                                  $items
 	 * @param array<int,mixed>                                                                  $native
-	 * @param array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null $carry parent_access()
+	 * @param array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null $carry   parent_access()
+	 * @param int                                                                               $dropped 一列已滿、沒帶過去的條數（加上去）。
 	 */
-	private static function carry_access( array &$items, array $native, string $slug, ?array $carry ): bool {
+	private static function carry_access( array &$items, array $native, string $slug, ?array $carry, int &$dropped = 0 ): bool {
 		if ( null === $carry ) {
 			return false;
 		}
@@ -1491,6 +1505,7 @@ final class YSMenuMovesMigrator {
 					$items[ $i ]['access_also'] = $merged[0];
 					$wrote                      = true;
 				}
+				$dropped += $merged[2];
 			}
 		}
 		return $wrote;
@@ -1498,40 +1513,48 @@ final class YSMenuMovesMigrator {
 
 	/**
 	 * v1.12.0：把幾條 access_also 加到一列原有的後面：同一條（YSMenuRouter::access_also_key()）已經在就不加；加滿
-	 * YSMenuRouter::ACCESS_ALSO_MAX 條就停（原有的一條都不拿掉）。回傳 [ 新的清單, 有沒有加 ]。
+	 * YSMenuRouter::ACCESS_ALSO_MAX 條就停（原有的一條都不拿掉）。回傳 [ 新的清單, 有沒有加, 因為滿了沒加的條數 ]
+	 * （同一條重複的不算沒加；給遷移紀錄的 also_overflow 用）。
 	 *
 	 * @param array<int,array<string,mixed>> $have
 	 * @param array<int,array<string,mixed>> $add
-	 * @return array{0:array<int,array<string,mixed>>,1:bool}
+	 * @return array{0:array<int,array<string,mixed>>,1:bool,2:int}
 	 */
 	private static function append_access_also( array $have, array $add ): array {
 		$keys = [];
 		foreach ( $have as $entry ) {
 			$keys[ YSMenuRouter::access_also_key( $entry ) ] = true;
 		}
-		$added = false;
+		$added   = false;
+		$dropped = 0;
 		foreach ( $add as $entry ) {
 			$k = YSMenuRouter::access_also_key( $entry );
-			if ( isset( $keys[ $k ] ) || count( $have ) >= YSMenuRouter::ACCESS_ALSO_MAX ) {
+			if ( isset( $keys[ $k ] ) ) {
 				continue;
 			}
 			$keys[ $k ] = true;
-			$have[]     = $entry;
-			$added      = true;
+			if ( count( $have ) >= YSMenuRouter::ACCESS_ALSO_MAX ) {
+				++$dropped;
+				continue;
+			}
+			$have[] = $entry;
+			$added  = true;
 		}
-		return [ $have, $added ];
+		return [ $have, $added, $dropped ];
 	}
 
 	/**
 	 * v1.12.0：同一頁的幾列併成 $row 一列時（merge_rows()、convert_top()），被併掉的列的 access 與 access_also 不丟：
 	 * $row 沒有自己的 access 時取第一個有的；其他列自己的 access 改放進 access_also（也要過；來源記 moves）；各列的 access_also
-	 * 照加（重複的只留一條，加滿 ACCESS_ALSO_MAX 條就停）。只會更嚴：同一頁的規則本來就照鍵一起生效。
+	 * 照加（重複的只留一條，加滿 ACCESS_ALSO_MAX 條就停；沒加的條數加到 $dropped，呼叫端在遷移紀錄記一筆 also_overflow）。
+	 * 只會更嚴：同一頁的規則本來就照鍵一起生效。
 	 *
 	 * @param array<string,mixed>            $row
-	 * @param array<int,array<string,mixed>> $others 被併掉的列。
+	 * @param array<int,array<string,mixed>> $others  被併掉的列。
+	 * @param int                            $dropped 一列已滿、沒帶過去的條數（加上去）。
 	 * @return array<string,mixed>
 	 */
-	private static function keep_rules_of( array $row, array $others ): array {
+	private static function keep_rules_of( array $row, array $others, int &$dropped = 0 ): array {
 		$own  = YSMenuRouter::sanitize_access( $row['access'] ?? null );
 		$also = YSMenuRouter::access_also_entries( $row['access_also'] ?? null );
 		$add  = [];
@@ -1561,6 +1584,7 @@ final class YSMenuMovesMigrator {
 			if ( $merged[1] ) {
 				$row['access_also'] = $merged[0];
 			}
+			$dropped += $merged[2];
 		}
 		return $row;
 	}
@@ -1748,9 +1772,10 @@ final class YSMenuMovesMigrator {
 	 * @param array<string,mixed> $base
 	 * @param array<string,mixed> $other
 	 * @param bool                $other_first $other 在清單裡排在 $base 前面。
+	 * @param int                 $dropped     移轉來的限制一列已滿、沒帶過去的條數（keep_rules_of()，加上去）。
 	 * @return array<string,mixed>
 	 */
-	private static function merge_rows( array $base, array $other, bool $other_first ): array {
+	private static function merge_rows( array $base, array $other, bool $other_first, int &$dropped = 0 ): array {
 		$row = $base;
 		if ( ! self::has_title( $row ) && self::has_title( $other ) ) {
 			$row['title_override'] = $other['title_override'];
@@ -1767,7 +1792,7 @@ final class YSMenuMovesMigrator {
 		}
 		$row['self_only_uid'] = $rules['last'];
 		// v1.12.0：$other 的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）。
-		return self::keep_rules_of( $row, [ $other ] );
+		return self::keep_rules_of( $row, [ $other ], $dropped );
 	}
 
 	/**
@@ -1862,8 +1887,12 @@ final class YSMenuMovesMigrator {
 		$row['promote_to_top'] = $promote;
 		[ $row ]               = self::apply_merged( $row, $merged );
 		$row['self_only_uid']  = $rules['last'];
-		// v1.12.0：併掉的列的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）。
-		$row = self::keep_rules_of( $row, array_map( static fn( $i ) => $items[ $i ], array_values( array_diff( $all, [ $base ] ) ) ) );
+		// v1.12.0：併掉的列的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）；一列已滿、沒帶過去的記一筆。
+		$dropped_also = 0;
+		$row          = self::keep_rules_of( $row, array_map( static fn( $i ) => $items[ $i ], array_values( array_diff( $all, [ $base ] ) ) ), $dropped_also );
+		if ( $dropped_also > 0 ) {
+			$out['log'][] = [ 'type' => 'also_overflow', 'slug' => $slug, 'to' => $to, 'dropped' => $dropped_also ];
+		}
 
 		$prev_order = null;
 		foreach ( array_merge( $tops, $selfs ) as $i ) {

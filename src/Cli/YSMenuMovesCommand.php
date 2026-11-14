@@ -351,6 +351,7 @@ final class YSMenuMovesCommand {
 			'rules_row'          => '新增只帶規則的列',
 			'convert'            => '頂層改成子選單',
 			'merge_self'         => '併入同 slug 的子選單列',
+			'also_overflow'      => '一列的移轉來的限制已滿 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，多的沒帶過去',
 			'drop_group_title'   => '群組名稱不帶過去',
 			'copy'               => '複製項換來源上層',
 			'copy_duplicate'     => '重複的複製項拿掉',
