@@ -81,6 +81,15 @@ class YSPermissionController {
 	/** v1.12.0：這個請求裡，列舉有沒有把 _admin_menu、admin_menu 跑完（沒出錯）；enumerate_menus() 用來判斷快照是不是這次記的。 */
 	private static bool $fired_admin_menu = false;
 
+	/** v1.12.0：觸發 admin_menu 的是列舉 REST（錯誤說明寫「列出選單」）。 */
+	private const FIRING_FOR_ENUMERATION = 'enumeration';
+
+	/** v1.12.0：觸發 admin_menu 的是「以某位使用者試算」（有串聯列時；錯誤說明寫「以某位使用者試算」）。 */
+	private const FIRING_FOR_PREVIEW = 'preview';
+
+	/** v1.12.0：這一次觸發 admin_menu 是為了哪一個 REST（請求在觸發期間結束時，關機檢查照它寫說明）。 */
+	private static string $firing_for = self::FIRING_FOR_ENUMERATION;
+
 	/**
 	 * 註冊路由（由 YSRouteRegistrar 在 rest_api_init 呼叫）
 	 */
@@ -467,8 +476,9 @@ class YSPermissionController {
 		// v1.12.0：有勾「底下的子選單也照這個設定」的上層時，先把後台選單跑一次（跟列舉 REST 同一個做法），
 		// 試算才看得到這次請求登記的「子頁 → 上層」（設定裡沒有那一頁的列也算得到）。
 		if ( YSMenuRouter::has_cascade_rows( $config ) ) {
-			// v1.11.1 合入：其他外掛在 admin_menu 出錯時，「子頁 → 上層」只登記了一半，試算會算錯，跟列舉一樣回 500。
-			$failure = self::ensure_admin_menu_populated();
+			// v1.11.1 合入：其他外掛在 admin_menu 出錯時，「子頁 → 上層」只登記了一半，試算會算錯，跟列舉一樣回 500
+			//（直接結束請求時由關機檢查補送 500 ys_admin_menu_enumeration_interrupted）；說明寫的是試算。
+			$failure = self::ensure_admin_menu_populated( self::FIRING_FOR_PREVIEW );
 			if ( null !== $failure ) {
 				return new \WP_REST_Response(
 					[
@@ -1804,9 +1814,10 @@ class YSPermissionController {
 	 * v1.11.1：觸發前先載入 wp-admin/includes/admin.php。以前只載入 plugin.php，其他外掛在 admin_menu 用到後台其他函式檔的函式時
 	 * （例：Simple History 5.36.0 的隱私設定頁呼叫 template.php 的 add_settings_section()）整個請求致命錯誤。
 	 *
+	 * @param string $for v1.12.0：哪一個 REST 要觸發（self::FIRING_FOR_ENUMERATION／FIRING_FOR_PREVIEW），錯誤說明照它寫動作。
 	 * @return string|null 其他外掛在 admin_menu 丟出例外或錯誤時的說明（呼叫端回 500）；沒出錯、或這次不用觸發時是 null。
 	 */
-	private static function ensure_admin_menu_populated(): ?string {
+	private static function ensure_admin_menu_populated( string $for = self::FIRING_FOR_ENUMERATION ): ?string {
 		global $menu;
 
 		if ( ! empty( $menu ) ) {
@@ -1826,9 +1837,19 @@ class YSPermissionController {
 		// 觸發所有 plugin 的 admin_menu hook（這是 $menu populate 的關鍵）
 		// 注意：do_action 之後 $menu 和 $submenu 才會由各 plugin 的 add_menu_page() 建立
 		if ( did_action( 'admin_menu' ) === 0 ) {
-			return self::fire_admin_menu();
+			return self::fire_admin_menu( $for );
 		}
 		return null;
+	}
+
+	/**
+	 * v1.12.0：錯誤說明與錯誤紀錄裡的動作：[ 動作, 沒做成的事 ]。列舉是「列出選單」「沒有列出選單」（跟 1.11.1 一字不差），
+	 * 試算是「以某位使用者試算」「沒有試算」（畫面上會顯示成「試算失敗：…」）。
+	 *
+	 * @return array{0:string,1:string}
+	 */
+	private static function firing_words( string $for ): array {
+		return self::FIRING_FOR_PREVIEW === $for ? [ '以某位使用者試算', '沒有試算' ] : [ '列出選單', '沒有列出選單' ];
 	}
 
 	/**
@@ -1839,11 +1860,13 @@ class YSPermissionController {
 	 * - 在裡面直接結束請求（exit／die；例：LoginPress 6.2.5 的 LoginPress_Customizer::menu_url() 在沒有 $submenu['index.php']
 	 *   時 exit）：請求結束時由 shutdown_after_interrupted_menu() 補送 500 與說明。
 	 *
+	 * @param string $for v1.12.0：哪一個 REST 要觸發（錯誤說明照它寫動作；請求在觸發期間結束時關機檢查也照它寫）。
 	 * @return string|null 出錯時的說明；沒出錯是 null。
 	 */
-	private static function fire_admin_menu(): ?string {
+	private static function fire_admin_menu( string $for ): ?string {
 		global $wp_current_filter;
 
+		self::$firing_for        = $for;
 		$depth                   = is_array( $wp_current_filter ) ? count( $wp_current_filter ) : 0;
 		$ob_level                = ob_get_level();
 		self::$buffered_before   = self::buffered_bytes();
@@ -1880,9 +1903,12 @@ class YSPermissionController {
 				}
 			}
 			$class = self::readable_class( get_class( $e ) );
-			error_log( sprintf( '[YS Admin Menu] 列出選單時其他外掛在 admin_menu 出錯：%1$s: %2$s in %3$s:%4$d', $class, str_replace( "\0", '\0', $e->getMessage() ), $e->getFile(), $e->getLine() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 取代原本的致命錯誤紀錄。
+			$words = self::firing_words( $for );
+			error_log( sprintf( '[YS Admin Menu] %1$s時其他外掛在 admin_menu 出錯：%2$s: %3$s in %4$s:%5$d', $words[0], $class, str_replace( "\0", '\0', $e->getMessage() ), $e->getFile(), $e->getLine() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 取代原本的致命錯誤紀錄。
 			return sprintf(
-				'列出選單時，其他外掛在後台選單（admin_menu）階段出錯，這次沒有列出選單。錯誤：%1$s：%2$s（%3$s:%4$d）',
+				'%1$s時，其他外掛在後台選單（admin_menu）階段出錯，這次%2$s。錯誤：%3$s：%4$s（%5$s:%6$d）',
+				$words[0],
+				$words[1],
 				$class,
 				self::strip_site_paths( wp_strip_all_tags( $e->getMessage() ) ),
 				self::site_relative_path( $e->getFile() ),
@@ -1898,6 +1924,7 @@ class YSPermissionController {
 	 * v1.11.1：請求結束時的檢查。只在列舉觸發 admin_menu 的期間請求就結束了（其他外掛在 admin_menu 裡 exit／die）才動作：
 	 * 這時 REST 回應還沒送出，原本會是 200 的空白，改送 500 與 JSON 說明（寫出當時在跑的 callback）。
 	 * 標頭已經送出、callback 自己已經輸出東西（例：wp_die() 送出的 JSON 錯誤），或是 PHP 致命錯誤（交給 WordPress 的致命錯誤處理）時不動。
+	 * v1.12.0：「以某位使用者試算」有串聯列時也觸發 admin_menu，同一個檢查，說明寫的是試算（firing_words()）。
 	 */
 	public static function shutdown_after_interrupted_menu(): void {
 		if ( ! self::$firing_admin_menu ) {
@@ -1913,11 +1940,12 @@ class YSPermissionController {
 			return;
 		}
 
+		$words   = self::firing_words( self::$firing_for );
 		$running = self::running_menu_callbacks( 10 );
-		$message = '列出選單時，其他外掛在後台選單（admin_menu）階段直接結束了這次請求，沒有列出選單。'
+		$message = $words[0] . '時，其他外掛在後台選單（admin_menu）階段直接結束了這次請求，' . $words[1] . '。'
 			. ( '' === $running ? '' : '當時在跑的是 ' . $running . '。' );
 		$all     = self::running_menu_callbacks( 0 );
-		error_log( '[YS Admin Menu] 列出選單時其他外掛在 admin_menu 結束了請求' . ( '' === $all ? '' : '：' . $all ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 補一筆紀錄（列出全部），方便查是哪個外掛。
+		error_log( '[YS Admin Menu] ' . $words[0] . '時其他外掛在 admin_menu 結束了請求' . ( '' === $all ? '' : '：' . $all ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 補一筆紀錄（列出全部），方便查是哪個外掛。
 
 		header_remove( 'Location' );
 		status_header( 500 );
