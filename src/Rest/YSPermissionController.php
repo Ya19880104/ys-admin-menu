@@ -2059,6 +2059,8 @@ class YSPermissionController {
 	/**
 	 * v1.11.1：訊息裡自帶的、網站目錄底下的絕對路徑（例：PHP 的 TypeError「called in …」）換成相對寫法，並拿掉 NUL。
 	 * 只換路徑開頭的地方（前面不是英數、點、連字號、斜線或冒號），網址裡剛好有同一段時不換；Windows 的磁碟代號不分大小寫。
+	 * v1.12.0：PHP 8.4 起匿名函式的名稱寫成「{closure:<檔案絕對路徑>:<行號>}」，緊接在「{closure:」後面的也換。
+	 * 其他冒號後面（網址的 scheme、Windows 磁碟代號）照舊不換。
 	 */
 	private static function strip_site_paths( string $text ): string {
 		$text = str_replace( "\0", '', $text );
@@ -2069,7 +2071,7 @@ class YSPermissionController {
 					$quoted = '[' . strtoupper( $variant[0] ) . strtolower( $variant[0] ) . ']' . substr( $quoted, 1 );
 				}
 				$text = (string) preg_replace_callback(
-					'#(?<![A-Za-z0-9._:/\\\\-])' . $quoted . '#',
+					'#(?:(?<=\{closure:)|(?<![A-Za-z0-9._:/\\\\-]))' . $quoted . '#',
 					static fn(): string => $label,
 					$text
 				);
