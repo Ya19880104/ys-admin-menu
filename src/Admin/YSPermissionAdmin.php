@@ -1442,6 +1442,9 @@ class YSPermissionAdmin {
 		$roles          = isset( $source['roles'] ) && is_array( $source['roles'] ) ? $source['roles'] : [];
 		$hide           = ! empty( $source['hide'] );
 		$self_only_uid  = (int) ( $source['self_only_uid'] ?? 0 );
+		if ( ! $is_copy ) {
+			$self_only_uid = self::promoted_self_only_uid( (string) $d['key'], (string) ( $d['sub_slug'] ?? '' ), $self_only_uid );
+		}
 		$title_override  = (string) ( $own['title_override'] ?? '' );
 		$icon           = (string) ( $own['icon'] ?? '' );
 		$after          = isset( $own['after'] ) ? (string) $own['after'] : '';
@@ -1950,6 +1953,24 @@ class YSPermissionAdmin {
 
 	/** v1.7.0：側欄「僅限本人」實際生效的帳號：鍵 => 帳號（render_rest_ui() 準備；YSMenuRouter::sidebar_self_only_map()）。 @var array<string,int> */
 	private static array $self_only_map = [];
+
+	/**
+	 * v1.11.2：「全部選單」分頁「已移到主選單」的列，「僅限本人」跟其他列一樣顯示側欄實際生效的綁定（self::$self_only_map）：
+	 * 主選單分頁那一列（鍵＝移上去之後的頂層連結）有設定就用它，沒有再看子選單列，都沒有才用子選單列存的值。
+	 * 1.11.1 以前只顯示子選單列存的值：在主選單分頁勾了、這裡卻顯示沒勾，在這個分頁存檔就把主選單分頁的設定改回 0。
+	 *
+	 * @param string $top_key  移上去之後的頂層連結（YSMenuRouter::promoted_menu_url()）。
+	 * @param string $sub_slug 子選單的代稱。
+	 * @param int    $stored   子選單列存的值。
+	 */
+	private static function promoted_self_only_uid( string $top_key, string $sub_slug, int $stored ): int {
+		$uid = self::$self_only_map[ YSMenuRouter::slug_key( $top_key ) ] ?? 0;
+		if ( $uid > 0 ) {
+			return $uid;
+		}
+		$uid = '' !== $sub_slug ? ( self::$self_only_map[ YSMenuRouter::slug_key( $sub_slug ) ] ?? 0 ) : 0;
+		return $uid > 0 ? $uid : $stored;
+	}
 
 	/** v1.7.0：複製項、自訂連結的「誰看得到」面板說明（JS 的 LINK_ONLY_NOTE 相同）。 */
 	private const LINK_ONLY_NOTE = '這一列只管側欄上的這個連結；直接開網址照那一頁原本的設定。';

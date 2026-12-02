@@ -359,6 +359,16 @@ body.ys-theme-active #adminmenu .wp-submenu li.current a {
         margin-left: var( --ys-theme-menu-width );
     }
 
+    /*
+     * 區塊編輯器（小工具、關閉全螢幕的文章與頁面編輯器）的骨架是 position:fixed，WordPress 把它的 left 寫死成
+     * 側欄原本的 160px；側欄加寬後左邊會被蓋住。跟著側欄寬度走。摺疊（36px）、783–960 自動摺疊、782 以下，以及
+     * 全螢幕模式（WordPress 用 left:0 !important）都照 WordPress 原本的位置。
+     * 媒體編輯器裡巢狀的骨架（WordPress 7.1 改成 position:relative、left:auto）不碰，不然整塊會往右移。
+     */
+    body.ys-theme-active:not(.folded):not(.is-fullscreen-mode) .interface-interface-skeleton:not(.media-editor *) {
+        left: var( --ys-theme-menu-width );
+    }
+
 }
 
 /* 手動收合只在桌機與平板寬度有意義；手機寬度由 WordPress 的抽屜版面接手。 */
