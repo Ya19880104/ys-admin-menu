@@ -513,8 +513,23 @@ body.ys-am-login #login form input[type="checkbox"] {
 	background-color: var(--ys-login-card);
 }
 
+/*
+ * 勾上時方框換成主色、勾號白色（跟 WordPress 7.0 起的核心一樣）。上面那一條比核心具體，以前勾上時底色還是白的，
+ * 白色勾號畫在白底上看不到。--ys-login-accent-text 預設 #0072bd，對白色勾號 5.07:1；改了主色時 YSLoginStyle
+ * 會把它調到對 #f5f8fb 至少 4.5:1，白色勾號一樣看得清楚。
+ */
 body.ys-am-login #login form input[type="checkbox"]:checked {
 	border-color: var(--ys-login-accent-text);
+	background-color: var(--ys-login-accent-text);
+}
+
+/*
+ * 勾號一律白色：跟核心同一個圖形（Dashicons「Yes」）。WordPress 7.0 之前的核心勾號是藍色（6.8.3），放在主色底上會看不到。
+ * 只換圖，大小與位置照核心（桌機、手機、後台逾時小視窗各有各的尺寸）。
+ */
+body.ys-am-login #login form input[type="checkbox"]:checked::before {
+	content: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2020%2020%27%3E%3Cpath%20d%3D%27M14.83%204.89l1.34.94-5.81%208.38H9.02L5.78%209.67l1.34-1.25%202.57%202.4z%27%20fill%3D%27%23ffffff%27%2F%3E%3C%2Fsvg%3E");
+	content: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2020%2020%27%3E%3Cpath%20d%3D%27M14.83%204.89l1.34.94-5.81%208.38H9.02L5.78%209.67l1.34-1.25%202.57%202.4z%27%20fill%3D%27%23ffffff%27%2F%3E%3C%2Fsvg%3E") / "";
 }
 
 body.ys-am-login #login form input[type="checkbox"]:focus {
@@ -920,13 +935,23 @@ body.ys-am-login .ys-am-login-footer a:hover {
 	}
 }
 
-/* 手機：欄位字級 16px，iOS 點欄位時不會自動放大。 */
+/* 手機：欄位字級 16px，iOS 點欄位時不會自動放大；勾選框跟核心一樣放大。 */
 @media screen and (max-width: 782px) {
 	body.ys-am-login #login form .input,
 	body.ys-am-login #login form input[type="text"],
 	body.ys-am-login #login form input[type="email"],
 	body.ys-am-login #login form input[type="password"] {
 		font-size: 16px;
+	}
+
+	/*
+	 * 核心在這個寬度把方框放大成 1.5625rem、勾號畫成 1.875rem；方框維持 16px 時勾號超出方框、蓋掉框線一角。
+	 * 後台逾時的小視窗（380px 寬）核心維持 1rem 的方框與 1.3125rem 的勾號，這裡也照舊 16px。
+	 */
+	body.ys-am-login:not(.interim-login) #login form input[type="checkbox"] {
+		width: 1.5625rem;
+		height: 1.5625rem;
+		min-width: 1.5625rem;
 	}
 }
 
