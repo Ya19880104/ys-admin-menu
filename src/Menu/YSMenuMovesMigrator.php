@@ -443,7 +443,7 @@ final class YSMenuMovesMigrator {
 	 * @param array<string,mixed> $notice
 	 */
 	public static function notice_has_content( array $notice ): bool {
-		foreach ( [ 'moved', 'whitelist', 'parent_hidden', 'conflicts', 'bound', 'gated', 'group_titles', 'unknown', 'anchors', 'v2_rules', 'core_backup' ] as $k ) {
+		foreach ( [ 'moved', 'whitelist', 'parent_hidden', 'conflicts', 'bound', 'gated', 'group_titles', 'unknown', 'anchors', 'v2_rules', 'core_backup', 'closed' ] as $k ) {
 			if ( ! empty( $notice[ $k ] ) ) {
 				return true;
 			}
@@ -656,6 +656,8 @@ final class YSMenuMovesMigrator {
 			'v2_rules'      => [],
 			'core_backup'   => false,
 			'titles'        => [],
+			// v1.12.0：移轉來的限制超過上限、放不下的改成一條全拒絕的頁：[ { slug, scope：block|menu_only, cascade：bool } ]（closed_notice()）。
+			'closed'        => [],
 		];
 	}
 
@@ -682,7 +684,7 @@ final class YSMenuMovesMigrator {
 		$out['rules']       = ! empty( $a['rules'] ) || ! empty( $b['rules'] );
 		$out['core_backup'] = ! empty( $a['core_backup'] ) || ! empty( $b['core_backup'] );
 
-		foreach ( [ 'parent_hidden', 'bound', 'gated', 'group_titles', 'unknown', 'anchors' ] as $k ) {
+		foreach ( [ 'parent_hidden', 'bound', 'gated', 'group_titles', 'unknown', 'anchors', 'closed' ] as $k ) {
 			$seen = [];
 			foreach ( array_merge( (array) ( $a[ $k ] ?? [] ), (array) ( $b[ $k ] ?? [] ) ) as $item ) {
 				if ( ! is_array( $item ) ) {
@@ -716,7 +718,7 @@ final class YSMenuMovesMigrator {
 	private static function with_titles( array $notice ): array {
 		$pages = array_merge( $notice['moved'], $notice['conflicts'], $notice['v2_rules'] );
 		$tops  = [];
-		foreach ( [ 'parent_hidden', 'bound', 'gated', 'unknown', 'anchors' ] as $k ) {
+		foreach ( [ 'parent_hidden', 'bound', 'gated', 'unknown', 'anchors', 'closed' ] as $k ) {
 			foreach ( $notice[ $k ] as $item ) {
 				if ( isset( $item['slug'] ) && is_string( $item['slug'] ) ) {
 					$pages[] = $item['slug'];
@@ -1216,11 +1218,14 @@ final class YSMenuMovesMigrator {
 		if ( ! empty( $gated ) ) {
 			$notice['rules'] = true;
 		}
+		// v1.12.0：這一輪超過上限、放不下的改成全拒絕的頁，後台提醒點名。
+		$notice['closed'] = self::closed_notice( $log, $items, $native );
 		if ( ! $changed ) {
-			$notice['moved'] = [];
-			$notice['rules'] = false;
-			$notice['bound'] = [];
-			$notice['gated'] = [];
+			$notice['moved']  = [];
+			$notice['rules']  = false;
+			$notice['bound']  = [];
+			$notice['gated']  = [];
+			$notice['closed'] = [];
 		}
 
 		return [
@@ -1582,7 +1587,9 @@ final class YSMenuMovesMigrator {
 	}
 
 	/**
-	 * 合併 access_also 並去重；超過上限時先留擋網址的規則，再以既有 access 格式全拒絕，涵蓋無法逐條保留的限制。
+	 * 合併 access_also 並去重；超過上限時先留擋網址的規則，放不下的那幾條以既有 access 格式改成一條全拒絕（擋所有帳號，含管理員）。
+	 * 全拒絕擋不擋網址、帶不帶「含子選單」「也擋帶參數的網址」，只看放不下的那幾條（有一條擋網址才擋網址，有一條帶旗標才帶），
+	 * 不看留下來的：只丟了只藏選單的限制時，全拒絕也只藏選單，不會讓原本打得開的頁變成打不開。跟留下來的某一條相同時不重複加。
 	 * 回傳 [ 新清單, 有沒有改, 超過原上限的條數 ]；遷移紀錄沿用 also_overflow，舊資料的讀法不變。
 	 *
 	 * @param array<int,array<string,mixed>> $have
@@ -1598,16 +1605,20 @@ final class YSMenuMovesMigrator {
 		$all     = array_values( $unique );
 		$dropped = max( 0, count( $all ) - YSMenuRouter::ACCESS_ALSO_MAX );
 		if ( $dropped > 0 ) {
-			// 網址規則先留，其他限制放不下時以既有格式全拒絕，不能因上限而漏擋。
-			$block  = array_values( array_filter( $all, static fn( $e ) => 'block' === $e['access']['scope'] ) );
-			$menu   = array_values( array_filter( $all, static fn( $e ) => 'block' !== $e['access']['scope'] ) );
-			$kept   = array_slice( array_merge( $block, $menu ), 0, YSMenuRouter::ACCESS_ALSO_MAX - 1 );
-			$closed = [
-				'access' => [ 'v' => 1, 'allow' => [ 'roles' => [], 'users' => [] ], 'deny' => [ 'roles' => [], 'users' => [] ], 'others' => 'deny', 'super_admin' => 'apply', 'scope' => 'block' ],
+			// 網址規則先留；放不下的那幾條改成一條全拒絕，不能因上限而漏擋，也不比放不下的那幾條擋得更廣。
+			$block   = array_values( array_filter( $all, static fn( $e ) => 'block' === $e['access']['scope'] ) );
+			$menu    = array_values( array_filter( $all, static fn( $e ) => 'block' !== $e['access']['scope'] ) );
+			$ordered = array_merge( $block, $menu );
+			$kept    = array_slice( $ordered, 0, YSMenuRouter::ACCESS_ALSO_MAX - 1 );
+			$closed  = [
+				'access' => [ 'v' => 1, 'allow' => [ 'roles' => [], 'users' => [] ], 'deny' => [ 'roles' => [], 'users' => [] ], 'others' => 'deny', 'super_admin' => 'apply', 'scope' => 'menu_only' ],
 				'source' => 'moves',
 				'at'     => 0,
 			];
-			foreach ( $all as $entry ) {
+			foreach ( array_slice( $ordered, YSMenuRouter::ACCESS_ALSO_MAX - 1 ) as $entry ) {
+				if ( 'block' === $entry['access']['scope'] ) {
+					$closed['access']['scope'] = 'block';
+				}
 				if ( ! empty( $entry['cascade'] ) ) {
 					$closed['cascade'] = true;
 				}
@@ -1615,10 +1626,76 @@ final class YSMenuMovesMigrator {
 					$closed['url_match'] = 'subset';
 				}
 			}
-			$kept[] = $closed;
-			$all    = $kept;
+			$seen = array_map( [ YSMenuRouter::class, 'access_also_key' ], $kept );
+			if ( ! in_array( YSMenuRouter::access_also_key( $closed ), $seen, true ) ) {
+				$kept[] = $closed;
+			}
+			$all = $kept;
 		}
 		return [ $all, $all !== $have, $dropped ];
+	}
+
+	/**
+	 * v1.12.0：append_access_also() 放不下時補的全拒絕（來源 moves、其他人一律不行、名單全空）。
+	 *
+	 * @param array<string,mixed> $entry access_also_entries() 清過的一條。
+	 */
+	private static function is_closed_entry( array $entry ): bool {
+		$access = $entry['access'];
+		return 'moves' === $entry['source'] && 'deny' === $access['others']
+			&& [] === $access['allow']['roles'] && [] === $access['allow']['users']
+			&& [] === $access['deny']['roles'] && [] === $access['deny']['users'];
+	}
+
+	/**
+	 * v1.12.0：這一輪記了 also_overflow 的頁，最後的列上有全拒絕時給後台提醒點名：[ { slug, scope, cascade } ]。
+	 * cascade 只在能串聯的列（主選單分頁的列、全部選單分頁的頂層列）才算，子選單列上的旗標存檔時會被拿掉、本來就不作用。
+	 *
+	 * @param array<int,array<string,mixed>> $log    這一輪的遷移紀錄。
+	 * @param array<int,mixed>               $items  全部選單分頁（搬完的）。
+	 * @param array<int,mixed>               $native 主選單分頁（搬完的）。
+	 * @return array<int,array{slug:string,scope:string,cascade:bool}>
+	 */
+	private static function closed_notice( array $log, array $items, array $native ): array {
+		$slugs = [];
+		foreach ( $log as $e ) {
+			if ( 'also_overflow' === ( $e['type'] ?? null ) && is_string( $e['slug'] ?? null ) && '' !== $e['slug'] ) {
+				$slugs[ YSMenuRouter::slug_key( $e['slug'] ) ] ??= $e['slug'];
+			}
+		}
+		if ( [] === $slugs ) {
+			return [];
+		}
+		$out  = [];
+		$seen = [];
+		foreach ( [ 'wp_native' => $native, 'ys_cart' => $items ] as $tab => $list ) {
+			foreach ( $list as $row ) {
+				if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) ) {
+					continue;
+				}
+				$key = YSMenuRouter::slug_key( $row['slug'] );
+				if ( ! isset( $slugs[ $key ] ) ) {
+					continue;
+				}
+				$can_cascade = 'wp_native' === $tab || 'top' === ( $row['level'] ?? 'top' );
+				foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+					if ( ! self::is_closed_entry( $entry ) ) {
+						continue;
+					}
+					$item = [
+						'slug'    => $slugs[ $key ],
+						'scope'   => 'block' === $entry['access']['scope'] ? 'block' : 'menu_only',
+						'cascade' => $can_cascade && ! empty( $entry['cascade'] ),
+					];
+					$id = serialize( $item ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.serialize_serialize -- 只當去重的鍵。
+					if ( ! isset( $seen[ $id ] ) ) {
+						$seen[ $id ] = true;
+						$out[]       = $item;
+					}
+				}
+			}
+		}
+		return $out;
 	}
 
 	/**
@@ -1648,9 +1725,11 @@ final class YSMenuMovesMigrator {
 		if ( [] === $add ) {
 			return false;
 		}
+		// 主選單分頁那一頁的列用正規化後的 slug 找（設定頁存下的是瀏覽器還原過的寫法，例如 &amp; 存成 &），同一頁不多補一列。
 		$index = null;
+		$key   = YSMenuRouter::slug_key( $slug );
 		foreach ( $native as $i => $row ) {
-			if ( is_array( $row ) && empty( $row['separator'] ) && $slug === ( $row['slug'] ?? null ) ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) && YSMenuRouter::slug_key( $row['slug'] ) === $key ) {
 				$index = $i;
 				break;
 			}
@@ -2486,6 +2565,21 @@ final class YSMenuMovesMigrator {
 				// 句尾指過去（外掛沒有 readme.txt；README 在 GitHub 專案上找得到）。
 				$lines[] = sprintf( '原本因為看不到上層選單而看不到這些頁面的角色或帳號，搬到新位置後在側欄照樣看不到（移轉來的限制每一列最多帶 %d 條；子選單自己設了「誰看得到」、或上層有幾列不同的「誰看得到」時，側欄可能比搬家前寬）；上層的「隱藏」「角色」「僅限本人」帶過去後，直接開網址也會擋；勾了「底下的子選單也照這個設定」的「誰看得到」，搬家前擋著子選單網址的照樣擋；其他的「誰看得到」只藏選單，跟搬家前一樣不擋網址。例外情況請見 YS Admin Menu 說明文件（GitHub 專案的 README）「已知限制與降版（v1.12.0）」一節。', YSMenuRouter::ACCESS_ALSO_MAX );
 			}
+		}
+		// v1.12.0：移轉來的限制超過一列的上限，放不下的改成一條全拒絕：點名頁面、寫明擋網址或只藏選單、含不含子選單。
+		$closed = array_values( array_filter( (array) $n['closed'], static fn( $c ) => is_array( $c ) && is_string( $c['slug'] ?? null ) && '' !== $c['slug'] ) );
+		if ( ! empty( $closed ) ) {
+			$pages   = array_map(
+				static function ( array $c ) use ( $name ): string {
+					$how = 'block' === ( $c['scope'] ?? null ) ? '擋網址' : '只藏選單';
+					if ( ! empty( $c['cascade'] ) ) {
+						$how .= '・含子選單';
+					}
+					return sprintf( '%s（%s）', $name( (string) $c['slug'] ), $how );
+				},
+				$closed
+			);
+			$lines[] = sprintf( '這些頁面的移轉來的限制超過一列 %1$d 條的上限，放不下的已改成一條擋全部帳號（包括%2$s）的限制：%3$s。「擋網址」連直接開網址也擋，「只藏選單」只藏側欄；「含子選單」時底下的子頁也一起擋。請到「選單與權限」找到那一頁，逐條檢查移轉來的限制，需要放寬時按那一條的「移除」，再按「儲存設定」。', YSMenuRouter::ACCESS_ALSO_MAX, $admin, implode( $sep, $pages ) );
 		}
 		foreach ( $n['group_titles'] as $g ) {
 			$lines[] = sprintf( '選單群組「%s」已經拆掉，底下的頁面都搬到新位置，這個自訂的群組名稱不再使用。', (string) ( $g['title'] ?? '' ) );

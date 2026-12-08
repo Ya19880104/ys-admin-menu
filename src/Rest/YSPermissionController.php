@@ -44,7 +44,7 @@ class YSPermissionController {
 	/**
 	 * v1.7.0：sanitize_native_items() 認得的欄位（keep_unknown_fields() 用；其他欄位存檔時照已存的值保留）。
 	 * v1.12.0：access_also（merge_import() 併進來的規則）不在這裡：設定頁存檔時以伺服器已存的為準（照已存的值保留），
-	 * 只有按了「移除」（remove_access_also）才拿掉（settle_access_also()）。
+	 * 只有按了「移除」（逐條的 remove_access_also_ids，或整頁的 remove_access_also）才拿掉（settle_access_also()）。
 	 */
 	private const NATIVE_FIELDS = [ 'slug', 'title_override', 'order', 'color', 'roles', 'hide', 'self_only_uid', 'icon', 'after', 'access', 'target', 'access_cascade', 'url_match' ];
 
@@ -888,7 +888,7 @@ class YSPermissionController {
 				[
 					'success' => false,
 					'code'    => 'ys_admin_menu_access_also_too_many',
-					'error'   => '「' . $too_many_also . '」這一頁的移轉來的限制合起來超過 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，什麼都沒有儲存。請先按那一列的「移除」再儲存。',
+					'error'   => '「' . $too_many_also . '」這一頁的移轉來的限制合起來超過 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，什麼都沒有儲存。請先按那一列用不到的那幾條的「移除」再儲存。',
 				],
 				400
 			);
@@ -986,38 +986,92 @@ class YSPermissionController {
 	}
 
 	/**
-	 * v1.12.0：設定頁存檔送來的列裡，按了「移除」移轉來的限制的頁（remove_access_also＝true）：slug_key() => true。
-	 * slug 跟存檔一樣先 sanitize_text_field()。
+	 * v1.12.0：設定頁存檔送來的列裡，按了「移除」移轉來的限制的頁：slug_key() => true（舊的整頁移除，remove_access_also＝true），
+	 * 或 slug_key() => [ 代號 => true ]（逐條移除，remove_access_also_ids，代號是 YSMenuRouter::access_also_id()）。
+	 * 同一頁兩種都有時整頁移除為準。slug 跟存檔一樣先 sanitize_text_field()。
 	 *
 	 * @param array<int,mixed> $raw 送來的原始列。
-	 * @return array<string,bool>
+	 * @return array<string,true|array<string,bool>>
 	 */
 	private static function access_also_removals( array $raw ): array {
 		$out = [];
 		foreach ( $raw as $row ) {
-			if ( ! is_array( $row ) || true !== ( $row['remove_access_also'] ?? null ) || ! is_scalar( $row['slug'] ?? null ) ) {
+			if ( ! is_array( $row ) || ! is_scalar( $row['slug'] ?? null ) ) {
+				continue;
+			}
+			$whole = true === ( $row['remove_access_also'] ?? null );
+			$ids   = $whole ? [] : self::access_also_remove_ids( $row['remove_access_also_ids'] ?? null );
+			if ( ! $whole && [] === $ids ) {
 				continue;
 			}
 			$key = YSMenuRouter::slug_key( sanitize_text_field( (string) $row['slug'] ) );
-			if ( '' !== $key ) {
-				$out[ $key ] = true;
+			if ( '' === $key || true === ( $out[ $key ] ?? null ) ) {
+				continue;
+			}
+			$out[ $key ] = $whole ? true : $ids + ( is_array( $out[ $key ] ?? null ) ? $out[ $key ] : [] );
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.0：送來的 remove_access_also_ids 清理成 [ 代號 => true ]：只收 16 個小寫十六進位字（YSMenuRouter::access_also_id()），
+	 * 其他的略過；一列最多看 ACCESS_ALSO_MAX × 2 個。
+	 *
+	 * @param mixed $raw
+	 * @return array<string,bool>
+	 */
+	private static function access_also_remove_ids( $raw ): array {
+		$out = [];
+		foreach ( array_slice( is_array( $raw ) ? array_values( $raw ) : [], 0, YSMenuRouter::ACCESS_ALSO_MAX * 2 ) as $id ) {
+			if ( is_string( $id ) && 1 === preg_match( '/^[a-f0-9]{16}$/', $id ) ) {
+				$out[ $id ] = true;
 			}
 		}
 		return $out;
 	}
 
 	/**
+	 * v1.12.0：一列的 access_also 拿掉代號在 $ids 裡的那幾條；拿完沒有就整個鍵拿掉。
+	 *
+	 * @param array<string,mixed> $row
+	 * @param array<string,bool>  $ids access_also_remove_ids()
+	 * @return array<string,mixed>
+	 */
+	private static function without_access_also_ids( array $row, array $ids ): array {
+		if ( ! isset( $row['access_also'] ) ) {
+			return $row;
+		}
+		$entries = YSMenuRouter::access_also_entries( $row['access_also'] );
+		$keep    = array_values(
+			array_filter(
+				$entries,
+				static fn( array $entry ): bool => ! isset( $ids[ YSMenuRouter::access_also_id( $entry ) ] )
+			)
+		);
+		if ( count( $keep ) === count( $entries ) ) {
+			return $row; // 對不到任何一條：原樣不動。
+		}
+		if ( [] === $keep ) {
+			unset( $row['access_also'] );
+		} else {
+			$row['access_also'] = $keep;
+		}
+		return $row;
+	}
+
+	/**
 	 * v1.12.0：設定頁存檔時，列上的移轉來的限制（access_also）以伺服器已存的為準：
 	 *   - keep_unknown_fields() 已經把已存的 access_also 帶到這次送來的「同一列」（送來的不收，with_row_extras()）。
 	 *   - 按了「移除」的頁（$remove）：這一次要存的列裡，那一頁的列全部拿掉 access_also。只動這個分頁，只動送來的那幾頁。
+	 *     逐條移除（$remove 那一頁是代號清單）：那一頁的列只拿掉代號對到的那幾條，已存的列要帶過來的也跳過那幾條。
 	 *   - 已存的列被這次存檔取代、但它的 access_also 沒有跟著「同一列」帶過去（例如合併匯入新增的是頂層列、表格上這一頁是子選單列）：
 	 *     加到這一頁在這次要存的列上（同層級的先），不會因為存檔就不見。同一條已經在就不重複。
 	 *   - 這一頁在這次要存的列裡已經沒有了（在表格上按 × 移除了那一列）：跟那一列一起移除。
 	 *   - 加完一列超過 YSMenuRouter::ACCESS_ALSO_MAX 條：回傳那一列的 slug（存檔回 400，什麼都不存）。
 	 *
-	 * @param array<int,mixed>   $items  這次要存的列（merge_unrendered_items()、merge_top_rows() 之後）。
-	 * @param array<int,mixed>   $stored 已存的列。
-	 * @param array<string,bool> $remove access_also_removals()
+	 * @param array<int,mixed>                         $items  這次要存的列（merge_unrendered_items()、merge_top_rows() 之後）。
+	 * @param array<int,mixed>                         $stored 已存的列。
+	 * @param array<string,true|array<string,bool>>    $remove access_also_removals()
 	 * @return array{0:array<int,mixed>,1:string}
 	 */
 	private static function settle_access_also( array $items, array $stored, array $remove ): array {
@@ -1028,9 +1082,13 @@ class YSPermissionController {
 				continue;
 			}
 			$key = YSMenuRouter::slug_key( $row['slug'] );
-			if ( isset( $remove[ $key ] ) ) {
+			if ( true === ( $remove[ $key ] ?? null ) ) {
 				unset( $items[ $i ]['access_also'] );
 				continue;
+			}
+			if ( is_array( $remove[ $key ] ?? null ) ) {
+				$items[ $i ] = self::without_access_also_ids( $items[ $i ], $remove[ $key ] );
+				$row         = $items[ $i ];
 			}
 			$rows[ $key ][] = $i;
 			foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
@@ -1051,6 +1109,9 @@ class YSPermissionController {
 				$k = YSMenuRouter::access_also_key( $entry );
 				if ( isset( $have[ $key ][ $k ] ) ) {
 					continue;
+				}
+				if ( is_array( $remove[ $key ] ?? null ) && isset( $remove[ $key ][ YSMenuRouter::access_also_id( $entry ) ] ) ) {
+					continue; // 逐條移除的那一條：不從已存的列帶回來。
 				}
 				$target = $rows[ $key ][0];
 				foreach ( $rows[ $key ] as $i ) {
@@ -1532,8 +1593,9 @@ class YSPermissionController {
 				'roles'     => $rules['roles'],
 				'access'    => $rules['access'] ?? null,
 				'hide'      => ! empty( $edit['hide'] ),
-				// v1.12.0：按了「移除」的移轉來的限制（access_also）；沒按就照原樣留著。
+				// v1.12.0：按了「移除」的移轉來的限制（access_also）；沒按就照原樣留著。逐條移除只拿掉代號對到的那幾條。
 				'drop_also' => true === ( $edit['remove_access_also'] ?? null ),
+				'drop_ids'  => self::access_also_remove_ids( $edit['remove_access_also_ids'] ?? null ),
 			];
 		}
 		$added = [];
@@ -1608,6 +1670,8 @@ class YSPermissionController {
 			}
 			if ( ! empty( $edit['drop_also'] ) ) {
 				unset( $row['access_also'] );
+			} elseif ( ! empty( $edit['drop_ids'] ) ) {
+				$row = self::without_access_also_ids( $row, $edit['drop_ids'] );
 			}
 			$out[] = $row;
 		}

@@ -2235,10 +2235,11 @@ class YSPermissionAdmin {
 	}
 
 	/**
-	 * v1.12.0：列上的移轉來的限制（access_also，其他外掛用 YSAdminMenuApi::merge_import() 併進來、「也要過」的規則）：
-	 * 「另有 N 條移轉來的限制」（滑鼠移上去列出每一條的摘要與來源）加一個「移除」鈕；沒有就是空字串。畫在「誰看得到」面板外面，
-	 * 「套用到底下的子選單」不會帶走或蓋掉。存檔時伺服器照已存的保留（不看頁面送來的）；按了「移除」，JS 送 remove_access_also＝true，
-	 * 存檔後拿掉這一頁全部的移轉來的限制。
+	 * v1.12.0：列上的移轉來的限制（access_also，其他外掛用 YSAdminMenuApi::merge_import() 併進來、或 YS CART 搬家帶過來的「也要過」
+	 * 的規則）：「另有 N 條移轉來的限制」，底下每一條一行（摘要、旗標與來源）加那一條自己的「移除」鈕（data-also-id＝
+	 * YSMenuRouter::access_also_id()）；沒有就是空字串。畫在「誰看得到」面板外面，「套用到底下的子選單」不會帶走或蓋掉。
+	 * 存檔時伺服器照已存的保留（不看頁面送來的）；按了某一條的「移除」，JS 送 remove_access_also_ids，存檔後只拿掉那幾條。
+	 * 沿用既有的說明文字與按鈕元件（.ys-ec-access__note、ysca-btn），.ys-ec-access-also-item 只給 JS 找那一行用，不加樣式。
 	 *
 	 * @param mixed $raw 這一列存的 access_also。
 	 */
@@ -2247,17 +2248,21 @@ class YSPermissionAdmin {
 		if ( [] === $entries ) {
 			return '';
 		}
-		$lines = [];
+		$rows = '';
 		foreach ( $entries as $entry ) {
-			$lines[] = self::access_text( $entry['access'] )
+			$id    = YSMenuRouter::access_also_id( $entry );
+			$text  = self::access_text( $entry['access'] )
 				. ( ! empty( $entry['cascade'] ) ? '・含子選單' : '' )
 				. ( 'subset' === ( $entry['url_match'] ?? null ) ? '・也擋帶參數的網址' : '' )
 				. ( '' !== $entry['source'] ? '（來源 ' . $entry['source'] . '）' : '' );
+			$rows .= '<div class="ys-ec-access-also-item" data-also-id="' . esc_attr( $id ) . '">'
+				. '<span class="ys-ec-access__note">' . esc_html( $text ) . '</span>'
+				. ( $removable ? ' <button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost ys-ec-access-also-remove" data-also-id="' . esc_attr( $id ) . '" title="' . esc_attr( '只拿掉這一條移轉來的限制（按「儲存設定」後生效）' ) . '">移除</button>' : '' )
+				. '</div>';
 		}
 		return '<div class="ys-ec-access-also" data-access-also="' . esc_attr( (string) wp_json_encode( $entries ) ) . '">'
-			. '<span class="ys-ec-access__note" title="' . esc_attr( implode( "\n", $lines ) ) . '">'
-			. esc_html( '另有 ' . count( $entries ) . ' 條移轉來的限制（也要過）' ) . '</span>'
-			. ( $removable ? ' <button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost ys-ec-access-also-remove" title="' . esc_attr( '拿掉這一列全部移轉來的限制（按「儲存設定」後生效）' ) . '">移除</button>' : '' )
+			. '<span class="ys-ec-access__note">' . esc_html( '另有 ' . count( $entries ) . ' 條移轉來的限制（也要過）' ) . '</span>'
+			. $rows
 			. '</div>';
 	}
 

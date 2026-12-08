@@ -406,6 +406,11 @@
         if ( accessAlsoRemoved( row ) ) {
             state.alsoRemoved = true;
         }
+        // v1.12.0：逐條按了「移除」的那幾條（沒按時不放這個鍵）。
+        var alsoIds = accessAlsoRemovedIds( row );
+        if ( alsoIds.length ) {
+            state.alsoRemovedIds = alsoIds;
+        }
         return state;
     }
     // v1.12.0：「全部選單」分頁還沒有規則的頁面（候選）與自己新增的頁面（tr[data-unlisted-new]）。快照裡的鍵是 NEW_KEY＋頁面，
@@ -438,6 +443,8 @@
                 var edit = { key: key, roles: now.roles, access: now.access, hide: now.hide };
                 if ( now.alsoRemoved ) {
                     edit.remove_access_also = true;
+                } else if ( now.alsoRemovedIds ) {
+                    edit.remove_access_also_ids = now.alsoRemovedIds;
                 }
                 changed.push( edit );
             }
@@ -589,9 +596,15 @@
                 item.url_match = 'subset';
             }
         }
-        // v1.12.0：移轉來的限制（access_also）以伺服器已存的為準，不送；按了「移除」才送 remove_access_also（存檔後拿掉這一頁全部的）。
+        // v1.12.0：移轉來的限制（access_also）以伺服器已存的為準，不送；按了某一條的「移除」才送 remove_access_also_ids
+        // （存檔後只拿掉那幾條）；舊的整塊「移除」送 remove_access_also（拿掉這一頁全部的）。
         if ( accessAlsoRemoved( row ) ) {
             item.remove_access_also = true;
+        } else {
+            var removedIds = accessAlsoRemovedIds( row );
+            if ( removedIds.length ) {
+                item.remove_access_also_ids = removedIds;
+            }
         }
         if ( newTabCb && newTabCb.checked ) {
             item.target = '_blank';
@@ -777,6 +790,8 @@
         // v1.12.0：複製項自己的列按了「移除」移轉來的限制（已移到主選單的列另外由子選單列送）。
         if ( item.remove_access_also ) {
             out.remove_access_also = true;
+        } else if ( item.remove_access_also_ids ) {
+            out.remove_access_also_ids = item.remove_access_also_ids;
         }
         return out;
     }
@@ -1435,17 +1450,42 @@
 
     // v1.12.0：移轉來的限制（access_also，其他外掛用 merge_import() 併進來的）：PHP 畫在「誰看得到」面板外面
     // （.ys-ec-access-also 的 data-access-also），「套用到底下的子選單」不會帶走或蓋掉。存檔時伺服器照已存的保留；
-    // 按「移除」之後送 remove_access_also，這一頁全部拿掉，存檔才生效。
+    // 按某一條的「移除」之後送 remove_access_also_ids，只拿掉那幾條；舊的整塊「移除」送 remove_access_also，這一頁全部拿掉；存檔才生效。
     // 整列按 × 移除時，這一列的移轉來的限制也一起刪（確認視窗多這一句）。
     var ALSO_DELETE_NOTE = '\n這一列有移轉來的限制（其他外掛併進來的），會一起刪掉。';
     function accessAlsoRemoved( row ) {
         var box = row.querySelector( '.ys-ec-access-also' );
         return !! box && box.getAttribute( 'data-removed' ) === '1';
     }
+    // v1.12.0：逐條按了「移除」的那幾條的代號（.ys-ec-access-also-item 的 data-also-id）；整塊移除時不另外送。
+    function accessAlsoRemovedIds( row ) {
+        var box = row.querySelector( '.ys-ec-access-also' );
+        if ( ! box || box.getAttribute( 'data-removed' ) === '1' ) {
+            return [];
+        }
+        return Array.prototype.map.call(
+            box.querySelectorAll( '.ys-ec-access-also-item[data-removed="1"]' ),
+            function ( item ) { return item.getAttribute( 'data-also-id' ) || ''; }
+        ).filter( function ( id ) { return '' !== id; } );
+    }
     document.addEventListener( 'click', function ( e ) {
         var btn = e.target && e.target.closest && e.target.closest( '.ys-ec-access-also-remove' );
         var box = btn ? btn.closest( '.ys-ec-access-also' ) : null;
         if ( ! box || box.getAttribute( 'data-removed' ) === '1' ) { return; }
+        // v1.12.0：每一條自己的「移除」只標那一條（存檔送 remove_access_also_ids）。
+        var item = btn.getAttribute( 'data-also-id' ) ? btn.closest( '.ys-ec-access-also-item' ) : null;
+        if ( item ) {
+            if ( item.getAttribute( 'data-removed' ) === '1' ) { return; }
+            item.setAttribute( 'data-removed', '1' );
+            var line = item.querySelector( '.ys-ec-access__note' );
+            if ( line ) {
+                line.textContent = '這一條已移除（按「儲存設定」生效）：' + line.textContent;
+            }
+            btn.hidden = true;
+            markDirty();
+            return;
+        }
+        // 舊的整塊「移除」（沒有逐條代號的畫面）：照舊拿掉這一頁全部的。
         box.setAttribute( 'data-removed', '1' );
         var note = box.querySelector( '.ys-ec-access__note' );
         if ( note ) {

@@ -1290,12 +1290,15 @@ class YSMenuRouter {
 
 	/**
 	 * v1.3.2：清單裡有沒有一般的頂層列（不算分隔列）。只有分隔列或空的時候不做依 order 的重排。
+	 * v1.12.0：沒有 order 的列不算：設定頁與整份匯入存的主選單分頁列一定帶 order；沒有 order 的是 YS CART 拆頂層時補的規則列
+	 * （只帶 slug 與 access_also，YSMenuMovesMigrator::preserve_parent_cascade()），它不能讓沒存過主選單分頁的站開始照 order 重排、
+	 * 也不能讓「新出現的頂層選單」的預設開始作用（hide_new_top_items()）。
 	 *
 	 * @param array<int, mixed> $items
 	 */
 	private static function has_top_level_rows( array $items ): bool {
 		foreach ( $items as $row ) {
-			if ( is_array( $row ) && empty( $row['separator'] ) && ! empty( $row['slug'] ) ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && ! empty( $row['slug'] ) && array_key_exists( 'order', $row ) ) {
 				return true;
 			}
 		}
@@ -3566,6 +3569,16 @@ class YSMenuRouter {
 	 */
 	public static function access_also_key( array $entry ): string {
 		return self::access_rule_key( (array) ( $entry['access'] ?? [] ), ! empty( $entry['cascade'] ), 'subset' === ( $entry['url_match'] ?? null ) );
+	}
+
+	/**
+	 * v1.12.0：access_also 一條的代號（設定頁逐條「移除」用）：access_also_key() 的 sha256 前 16 個小寫十六進位字。
+	 * 只看規則本身（不看 source、at），同一頁同一條規則就是同一個代號；不存進設定，每次照規則算。
+	 *
+	 * @param array<string,mixed> $entry access_also_entries() 清過的一條。
+	 */
+	public static function access_also_id( array $entry ): string {
+		return substr( hash( 'sha256', self::access_also_key( $entry ) ), 0, 16 );
 	}
 
 	/**
