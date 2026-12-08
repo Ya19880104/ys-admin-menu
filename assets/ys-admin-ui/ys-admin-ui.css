@@ -10,7 +10,7 @@
  * （--ysca-fs-xs、--ysca-fs-sm、--ysca-fs-caption）一律 13px；欄位標題、開關說明、說明框、頁首說明、精簡表格 14px；
  * 欄位說明、卡片副標、選項格說明從淡灰改成內文色。YS CART 自己的後台不載入這支，不受影響。
  *
- * 中央樣式：YS 外掛（YS Admin Menu、立肯型錄…）的後台頁共用，疊在同目錄設計系統三支
+ * 中央樣式：YS 外掛（YS Admin Menu 等）的後台頁共用，疊在同目錄設計系統三支
  * （ysca-tokens.css、ysca-admin-base.css、ys-cart-admin-components.css）上面。
  * 頁首、分頁、卡片、欄位、輸入框、按鈕、表格、徽章、開關直接用設計系統的 .ysca-*；
  * 這裡只放設計系統沒有、而各外掛都要的：頁面框架、頁首說明、說明框、開關列、欄位排列、選項格、
