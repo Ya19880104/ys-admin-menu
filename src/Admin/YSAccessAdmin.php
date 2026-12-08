@@ -93,7 +93,7 @@ final class YSAccessAdmin {
 					<h3 class="ysca-card__title">誰能使用 YS 選單管理</h3>
 					<p class="ysca-card__sub">
 						這裡只管「YS 選單管理」這幾頁與它們的設定（選單與權限、原生選單樣式、白牌設定、後台精簡），不影響側欄上的其他選單。
-						沒被勾選的管理員在側欄看不到「YS 選單管理」，直接開設定頁或呼叫設定 API 也會被擋。電商工具箱（外掛市集、Hub 設定）不在這裡的範圍內。
+						沒被勾選的管理員在側欄看不到「YS 選單管理」，直接開設定頁或呼叫設定 API 也會被擋。YS 工具箱（外掛市集、Hub 設定）不在這裡的範圍內。
 					</p>
 				</div></div>
 				<div class="ysca-card__body">
@@ -135,7 +135,7 @@ final class YSAccessAdmin {
 					</div>
 					<p class="ysca-field__hint">只有勾「只有下面勾選的帳號」時清單才生效；清單裡一定要有你自己（沒勾會自動加上）。</p>
 					<label class="ys-admin-check"><input type="checkbox" name="hide_plugin_row" value="1" <?php checked( $saved['hide_plugin_row'] ); ?>> 在「外掛」清單對不在清單裡的管理員隱藏 YS Admin Menu，並擋下他們停用本外掛（停用不了就刪不了）</label>
-					<p class="ysca-field__hint">只在選「只有下面勾選的帳號」時有作用。外掛頁、REST API 與電商工具箱的外掛市集停用本外掛都會被擋；WP-CLI、主機面板、直接改資料庫或檔案擋不住。</p>
+					<p class="ysca-field__hint">只在選「只有下面勾選的帳號」時有作用。外掛頁、REST API 與 YS 工具箱的外掛市集停用本外掛都會被擋；WP-CLI、主機面板、直接改資料庫或檔案擋不住。</p>
 					<p class="ysca-field__hint">
 						救援：在主機上執行 <code>wp ys-admin-menu access reset</code>，或在 wp-config.php 加上 <code>define( 'YS_ADMIN_MENU_ACCESS_RESET', true );</code>。
 						清單裡的帳號都被刪除或失去管理權限時，也會自動改回所有管理員都能使用。
