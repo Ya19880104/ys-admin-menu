@@ -31,7 +31,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class YSHubRestController {
 
-    private const NAMESPACE = 'ys-hub-client/v1';
+    private const REST_NAMESPACE = 'ys-hub-client/v1';
 
     /**
      * Attach route registration to the WordPress REST lifecycle.
@@ -67,7 +67,7 @@ final class YSHubRestController {
      */
     private static function register_route( string $route, string $methods, string $callback, string $capability ): void {
         register_rest_route(
-            self::NAMESPACE,
+            self::REST_NAMESPACE,
             $route,
             array(
                 'methods'             => $methods,

@@ -296,7 +296,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - v1.9.0 的設定：`ys_admin_menu_login_url`（登入網址：`slug`、`redirect`；自動載入，沒存過時不讀資料庫；不進匯出檔）。外掛主檔載入時決定要不要作用：沒設定、wp-config 定義了 `YS_ADMIN_MENU_LOGIN_URL_DISABLED`、多站網路、WPS Hide Login 也在作用時一個 hook 都不掛
 - **REST**：`ys-admin-menu/v1`（權限：`manage_options`＋「外掛使用權限」（v1.7.0）＋ `wp_rest` nonce ＋ body size cap）
 - **存檔保留不認得的欄位**（v1.7.0）：選單設定每一列只用設定頁送來的值覆寫本外掛認得的欄位，其他欄位（例如 YS CART V3 的可見規則）照已存的值保留
-- **自動更新**：透過內嵌的 YS Plugin Hub Client（2.0.10；外掛市集走 WordPress REST，更新與下載只接受 yangsheep.com.tw 的網址；同站有其他版本時先載入的那份負責連線，「YS 工具箱」選單的名稱與位置由 2.0.4 起的共用整理統一，2.0.10 起其他外掛內附的舊版寫回的舊名稱「電商工具箱」「YS Plugin」也改回「YS 工具箱」；本外掛有設定時先整理再套用設定）。它會定期向 yangsheep.com.tw 查詢更新（送出站台網址與站上 YS 外掛的版本），並建立兩張自己的資料表（`{prefix}ys_hub_client_logs`、`{prefix}ys_hub_client_settings`）
+- **自動更新**：透過內嵌的 YS Plugin Hub Client（2.0.11；外掛市集走 WordPress REST，更新與下載只接受 yangsheep.com.tw 的網址；同站有其他版本時先載入的那份負責連線，「YS 工具箱」選單的名稱與位置由 2.0.4 起的共用整理統一，2.0.10 起其他外掛內附的舊版寫回的舊名稱「電商工具箱」「YS Plugin」也改回「YS 工具箱」；本外掛有設定時先整理再套用設定）。它會定期向 yangsheep.com.tw 查詢更新（送出站台網址與站上 YS 外掛的版本），並建立兩張自己的資料表（`{prefix}ys_hub_client_logs`、`{prefix}ys_hub_client_settings`）
 - **slug 比對**（v1.5.1）：存檔時 slug 經過 `sanitize_text_field()`，網址裡的 %xx 編碼會被拿掉。比對存下的設定與側欄上實際的 slug 時，兩邊都換成同一個鍵（`YSMenuRouter::slug_key()`：帶 %xx 的網址與 customize.php 的連結先還原 HTML 實體，再用同一個函式清理；customize.php 的 `return` 參數只留名稱、不比值）。實際 slug 存檔時不會被改掉的，照原字串比對；會被改掉的（帶 %xx、customize.php 帶 return）原字串對不上時才用鍵。存法不變。
 - **防自我鎖死**：super admin（單站 administrator）不受隱藏、角色限制與使用者覆寫影響，避免把自己鎖在後台外。例外是「僅限本人」（綁定後連其他管理員也看不到該選單），以及「誰看得到」勾了「也套用到管理員」或指定了帳號的列（v1.7.0）。本外掛自己的頁面不受「誰看得到」影響。「外掛使用權限」只管 YS 選單管理本身，救援方式見上面「選單與權限」
 - **隱藏不是權限**：隱藏、角色限制與「誰看得到」是整理介面用的，直接開網址時只擋選單對應的那一個網址（編輯畫面、子頁、AJAX、REST 不在範圍內；分類列表頁 v1.11.0 起照那個分類選單的列）。被隱藏的頂層選單底下的子頁要各自設定；真正要禁止的功能請調整角色的 capability

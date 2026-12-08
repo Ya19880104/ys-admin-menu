@@ -4,6 +4,10 @@
 
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.0.0/)，版本號遵循 [語意化版本](https://semver.org/lang/zh-TW/)。
 
+## [1.11.7] - 2026-12-08
+
+- 內附 Hub 用戶端更新為 2.0.11，修正 PHP 8.6 保留字常數棄用警告。
+
 ## [1.11.6] - 2026-12-08
 
 ### 修正
