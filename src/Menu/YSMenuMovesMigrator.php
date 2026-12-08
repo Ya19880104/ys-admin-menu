@@ -938,6 +938,10 @@ final class YSMenuMovesMigrator {
 			if ( 'top_to_sub' === $kind ) {
 				$from = $slug; // 「父選單預設頁」的複製項（slug＝上層自己）跟著搬。
 				$r    = self::convert_top( $items, $slug, $to, $seq, $gone );
+				// 被拆頂層仍可能是附加頁面的登記上層；把串聯留在主選單分頁的規則列。
+				if ( $first && ( $r['touched'] || $old ) && self::preserve_parent_cascade( $snapshot, $native, $slug, $log ) ) {
+					$notice['rules'] = true;
+				}
 				$log  = array_merge( $log, $r['log'] );
 				if ( $r['touched'] ) {
 					$notice['moved'][] = $slug;
@@ -1083,7 +1087,7 @@ final class YSMenuMovesMigrator {
 							$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $from, 'dropped' => $dropped_also ];
 						}
 					}
-				} elseif ( $old && $first && ( self::rules_restrict( $p_rules ) || null !== $p_access ) && ! self::slug_has_rows( $items, $native, $slug, $gone ) ) {
+				} elseif ( $old && $first && ( self::rules_restrict( $p_rules ) || null !== $p_access ) && ! self::slug_has_rows( $items, [], $slug, $gone ) ) {
 					// 子選單沒有任何已存的列，舊上層有規則，而且這一筆是舊分組時存下的：新增一列只帶規則、不寫順序。
 					$merged  = self::combine_rules( self::no_rules(), $p_rules );
 					[ $row ] = self::apply_merged( self::rules_only_row( $slug, $to, false ), $merged );
@@ -1103,6 +1107,18 @@ final class YSMenuMovesMigrator {
 						$log[]              = [ 'type' => 'bind', 'slug' => $slug, 'from' => $from, 'user_id' => $merged['inherit'] ];
 					}
 					$gates[ $slug ] = [ 'from' => $from, 'to' => $to, 'sub' => true ];
+				}
+
+				// 設定列可能掛在第三個上層；登記上層搬家仍須保住串聯，保留管理員的版面欄位。
+				if ( empty( $from_rows ) && $old && $first && null !== $p_access ) {
+					$dropped_also = 0;
+					if ( self::carry_access( $items, $native, $slug, $p_access, $dropped_also ) ) {
+						$notice['rules'] = true;
+						$log[] = [ 'type' => 'access', 'slug' => $slug, 'from' => $from ];
+					}
+					if ( $dropped_also > 0 ) {
+						$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $from, 'dropped' => $dropped_also ];
+					}
 				}
 
 				$in_old = ! empty( $from_rows ) || $old;
@@ -1515,11 +1531,11 @@ final class YSMenuMovesMigrator {
 	}
 
 	/**
-	 * v1.7.0：子選單（兩個分頁）都沒有 access 時，把 parent_access() 寫到它在全部選單分頁的每一列（只加不減）。回傳有沒有寫。
+	 * 子選單（兩個分頁）都沒有 access 時，把 parent_access() 放進全部選單分頁每一列的 access_also，避免變成子頁自己的規則。
 	 *
 	 * v1.12.0：子選單的 access_also 不算它自己的 access（只有 access_also 的子選單照樣帶上層的 access）。上層的 access_also 每一條
 	 * 不管子選單自己有沒有 access 都加進子選單每一列的 access_also（也要過；同一條已經在就不重複；一列已有 ACCESS_ALSO_MAX 條時
-	 * 那一列不再加，原有的照留；沒加的條數加到 $dropped，plan() 在遷移紀錄記一筆 also_overflow）。
+	 * 改由 append_access_also() 優先保留網址規則；超額時從嚴封鎖，plan() 在遷移紀錄記一筆 also_overflow）。
 	 *
 	 * @param array<int,mixed>                                                                  $items
 	 * @param array<int,mixed>                                                                  $native
@@ -1548,12 +1564,13 @@ final class YSMenuMovesMigrator {
 		}
 		$wrote = false;
 		foreach ( $rows as $i ) {
+			$add = $carry['also'];
 			if ( ! $own && null !== $carry['access'] ) {
-				$items[ $i ]['access'] = $carry['access'];
-				$wrote                 = true;
+				// 移轉來的上層限制不算子頁自己的規則，新上層的串聯照樣要過。
+				array_unshift( $add, [ 'access' => $carry['access'], 'source' => 'moves', 'at' => 0 ] );
 			}
-			if ( [] !== $carry['also'] ) {
-				$merged = self::append_access_also( YSMenuRouter::access_also_entries( $items[ $i ]['access_also'] ?? null ), $carry['also'] );
+			if ( [] !== $add ) {
+				$merged = self::append_access_also( YSMenuRouter::access_also_entries( $items[ $i ]['access_also'] ?? null ), $add );
 				if ( $merged[1] ) {
 					$items[ $i ]['access_also'] = $merged[0];
 					$wrote                      = true;
@@ -1565,35 +1582,92 @@ final class YSMenuMovesMigrator {
 	}
 
 	/**
-	 * v1.12.0：把幾條 access_also 加到一列原有的後面：同一條（YSMenuRouter::access_also_key()）已經在就不加；加滿
-	 * YSMenuRouter::ACCESS_ALSO_MAX 條就停（原有的一條都不拿掉）。回傳 [ 新的清單, 有沒有加, 因為滿了沒加的條數 ]
-	 * （同一條重複的不算沒加；給遷移紀錄的 also_overflow 用）。
+	 * 合併 access_also 並去重；超過上限時先留擋網址的規則，再以既有 access 格式全拒絕，涵蓋無法逐條保留的限制。
+	 * 回傳 [ 新清單, 有沒有改, 超過原上限的條數 ]；遷移紀錄沿用 also_overflow，舊資料的讀法不變。
 	 *
 	 * @param array<int,array<string,mixed>> $have
 	 * @param array<int,array<string,mixed>> $add
 	 * @return array{0:array<int,array<string,mixed>>,1:bool,2:int}
 	 */
 	private static function append_access_also( array $have, array $add ): array {
-		$keys = [];
-		foreach ( $have as $entry ) {
-			$keys[ YSMenuRouter::access_also_key( $entry ) ] = true;
+		$unique = [];
+		foreach ( array_merge( $have, $add ) as $entry ) {
+			$key = YSMenuRouter::access_also_key( $entry );
+			$unique[ $key ] ??= $entry;
 		}
-		$added   = false;
-		$dropped = 0;
-		foreach ( $add as $entry ) {
-			$k = YSMenuRouter::access_also_key( $entry );
-			if ( isset( $keys[ $k ] ) ) {
+		$all     = array_values( $unique );
+		$dropped = max( 0, count( $all ) - YSMenuRouter::ACCESS_ALSO_MAX );
+		if ( $dropped > 0 ) {
+			// 網址規則先留，其他限制放不下時以既有格式全拒絕，不能因上限而漏擋。
+			$block  = array_values( array_filter( $all, static fn( $e ) => 'block' === $e['access']['scope'] ) );
+			$menu   = array_values( array_filter( $all, static fn( $e ) => 'block' !== $e['access']['scope'] ) );
+			$kept   = array_slice( array_merge( $block, $menu ), 0, YSMenuRouter::ACCESS_ALSO_MAX - 1 );
+			$closed = [
+				'access' => [ 'v' => 1, 'allow' => [ 'roles' => [], 'users' => [] ], 'deny' => [ 'roles' => [], 'users' => [] ], 'others' => 'deny', 'super_admin' => 'apply', 'scope' => 'block' ],
+				'source' => 'moves',
+				'at'     => 0,
+			];
+			foreach ( $all as $entry ) {
+				if ( ! empty( $entry['cascade'] ) ) {
+					$closed['cascade'] = true;
+				}
+				if ( 'subset' === ( $entry['url_match'] ?? null ) ) {
+					$closed['url_match'] = 'subset';
+				}
+			}
+			$kept[] = $closed;
+			$all    = $kept;
+		}
+		return [ $all, $all !== $have, $dropped ];
+	}
+
+	/**
+	 * 保留被拆頂層的串聯，不搬動未列在對照裡的子頁，也涵蓋之後才登記的子頁。
+	 * 規則列不帶順序、名稱或層級；設定頁的既有保存路徑會保留它的 access_also。
+	 *
+	 * @param array<string,mixed>         $snapshot 搬家前的設定。
+	 * @param array<int,mixed>            $native   主選單分頁工作副本。
+	 * @param array<int,array<string,mixed>> $log    遷移紀錄。
+	 */
+	private static function preserve_parent_cascade( array $snapshot, array &$native, string $slug, array &$log ): bool {
+		$add = [];
+		foreach ( self::list_section( $snapshot, 'ys_cart' ) as $row ) {
+			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || $slug !== ( $row['slug'] ?? null ) || 'top' !== ( $row['level'] ?? 'top' ) ) {
 				continue;
 			}
-			$keys[ $k ] = true;
-			if ( count( $have ) >= YSMenuRouter::ACCESS_ALSO_MAX ) {
-				++$dropped;
-				continue;
+			$access = ! empty( $row['access_cascade'] ) ? YSMenuRouter::sanitize_access( $row['access'] ?? null ) : null;
+			if ( null !== $access ) {
+				$add[] = [ 'access' => $access, 'cascade' => true, 'source' => 'moves', 'at' => 0 ];
 			}
-			$have[] = $entry;
-			$added  = true;
+			foreach ( YSMenuRouter::access_also_entries( $row['access_also'] ?? null ) as $entry ) {
+				if ( ! empty( $entry['cascade'] ) ) {
+					$add[] = $entry;
+				}
+			}
 		}
-		return [ $have, $added, $dropped ];
+		if ( [] === $add ) {
+			return false;
+		}
+		$index = null;
+		foreach ( $native as $i => $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && $slug === ( $row['slug'] ?? null ) ) {
+				$index = $i;
+				break;
+			}
+		}
+		if ( null === $index ) {
+			$native[] = [ 'slug' => $slug ];
+			$index    = array_key_last( $native );
+		}
+		[ $entries, $changed, $dropped ] = self::append_access_also( YSMenuRouter::access_also_entries( $native[ $index ]['access_also'] ?? null ), $add );
+		if ( $changed ) {
+			$native[ $index ]['access_also'] = $entries;
+			$log[] = [ 'type' => 'access', 'slug' => $slug, 'from' => $slug ];
+		}
+		if ( $dropped > 0 ) {
+			$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'from' => $slug, 'dropped' => $dropped ];
+		}
+		return $changed;
 	}
 
 	/**

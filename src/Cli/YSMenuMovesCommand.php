@@ -94,7 +94,7 @@ final class YSMenuMovesCommand {
 				'值'   => gmdate( 'Y-m-d H:i:s', (int) ( $silent_run['at'] ?? 0 ) ) . ' UTC：' . self::entry_counts( (array) ( $silent_run['entries'] ?? [] ) ),
 			];
 		}
-		// v1.12.0：搬家時一列的移轉來的限制已滿、多的沒帶過去（also_overflow）的頁面，可能比搬家前寬。不管那一輪有沒有出後台提醒都列
+		// v1.12.0：搬家時一列的移轉來的限制已滿、超過容量（also_overflow）的頁面。舊紀錄可能來自尚未從嚴封鎖的版本。不管那一輪有沒有出後台提醒都列
 		// （遷移紀錄只留最近 MAX_RUNS 輪；從每一輪的 entries 算，不另外記）。後面再有沒丟東西的一輪，前一輪沒帶過去的照樣列著。
 		$overflow = [];
 		foreach ( $log['runs'] as $run ) {
@@ -370,7 +370,7 @@ final class YSMenuMovesCommand {
 			'rules_row'          => '新增只帶規則的列',
 			'convert'            => '頂層改成子選單',
 			'merge_self'         => '併入同 slug 的子選單列',
-			'also_overflow'      => '一列的移轉來的限制已滿 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，多的沒帶過去',
+			'also_overflow'      => '一列的移轉來的限制已滿 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，請核對該頁規則',
 			'drop_group_title'   => '群組名稱不帶過去',
 			'copy'               => '複製項換來源上層',
 			'copy_duplicate'     => '重複的複製項拿掉',
