@@ -15,7 +15,7 @@ defined( 'ABSPATH' ) || exit;
 final class YSRouteRegistrar {
 
 	/** REST namespace（本外掛專屬）。 */
-	public const NAMESPACE = 'ys-admin-menu/v1';
+	public const REST_NAMESPACE = 'ys-admin-menu/v1';
 
 	public static function register_routes(): void {
 		YSPermissionController::register_routes();

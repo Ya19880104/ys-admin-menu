@@ -102,6 +102,9 @@ class YSMenuRouter {
 		[ 'YangSheep\\Ecommerce\\Admin\\YSAdminMenu', 'rename_toolbox_menu' ],
 	];
 
+	/** v1.11.6：同一個請求的接手診斷只記一次。 */
+	private static bool $toolbox_late_steps_checked = false;
+
 	/**
 	 * v1.7.1 起：不是電商網站時，「YS 工具箱」的商店圖示換成方塊圖示。
 	 * v1.11.5：名稱不在這裡改了（以前只在不是電商網站時把「電商工具箱」改成「YS 工具箱」，而且只比開頭，「電商工具箱Pro」也會被改）。
@@ -445,25 +448,109 @@ class YSMenuRouter {
 	 *
 	 * v1.11.5：同一個 priority 的名稱校正也一起接手（TOOLBOX_LATE_STEPS：Hub client 2.0.10 的名稱校正、舊副本的名稱類別、
 	 * YS CART 核心最後那次改名），照 WordPress 執行的先後在這裡各跑一次再拿掉。名稱先收斂成「YS 工具箱」，之後才套用本外掛的設定，
-	 * 9999 之後沒有步驟再改工具箱頂層的名稱：在本外掛「主選單」或「全部選單」分頁取的名稱（就算剛好是「電商工具箱」這種舊名稱）照設定顯示，
-	 * 不會被改回來，也不會改來改去。站上沒有某一步（類別不在、或沒掛在 PHP_INT_MAX）就跳過那一步。
+	 * 這些步驟在 9999 之後不再改工具箱頂層的名稱：在本外掛「主選單」或「全部選單」分頁取的名稱（就算剛好是「電商工具箱」這種舊名稱）照設定顯示，
+	 * 不會被這些步驟改回來。v1.11.6 也從實際 callback 辨識改過類別名的已知方法；找不到預期步驟時在 WP_DEBUG 下記錄。
+	 * 只接手 PHP_INT_MAX；9999 與 PHP_INT_MAX 之間的第三方步驟維持原順序，不額外攔截或改名。
 	 * 不是電商網站時換方塊圖示也在這裡先做，本外掛設定的圖示照樣蓋過去；最後一個 priority 那次就不再跑。
 	 */
 	private static function take_over_toolbox_late_steps(): void {
-		foreach ( self::TOOLBOX_LATE_STEPS as $callback ) {
-			if ( ! class_exists( $callback[0], false ) || ! is_callable( $callback ) ) {
-				continue;
+		global $wp_filter;
+		$steps  = [];
+		$issues = [];
+		foreach ( self::TOOLBOX_LATE_STEPS as $rank => $callback ) {
+			if ( class_exists( $callback[0], false ) && is_callable( $callback ) ) {
+				$steps[ strtolower( implode( '::', $callback ) ) ] = [ $rank, $callback ];
 			}
+		}
+		$hook = $wp_filter['admin_menu'] ?? null;
+		if ( $hook instanceof \WP_Hook ) {
+			foreach ( $hook->callbacks as $priority => $entries ) {
+				if ( $priority <= 9999 ) {
+					continue;
+				}
+				foreach ( $entries as $entry ) {
+					$callback = $entry['function'];
+					$parts    = is_string( $callback ) ? explode( '::', $callback ) : $callback;
+					if ( ! is_array( $parts ) || 2 !== count( $parts ) || ! is_string( $parts[1] ) ) {
+						continue;
+					}
+					$class = is_object( $parts[0] ) ? get_class( $parts[0] ) : $parts[0];
+					if ( ! is_string( $class ) || ! class_exists( $class, false ) || ! is_callable( $callback ) ) {
+						continue;
+					}
+					$rank = self::toolbox_late_step_rank( $class, $parts[1] );
+					if ( null === $rank ) {
+						continue;
+					}
+					if ( $priority !== PHP_INT_MAX || $rank < 0 ) {
+						$issues[] = $class . '::' . $parts[1] . ' at ' . $priority;
+						continue;
+					}
+					$key = is_object( $parts[0] ) ? spl_object_hash( $parts[0] ) . '::' . strtolower( $parts[1] ) : strtolower( $class . '::' . $parts[1] );
+					$steps[ $key ] = [ $rank, $callback ];
+				}
+			}
+		}
+		// 已知類別維持原順序；改名類別依同一職責插入，同職責保留 WordPress 註冊順序。
+		uasort( $steps, static fn( array $a, array $b ): int => $a[0] <=> $b[0] );
+		$taken = [];
+		foreach ( $steps as [ $rank, $callback ] ) {
 			// 只接手掛在 PHP_INT_MAX 的那一個（核心同一個 callback 另外掛在 9990，已經跑過了，不動）。
 			if ( remove_action( 'admin_menu', $callback, PHP_INT_MAX ) ) {
 				call_user_func( $callback );
+				$taken[ $rank ] = true;
 			}
 		}
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG && ! self::$toolbox_late_steps_checked ) {
+			foreach ( [ 0 => 'Hub normalizer', 3 => 'Hub label pass' ] as $rank => $name ) {
+				if ( empty( $taken[ $rank ] ) ) {
+					$issues[] = $name . ' missing at PHP_INT_MAX';
+				}
+			}
+			if ( defined( 'YS_ECOMMERCE_VERSION' ) && version_compare( YS_ECOMMERCE_VERSION, '3.0.2', '>=' ) && empty( $taken[4] ) ) {
+				$issues[] = 'YS CART rename missing at PHP_INT_MAX';
+			}
+			if ( [] !== $issues ) {
+				error_log( '[YS Admin Menu] Toolbox late-step takeover: ' . implode( '; ', $issues ) );
+			}
+		}
+		self::$toolbox_late_steps_checked = true;
 		self::neutral_toolbox_icon();
 		if ( self::$toolbox_icon_hooked ) {
 			remove_action( 'admin_menu', [ self::class, 'neutral_toolbox_icon' ], PHP_INT_MAX );
 			self::$toolbox_icon_hooked = false;
 		}
+	}
+
+	/**
+	 * v1.11.6：固定名單以外，只辨識 Hub／核心命名空間內帶工具箱 slug 常數的類別與已知方法。
+	 * 核心的 rename_toolbox_menu 方法本身已限定工具箱；未知方法回傳 -1，只供診斷，不執行。
+	 * 其他命名空間的同名 apply／normalize 不接手，避免提早執行第三方的一般選單工作。
+	 */
+	private static function toolbox_late_step_rank( string $class, string $method ): ?int {
+		$class  = ltrim( $class, '\\' );
+		$method = strtolower( $method );
+		foreach ( self::TOOLBOX_LATE_STEPS as $rank => $known ) {
+			if ( 0 === strcasecmp( $class, $known[0] ) && $method === $known[1] ) {
+				return $rank;
+			}
+		}
+		$hub  = 0 === stripos( $class, 'YangSheep\\PluginHubClient\\Admin\\' );
+		$core = 0 === stripos( $class, 'YangSheep\\Ecommerce\\Admin\\' );
+		if ( ! $hub && ! $core ) {
+			return null;
+		}
+		$core_rename = $core && 'rename_toolbox_menu' === $method;
+		if ( ! $core_rename && ! in_array( 'ys-toolbox', ( new \ReflectionClass( $class ) )->getConstants(), true ) ) {
+			return null;
+		}
+		if ( ! method_exists( $class, $method ) || ( new \ReflectionMethod( $class, $method ) )->getNumberOfRequiredParameters() > 0 ) {
+			return -1;
+		}
+		if ( $core_rename ) {
+			return 4;
+		}
+		return [ 'normalize' => 0, 'normalize_label' => 1, 'apply' => 3 ][ $method ] ?? -1;
 	}
 
 	/**
