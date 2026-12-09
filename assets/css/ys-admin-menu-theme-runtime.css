@@ -359,6 +359,35 @@ body.ys-theme-active #adminmenu .wp-submenu li.current a {
         margin-left: var( --ys-theme-menu-width );
     }
 
+    /*
+     * 區塊編輯器（小工具、關閉全螢幕的文章與頁面編輯器）的骨架是 position:fixed，WordPress 把它的 left 寫死成
+     * 側欄原本的 160px；側欄加寬後左邊會被蓋住。跟著側欄寬度走。摺疊（36px）、783–960 自動摺疊、782 以下，以及
+     * 全螢幕模式（WordPress 用 left:0 !important）都照 WordPress 原本的位置。
+     * 媒體編輯器裡巢狀的骨架（WordPress 7.1 改成 position:relative、left:auto）不碰，不然整塊會往右移。
+     */
+    body.ys-theme-active:not(.folded):not(.is-fullscreen-mode) .interface-interface-skeleton:not(.media-editor *) {
+        left: var( --ys-theme-menu-width );
+    }
+
+    /*
+     * Wordfence 設定頁頂端固定的工具列（返回連結、RESTORE DEFAULTS、CANCEL CHANGES、SAVE CHANGES）和外掛頁的
+     * 安裝對話框，也把 left 寫死成側欄原本的 160px，側欄加寬後左邊會被蓋住。跟著側欄寬度走。
+     * 摺疊、783–960 自動摺疊、782 以下、RTL（原生選單樣式沒有右到左版面）都照 Wordfence 原本的位置；
+     * 疊放順序不動。
+     */
+    body.ys-theme-active:not(.folded):not(.rtl) .wf-options-controls,
+    body.ys-theme-active:not(.folded):not(.rtl) #wf-onboarding-plugin-overlay {
+        left: var( --ys-theme-menu-width );
+    }
+
+    /*
+     * 安裝對話框的寬度是 Wordfence 固定的（加上左右各 2rem 的留白）。遮罩改從側欄右緣開始以後，有些寬度放不下，
+     * 對話框會左右超出、頁面出現橫向捲動。讓對話框最多跟遮罩一樣寬（100% 扣掉它自己左右的留白）；放得下時照原本的寬度。
+     */
+    body.ys-theme-active:not(.folded):not(.rtl) #wf-onboarding-plugin-overlay > .wf-onboarding-modal {
+        max-width: calc( 100% - 4rem );
+    }
+
 }
 
 /* 手動收合只在桌機與平板寬度有意義；手機寬度由 WordPress 的抽屜版面接手。 */

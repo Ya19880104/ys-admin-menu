@@ -90,6 +90,8 @@
         var renderedTopKeys = topRowKeys( tbody );
         var renderedCopies = collectCopies( tab ); // 載入時的複製項（{slug,parent_slug}）。
         var renderedCustom = customRowUrls( tbody ); // v1.7.0：載入時的自訂連結網址。
+        // v1.11.2：載入時每一列「僅限本人」顯示的帳號（存檔時一起送，伺服器據此判斷哪些是這一頁改的；存成功後換成送出當下的）。
+        var renderedSelf = selfOnlyShown( tbody );
         // v1.11.0：「不在側欄上的頁面規則」那一區：載入時每一列的設定是基準，存檔時只送跟基準不同的（改過的與移除的，unlisted）；
         // 存成功後基準換成送出當下的快照（YSAdminMenuSaveState），送出之後才改的下次照樣送。
         var unlistedTbody = document.getElementById( 'ys-ec-unlisted-rows' );
@@ -253,6 +255,7 @@
 
             // v1.3.2：移回原位——把已移到主選單的頂層列換回原本的子選單列。
             if ( btn.classList.contains( 'ys-ec-move-back-btn' ) ) {
+                placeAnchoredTo( tbody, row );
                 if ( moveRowBackToSub( tbody, row ) ) {
                     markDirty();
                 }
@@ -262,6 +265,7 @@
             // 刪除複製項（原子選單不受影響）。
             if ( btn.classList.contains( 'ys-ec-copy-remove' ) || btn.classList.contains( 'ys-ec-delete-copy' ) ) {
                 if ( window.confirm( '確定刪除這個複製項？\n（只刪除主選單上的複製項，原子選單不受影響；按「儲存設定」後生效）' ) ) {
+                    placeAnchoredTo( tbody, row );
                     row.parentNode.removeChild( row );
                     syncCopyButtons();
                     markDirty();
@@ -301,11 +305,12 @@
                     var sent = saveState.begin( unlistedTbody ? unlistedSnapshot( unlistedTbody ) : {} );
 
                     var payload = ( 'wp_native' === tab )
-                        ? buildWpNativePayload( tbody, renderedSlugs, renderedCustom )
-                        : buildYsCartPayload( tbody, renderedSlugs, renderedTopKeys, renderedCopies );
+                        ? buildWpNativePayload( tbody, renderedSlugs, renderedCustom, renderedSelf )
+                        : buildYsCartPayload( tbody, renderedSlugs, renderedTopKeys, renderedCopies, renderedSelf );
                     if ( unlistedTbody ) {
                         payload = Object.assign( payload, { unlisted: unlistedPayload( unlistedTbody, saveState.baseline(), tab ) } );
                     }
+                    var sentAfter = sentAfters( payload ); // v1.11.2：這次送了位置（after）的列。
 
                     postMenuConfig( payload )
                         .then( function ( ok ) {
@@ -318,8 +323,11 @@
                                 } );
                                 renderedSlugs   = sentRendered.slugs;
                                 renderedTopKeys = sentRendered.topKeys;
+                                clearPlaced( tbody, sentRendered.placed );
+                                applySentAfters( tbody, sentAfter );
                                 renderedCopies  = sentRendered.copies;
                                 renderedCustom  = sentRendered.custom;
+                                renderedSelf    = sentRendered.self;
                                 if ( clean ) {
                                     markClean();
                                     setStatus( saveStatus, '已儲存 ✓', '#16a34a', 3000 );
@@ -377,6 +385,8 @@
         return {
             slugs:      slugs,
             topKeys:    topRowKeys( tbody ),
+            placed:     placedMarks( tbody ),
+            self:       selfOnlyShown( tbody ),
             copies:     collectCopies( tab ),
             custom:     customRows.map( function ( c ) { return c.url; } ).filter( function ( u ) { return '' !== u; } ),
             customRows: customRows
@@ -389,6 +399,81 @@
             tbody.querySelectorAll( 'tr[data-slug]' ),
             function ( r ) { return r.getAttribute( 'data-slug' ); }
         );
+    }
+    // v1.11.2：每一列「僅限本人」目前顯示的帳號：代稱 => 帳號（0＝沒勾；算法同 readRowItem()）。
+    // 「已移到主選單」的列同時記子選單代稱（data-slug）與移上去之後的頂層連結（data-copy-key），兩個都是這一個勾選框。
+    function selfOnlyShown( tbody ) {
+        var out = {};
+        Array.prototype.forEach.call( tbody.querySelectorAll( 'tr' ), function ( row ) {
+            var cb = row.querySelector( '.ys-ec-self-only' );
+            if ( ! cb ) {
+                return;
+            }
+            var uid = cb.checked ? ( ( parseInt( row.getAttribute( 'data-self-uid' ) || '0', 10 ) || 0 ) || ( cfg.currentUserId | 0 ) ) : 0;
+            [ row.getAttribute( 'data-slug' ), row.getAttribute( 'data-copy-key' ) ].forEach( function ( k ) {
+                if ( k ) {
+                    out[ k ] = uid;
+                }
+            } );
+        } );
+        return out;
+    }
+
+    // v1.11.2：使用者在這一頁親手放過位置的列（拖動過、或剛「複製／移到主選單」插進來的）標 data-ys-placed（流水號）。
+    // 「全部選單」分頁存檔時，複製／已移到主選單的列只有標了的才送 after；沒標的不送，伺服器保留原本的位置，
+    // 不會把「主選單」分頁排好的順序蓋掉，也不會因為旁邊的列被拖走、這一列在表上的鄰居變了就改掉它的位置。
+    var placedSeq = 0;
+    function markPlaced( row ) {
+        if ( row && row.setAttribute ) {
+            row.setAttribute( 'data-ys-placed', String( ++placedSeq ) );
+        }
+    }
+    // 要移除一個複製／已移到主選單的列時：存下的位置接在它後面的複製／已移到主選單列（data-after 是它）標成親手放過，
+    // 存檔時送它們在表上的新位置（錨點不在了，不能留著指向它）。伺服器另外會拿掉指向被移除項目的 after（drop_dangling_anchors()）。
+    function placeAnchoredTo( tbody, gone ) {
+        var key = gone.getAttribute( 'data-copy-key' ) || '';
+        if ( '' === key ) {
+            return;
+        }
+        Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-copy="1"], tr[data-promoted="1"]' ), function ( r ) {
+            if ( r !== gone && r.getAttribute( 'data-after' ) === key ) {
+                markPlaced( r );
+            }
+        } );
+    }
+    // v1.11.2：這次存檔送了位置（after）的複製／已移到主選單列：代稱 => 送出的 after。
+    function sentAfters( payload ) {
+        var out = {};
+        ( ( payload && payload.top_rows && payload.top_rows.items ) || [] ).forEach( function ( it ) {
+            if ( it && it.slug && Object.prototype.hasOwnProperty.call( it, 'after' ) ) {
+                out[ it.slug ] = it.after;
+            }
+        } );
+        return out;
+    }
+    // 存成功：這次送了位置的列，data-after 換成送出的值（伺服器存下的就是它）。之後在同一頁刪掉它接著的項目時，
+    // placeAnchoredTo() 才找得到它（不然拿的是載入時的舊值）。
+    function applySentAfters( tbody, afters ) {
+        Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-copy="1"], tr[data-promoted="1"]' ), function ( r ) {
+            var k = r.getAttribute( 'data-copy-key' ) || '';
+            if ( k && Object.prototype.hasOwnProperty.call( afters, k ) ) {
+                r.setAttribute( 'data-after', afters[ k ] );
+            }
+        } );
+    }
+    // 送出當下標著的列：列 => 流水號。
+    function placedMarks( tbody ) {
+        return Array.prototype.map.call( tbody.querySelectorAll( 'tr[data-ys-placed]' ), function ( r ) {
+            return { row: r, mark: r.getAttribute( 'data-ys-placed' ) };
+        } );
+    }
+    // 存成功：拿掉這次送出時標著、之後沒再拖動的標記（送出之後又拖的，下次照樣送）。
+    function clearPlaced( tbody, placed ) {
+        ( placed || [] ).forEach( function ( p ) {
+            if ( p.row.getAttribute( 'data-ys-placed' ) === p.mark ) {
+                p.row.removeAttribute( 'data-ys-placed' );
+            }
+        } );
     }
     function topRowKeys( tbody ) {
         return Array.prototype.map.call(
@@ -663,7 +748,7 @@
         } ).filter( function ( u ) { return '' !== u; } );
     }
 
-    function buildWpNativePayload( tbody, renderedSlugs, renderedCustom ) {
+    function buildWpNativePayload( tbody, renderedSlugs, renderedCustom, renderedSelf ) {
         var items = [];
         var custom = [];
         Array.prototype.forEach.call( tbody.querySelectorAll( 'tr' ), function ( row ) {
@@ -695,7 +780,8 @@
         var newItems = document.getElementById( 'ys-ec-new-items-visibility' );
         var renameTitles = document.getElementById( 'ys-ec-rename-page-titles' );
         return {
-            wp_native:    { items: items, rendered_slugs: renderedSlugs },
+            // v1.11.2：「僅限本人」欄顯示的是側欄實際生效的值（兩個分頁一樣）；連同載入時顯示的值一起送，伺服器據此判斷哪些是這次改的。
+            wp_native:    { items: items, rendered_slugs: renderedSlugs, self_only_basis: 'effective', self_only_shown: renderedSelf || {} },
             top_copies:   { items: copies, rendered: copies },
             // v1.7.0：自訂連結（只動頁面載入時列出的）與主選單分頁的預設行為。
             custom_items: { items: custom, rendered: renderedCustom || [] },
@@ -706,7 +792,7 @@
         };
     }
 
-    function buildYsCartPayload( tbody, renderedSlugs, renderedTopKeys, renderedCopies ) {
+    function buildYsCartPayload( tbody, renderedSlugs, renderedTopKeys, renderedCopies, renderedSelf ) {
         var ysItems = [];
         var topCopies = [];
         var topRows = [];
@@ -740,7 +826,7 @@
                     slug:        row.getAttribute( 'data-copy-slug' ) || '',
                     parent_slug: row.getAttribute( 'data-copy-parent' ) || ''
                 } );
-                topRows.push( topRowSettings( row ) );
+                topRows.push( topRowSettings( row, renderedTopKeys ) );
                 return;
             }
             if ( isPromoted ) {
@@ -749,7 +835,7 @@
                 item.level = 'sub';
                 item.promote_to_top = true;
                 ysItems.push( item );
-                topRows.push( topRowSettings( row ) );
+                topRows.push( topRowSettings( row, renderedTopKeys ) );
                 return;
             }
             // 一般頂層／子選單列。
@@ -759,24 +845,29 @@
         } );
 
         return {
-            ys_cart:    { items: ysItems, rendered_slugs: renderedSlugs },
+            ys_cart:    { items: ysItems, rendered_slugs: renderedSlugs, self_only_basis: 'effective', self_only_shown: renderedSelf || {} },
             top_copies: { items: topCopies, rendered: renderedCopies || [] },
-            top_rows:   { items: topRows, rendered: renderedTopKeys }
+            top_rows:   { items: topRows, rendered: renderedTopKeys, self_only_basis: 'effective', self_only_shown: renderedSelf || {} }
         };
     }
 
     // 一個頂層複製／提升列的設定（寫回 wp_native.items 的 ./ 或原生代稱列）。
-    function topRowSettings( row ) {
+    // v1.11.2：位置（after）只在這一列親手放過（拖動過、剛插進來，markPlaced()），或是載入（上次儲存）時還沒有這一列時才送；
+    // 沒動就不送，伺服器保留原本的位置。
+    function topRowSettings( row, renderedTopKeys ) {
         var item = readRowItem( row );
+        var key = row.getAttribute( 'data-copy-key' ) || '';
         var out = {
-            slug:           row.getAttribute( 'data-copy-key' ) || '',
-            after:          computeAfter( row ),
+            slug:           key,
             title_override: item.title_override,
             icon:           item.icon || '',
             roles:          item.roles,
             hide:           item.hide,
             self_only_uid:  item.self_only_uid
         };
+        if ( row.hasAttribute( 'data-ys-placed' ) || ! renderedTopKeys || -1 === renderedTopKeys.indexOf( key ) ) {
+            out.after = computeAfter( row );
+        }
         if ( item.access ) {
             out.access = item.access;
         }
@@ -936,7 +1027,11 @@
             draggable: 'tr',
             animation: 150,
             ghostClass: 'sortable-ghost',
-            onEnd: function () {
+            onEnd: function ( evt ) {
+                // v1.11.2：拖動的那一列（拖起來又放回原處不算）。
+                if ( evt && evt.item && evt.oldIndex !== evt.newIndex ) {
+                    markPlaced( evt.item );
+                }
                 reassignOrder( tbody );
                 markDirty();
             }
@@ -973,6 +1068,7 @@
             newTab:       false
         } );
         insertAfterGroup( tbody, parent, tr );
+        markPlaced( tr ); // v1.11.2：剛插進來的列，存檔時送它的位置。
         renderIconPreview( tr.querySelector( '.ys-ec-icon-field' ) );
         flashRow( tr );
         syncCopyButtons();
@@ -1002,6 +1098,7 @@
             selfUid:      ( sub.querySelector( '.ys-ec-self-only' ) || {} ).checked ? ( parseInt( sub.getAttribute( 'data-self-uid' ) || '0', 10 ) || ( cfg.currentUserId | 0 ) ) : 0
         } );
         insertAfterGroup( tbody, parent, tr );
+        markPlaced( tr ); // v1.11.2：剛插進來的列，存檔時送它的位置。
         sub.parentNode.removeChild( sub );
         renderIconPreview( tr.querySelector( '.ys-ec-icon-field' ) );
         flashRow( tr );

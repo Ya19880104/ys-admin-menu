@@ -46,7 +46,7 @@ final class YSAccess {
 
 	/**
 	 * v1.7.0：停用的最後一道關卡，每個請求都掛（REST 不是 is_admin()）：外掛頁單筆與批次停用、核心 REST
-	 * （/wp/v2/plugins）、電商工具箱的外掛市集，都是經過 deactivate_plugins() 停用，它在改 active_plugins 之前觸發 deactivate_plugin。
+	 * （/wp/v2/plugins）、YS 工具箱的外掛市集，都是經過 deactivate_plugins() 停用，它在改 active_plugins 之前觸發 deactivate_plugin。
 	 * 外掛更新用的是靜默停用（不觸發），不受影響；WP-CLI 與沒登入的系統流程不擋。停用不了就刪不了（WordPress 不准刪除啟用中的外掛）。
 	 */
 	public static function register_deactivation_guard(): void {

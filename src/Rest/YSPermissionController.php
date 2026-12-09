@@ -410,15 +410,25 @@ class YSPermissionController {
 	}
 
 	/**
-	 * v1.7.0：「僅限本人」兩個分頁一致。這次送出的列，同一個選單在兩個分頁的每一列都改成同一個帳號：
-	 * 側欄看後面的列、直接網址看第一列（1.4.0 起），兩個分頁設得不一樣時會出現側欄看不到、網址卻進得去的情形。
-	 * 送出的列裡同一個選單有好幾列時，以側欄實際生效的值為準（後面的列蓋前面）。複製項自己的列不動（它只管複製項）。
+	 * v1.7.0：「僅限本人」兩個分頁一致。這次送出的選單，在兩個分頁的每一列都改成同一個帳號：
+	 * 側欄看任何一列的設定（後面的列蓋前面）、直接網址看第一列（1.4.0 起），兩個分頁設得不一樣時會出現側欄看不到、網址卻進得去的情形。
+	 * 複製項自己的列不動（它只管複製項）。
 	 *
-	 * @param array<string,mixed> $config    已合併這次送出內容的設定。
-	 * @param array<int,mixed>    $submitted 這次送出的列（已清理）。
+	 * v1.11.2：只有「這次真的改了」的值才算數，沒改的不會拿來蓋掉另一個分頁的設定。1.11.1 以前每個送出的分頁依序把送出的值
+	 * 寫到兩個分頁：最後送的分頁贏，而且一個分頁沒動過的舊值 0 會把另一個分頁設好的限制悄悄解除。
+	 *   - 改了沒有：設定頁（$synced 的 basis＝effective）跟畫面上顯示的值比：頁面送來的「載入或上次存檔成功時顯示的值」
+	 *     （self_only_shown()）；頁面沒送的列（這一頁新加的）用存檔前側欄實際生效的值（YSMenuRouter::sidebar_self_only_map()，
+	 *     設定頁兩個分頁都顯示它）。所以這一頁載入之後別的瀏覽器分頁或別的管理員改的設定，這一頁沒動就不會被蓋回去。
+	 *     其他呼叫（REST 直接送、舊頁面）跟同一個分頁已存的值比。
+	 *   - 改了：兩個分頁都改成新的值（勾掉＝兩邊都解除）。同一個選單有好幾個改動時，有設定的勝過沒設定的，都有設定時後面的列勝。
+	 *   - 沒改：兩個分頁統一成存檔前側欄實際生效的值（有設定的勝過沒設定的；兩邊帳號不同時是後面的列，跟側欄一樣）。
+	 *
+	 * @param array<string,mixed>                                                                         $config 已合併這次送出內容的設定。
+	 * @param array<int, array{tab:string, rows:array<int,mixed>, basis:string, shown?:array<string,int>}> $synced 這次送出的分頁與列（已清理）。
+	 * @param array<string,mixed>                                              $before 存檔前的設定。
 	 * @return array<string,mixed>
 	 */
-	private static function sync_self_only( array $config, array $submitted ): array {
+	private static function sync_self_only( array $config, array $synced, array $before ): array {
 		$copy = [];
 		foreach ( (array) ( $config['top_copies']['items'] ?? [] ) as $c ) {
 			if ( is_array( $c ) ) {
@@ -428,16 +438,24 @@ class YSPermissionController {
 				}
 			}
 		}
+		$effective = YSMenuRouter::sidebar_self_only_map( $before );
+		$sent      = [];
+		$changed   = [];
+		foreach ( $synced as $part ) {
+			$now = self::self_only_by_key( $part['rows'], $copy );
+			$was = 'effective' === $part['basis']
+				? (array) ( $part['shown'] ?? [] ) + $effective
+				: self::self_only_by_key( (array) ( $before[ $part['tab'] ]['items'] ?? [] ), $copy );
+			foreach ( $now as $key => $uid ) {
+				$sent[ $key ] = true;
+				if ( $uid !== ( $was[ $key ] ?? 0 ) && ( $uid > 0 || ! isset( $changed[ $key ] ) ) ) {
+					$changed[ $key ] = $uid;
+				}
+			}
+		}
 		$want = [];
-		foreach ( $submitted as $row ) {
-			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || '' === $row['slug'] ) {
-				continue;
-			}
-			$key = YSMenuRouter::slug_key( $row['slug'] );
-			$uid = (int) ( $row['self_only_uid'] ?? 0 );
-			if ( '' !== $key && ! isset( $copy[ $key ] ) && ( $uid > 0 || ! isset( $want[ $key ] ) ) ) {
-				$want[ $key ] = $uid;
-			}
+		foreach ( array_keys( $sent ) as $key ) {
+			$want[ $key ] = $changed[ $key ] ?? ( $effective[ $key ] ?? 0 );
 		}
 		if ( [] === $want ) {
 			return $config;
@@ -455,6 +473,99 @@ class YSPermissionController {
 			}
 		}
 		return $config;
+	}
+
+	/**
+	 * v1.11.2：一組列裡每個選單的「僅限本人」帳號（鍵＝YSMenuRouter::slug_key()）。同一個選單有好幾列時，
+	 * 有設定的勝過沒設定的，都有設定時後面的列勝（跟側欄一樣）。分組列、複製項自己的列不算。
+	 *
+	 * @param array<int,mixed>   $rows
+	 * @param array<string,bool> $copy 複製項的鍵。
+	 * @return array<string,int>
+	 */
+	private static function self_only_by_key( array $rows, array $copy ): array {
+		$out = [];
+		foreach ( $rows as $row ) {
+			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || '' === $row['slug'] ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( $row['slug'] );
+			$uid = (int) ( $row['self_only_uid'] ?? 0 );
+			if ( '' !== $key && ! isset( $copy[ $key ] ) && ( $uid > 0 || ! isset( $out[ $key ] ) ) ) {
+				$out[ $key ] = $uid;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.11.2：設定頁送的「僅限本人」是畫面上顯示的值（側欄實際生效的值）時，那個分頁帶 self_only_basis＝effective。
+	 *
+	 * @param array<string,mixed> $slice 一個分頁送來的內容。
+	 */
+	private static function self_only_basis( array $slice ): string {
+		return 'effective' === ( $slice['self_only_basis'] ?? null ) ? 'effective' : 'stored';
+	}
+
+	/**
+	 * v1.11.2：設定頁送來的「僅限本人」顯示值：這一頁載入（或上次存檔成功）時每一列顯示的帳號，0＝沒勾。
+	 * 鍵照列的代稱同樣清理（sanitize_text_field()＋YSMenuRouter::slug_key()）。沒帶 self_only_basis＝effective 時不用。
+	 *
+	 * @param array<string,mixed> $slice 一個分頁送來的內容。
+	 * @return array<string,int>
+	 */
+	private static function self_only_shown( array $slice ): array {
+		if ( 'effective' !== self::self_only_basis( $slice ) || ! is_array( $slice['self_only_shown'] ?? null ) ) {
+			return [];
+		}
+		$out = [];
+		foreach ( $slice['self_only_shown'] as $slug => $uid ) {
+			if ( count( $out ) >= self::MAX_ROWS * 2 ) {
+				break;
+			}
+			if ( ! is_numeric( $uid ) ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( sanitize_text_field( (string) $slug ) );
+			if ( '' !== $key ) {
+				$out[ $key ] = max( 0, (int) $uid );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.11.2：主選單分頁存檔時，複製／已移到主選單的列如果順序沒改（跟已存的一樣），保留它在「全部選單」分頁拖好的位置（after）。
+	 *
+	 * 主選單分頁不送 after（它只有順序欄），1.11.1 以前存一次就把 after 拿掉，全部選單分頁拖好的位置被悄悄改回順序。
+	 * 順序數字改了＝在主選單分頁重新排過，以順序為準，照舊不帶 after。已存的列沒有順序時無從判斷，也保留 after。
+	 * 同一個鍵存了好幾列時照最後一列（設定頁顯示的是最後一列）。
+	 *
+	 * @param array<int, array<string,mixed>> $submitted 主選單分頁送出的列（已清理）。
+	 * @param array<int, mixed>               $stored    已存的 wp_native 列。
+	 * @return array<int, array<string,mixed>>
+	 */
+	private static function keep_unmoved_anchors( array $submitted, array $stored ): array {
+		$anchor = [];
+		foreach ( $stored as $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) && '' !== $row['slug']
+				&& isset( $row['after'] ) && is_string( $row['after'] ) ) {
+				$anchor[ YSMenuRouter::slug_key( $row['slug'] ) ] = [ 'after' => $row['after'], 'order' => array_key_exists( 'order', $row ) ? (int) $row['order'] : null ];
+			}
+		}
+		if ( [] === $anchor ) {
+			return $submitted;
+		}
+		foreach ( $submitted as $i => $row ) {
+			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || empty( $row['slug'] ) || array_key_exists( 'after', $row ) ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( (string) $row['slug'] );
+			if ( isset( $anchor[ $key ] ) && ( null === $anchor[ $key ]['order'] || (int) ( $row['order'] ?? 0 ) === $anchor[ $key ]['order'] ) ) {
+				$submitted[ $i ]['after'] = $anchor[ $key ]['after'];
+			}
+		}
+		return $submitted;
 	}
 
 	/**
@@ -751,6 +862,7 @@ class YSPermissionController {
 		$existing = YSMenuRouter::get_config();
 		$existing['wp_native'] = (array) ( $existing['wp_native'] ?? [] );
 		$existing['ys_cart']   = (array) ( $existing['ys_cart'] ?? [] );
+		$before                = $existing; // v1.11.2：存檔前的設定（「僅限本人」判斷這次改了沒有，sync_self_only()）。
 
 		// wp_native slice
 		// v1.7.0：每一列先跟已存的同一列合併不認得的欄位（keep_unknown_fields()），例如 YS CART V3 寫的 visibility。
@@ -761,11 +873,12 @@ class YSPermissionController {
 			if ( isset( $slice['items'] ) && is_array( $slice['items'] ) ) {
 				$stored    = (array) ( $existing['wp_native']['items'] ?? [] );
 				$submitted = self::sanitize_native_items( $slice['items'], true );
-				$synced[]  = $submitted;
+				$synced[]  = [ 'tab' => 'wp_native', 'rows' => $submitted, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
 				// v1.12.0：access_also 以伺服器已存的為準（keep_unknown_fields() 帶過去），按了「移除」的頁才拿掉。
+				// v1.11.2：複製／已移到主選單的列順序沒改時，保留它在「全部選單」分頁拖好的位置（keep_unmoved_anchors()）。
 				[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
 					self::merge_unrendered_items(
-						self::keep_unknown_fields( $submitted, $stored, 'wp_native' ),
+						self::keep_unmoved_anchors( self::keep_unknown_fields( $submitted, $stored, 'wp_native' ), $stored ),
 						$stored,
 						$slice['rendered_slugs'] ?? null
 					),
@@ -807,7 +920,7 @@ class YSPermissionController {
 			if ( isset( $slice['items'] ) && is_array( $slice['items'] ) ) {
 				$stored    = (array) ( $existing['ys_cart']['items'] ?? [] );
 				$submitted = self::sanitize_ys_cart_items( $slice['items'], true );
-				$synced[]  = $submitted;
+				$synced[]  = [ 'tab' => 'ys_cart', 'rows' => $submitted, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
 				[ $existing['ys_cart']['items'], $over ] = self::settle_access_also(
 					self::merge_unrendered_items(
 						self::keep_unknown_fields( $submitted, $stored, 'ys_cart' ),
@@ -859,7 +972,7 @@ class YSPermissionController {
 
 			$existing['top_copies'] = [ 'items' => $merged ];
 			if ( ! empty( $existing['wp_native']['items'] ) ) {
-				$existing['wp_native']['items'] = self::drop_removed_copy_rows( (array) $existing['wp_native']['items'], $stored, $merged );
+				$existing['wp_native']['items'] = self::drop_removed_copy_rows( (array) $existing['wp_native']['items'], $stored, $merged, (array) ( $before['wp_native']['items'] ?? [] ) );
 			}
 		}
 
@@ -870,10 +983,14 @@ class YSPermissionController {
 			$slice    = $payload['top_rows'];
 			$rendered = is_array( $slice['rendered'] ?? null ) ? $slice['rendered'] : [];
 			$stored   = (array) ( $existing['wp_native']['items'] ?? [] );
+			$top_rows = self::sanitize_native_items( $slice['items'], true );
+			// v1.11.2：「已移到主選單」的列在主選單分頁那一列（移上去之後的頂層連結）的「僅限本人」也照同一套判斷（sync_self_only()），
+			// 這次沒改就不會把主選單分頁設好的限制蓋掉。複製項自己的列不算（sync_self_only() 略過複製項的鍵）。
+			$synced[] = [ 'tab' => 'wp_native', 'rows' => $top_rows, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
 			[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
 				self::merge_top_rows(
 					$stored,
-					self::keep_unknown_fields( self::sanitize_native_items( $slice['items'], true ), $stored, 'wp_native' ),
+					self::keep_unknown_fields( $top_rows, $stored, 'wp_native' ),
 					$rendered
 				),
 				$stored,
@@ -923,9 +1040,10 @@ class YSPermissionController {
 			$existing['wp_native']['user_overrides'] = $legacy_map;
 		}
 
-		// v1.7.0：「僅限本人」兩個分頁一致（這次送出的列，同一個選單在另一個分頁的列改成同一個帳號）。
-		foreach ( $synced as $rows ) {
-			$existing = self::sync_self_only( $existing, $rows );
+		// v1.7.0：「僅限本人」兩個分頁一致（這次送出的選單，在另一個分頁的列改成同一個帳號）。
+		// v1.11.2：兩個分頁一起判斷，只有這次真的改了的值才算數（sync_self_only()）。
+		if ( [] !== $synced ) {
+			$existing = self::sync_self_only( $existing, $synced, $before );
 		}
 
 		// v1.12.0：「底下的子選單也照這個設定」只留在有「誰看得到」的頂層列（YSMenuRouter::strip_invalid_cascade()）；
@@ -1747,9 +1865,10 @@ class YSPermissionController {
 	 * @param array<int, mixed>                                 $native_items wp_native.items[]
 	 * @param array<int, array{slug:string,parent_slug:string}> $before       儲存前的複製項。
 	 * @param array<int, array{slug:string,parent_slug:string}> $after        儲存後的複製項。
+	 * @param array<int, mixed>                                 $source       v1.11.2：找被刪複製項原本位置用的列（drop_dangling_anchors()）。
 	 * @return array<int, mixed>
 	 */
-	private static function drop_removed_copy_rows( array $native_items, array $before, array $after ): array {
+	private static function drop_removed_copy_rows( array $native_items, array $before, array $after, array $source = [] ): array {
 		// v1.5.1：以鍵比（同 merge_unrendered_items()）。
 		$kept = [];
 		foreach ( $after as $row ) {
@@ -1766,14 +1885,73 @@ class YSPermissionController {
 			return $native_items;
 		}
 
-		return array_values(
-			array_filter(
-				$native_items,
-				static function ( $row ) use ( $removed ): bool {
-					return ! ( is_array( $row ) && empty( $row['separator'] ) && isset( $removed[ YSMenuRouter::slug_key( (string) ( $row['slug'] ?? '' ) ) ] ) );
-				}
-			)
+		return self::drop_dangling_anchors(
+			array_values(
+				array_filter(
+					$native_items,
+					static function ( $row ) use ( $removed ): bool {
+						return ! ( is_array( $row ) && empty( $row['separator'] ) && isset( $removed[ YSMenuRouter::slug_key( (string) ( $row['slug'] ?? '' ) ) ] ) );
+					}
+				)
+			),
+			$removed,
+			array_merge( $source, $native_items )
 		);
+	}
+
+	/**
+	 * v1.11.2：錨點（after）指向這次拿掉的複製／已移到主選單項目的列，改接到被拿掉的項目原本的位置：
+	 * 它有 after 就接它的 after（它的 after 也被拿掉時沿著往前找）；它照順序排的，拿掉 after、改用它的順序。
+	 * 1.11.2 起沒移動的列保留原本的 after（keep_unmoved_anchors()、merge_top_rows()），錨點被刪掉時不能留著指向不存在的項目；
+	 * 只拿掉 after 的話，在「全部選單」分頁建的列順序是 0，會跳到側欄最前面。
+	 *
+	 * @param array<int, mixed>  $native_items wp_native 列。
+	 * @param array<string,bool> $removed      這次拿掉的鍵（YSMenuRouter::slug_key()）。
+	 * @param array<int, mixed>  $source       找被拿掉的項目原本位置用的列（同一個鍵有好幾列時照最後一列，跟設定頁一樣）。
+	 * @return array<int, mixed>
+	 */
+	private static function drop_dangling_anchors( array $native_items, array $removed, array $source ): array {
+		if ( [] === $removed ) {
+			return $native_items;
+		}
+		$pos = [];
+		foreach ( $source as $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) ) {
+				$key = YSMenuRouter::slug_key( $row['slug'] );
+				if ( isset( $removed[ $key ] ) ) {
+					$pos[ $key ] = [
+						'after' => isset( $row['after'] ) && is_string( $row['after'] ) ? $row['after'] : null,
+						'order' => array_key_exists( 'order', $row ) && is_numeric( $row['order'] ) ? (int) $row['order'] : null,
+					];
+				}
+			}
+		}
+		foreach ( $native_items as $i => $row ) {
+			if ( ! is_array( $row ) || ! isset( $row['after'] ) || ! is_string( $row['after'] ) || '' === $row['after']
+				|| ! isset( $removed[ YSMenuRouter::slug_key( $row['after'] ) ] ) ) {
+				continue;
+			}
+			$after = $row['after'];
+			$order = null;
+			for ( $hop = 0; $hop < self::MAX_ROWS && '' !== $after && isset( $removed[ YSMenuRouter::slug_key( $after ) ] ); ++$hop ) {
+				$p = $pos[ YSMenuRouter::slug_key( $after ) ] ?? null;
+				if ( null === $p || null === $p['after'] ) {
+					$order = null === $p ? null : $p['order'];
+					$after = null;
+					break;
+				}
+				$after = $p['after'];
+			}
+			if ( null !== $after && ( '' === $after || ! isset( $removed[ YSMenuRouter::slug_key( $after ) ] ) ) ) {
+				$native_items[ $i ]['after'] = $after;
+				continue;
+			}
+			unset( $native_items[ $i ]['after'] );
+			if ( null !== $order ) {
+				$native_items[ $i ]['order'] = $order;
+			}
+		}
+		return $native_items;
 	}
 
 	/**
@@ -2569,8 +2747,9 @@ class YSPermissionController {
 			}
 		}
 
-		$out  = [];
-		$seen = [];
+		$out     = [];
+		$seen    = [];
+		$removed = [];
 		// 先走既有列：複製／已移到主選單的列若這次有送回就用新值；頁面上列出卻沒送回＝移除。其餘原樣保留。
 		foreach ( $native_items as $row ) {
 			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || empty( $row['slug'] ) ) {
@@ -2587,12 +2766,18 @@ class YSPermissionController {
 							$new[ $field ] = $row[ $field ];
 						}
 					}
+					// v1.11.2：設定頁只對親手放過位置的列（拖動過、剛「複製／移到主選單」插進來的）送 after。沒送＝這次沒移動，
+					// 保留原本的位置：有 after 就留，沒有就照主選單分頁的順序。1.11.1 以前每一列都送它在表上的鄰居，存一次就蓋掉主選單分頁排好的順序。
+					if ( ! array_key_exists( 'after', $new ) && isset( $row['after'] ) && is_string( $row['after'] ) ) {
+						$new['after'] = $row['after'];
+					}
 					$out[]        = $new;
 					$seen[ $key ] = true;
 				}
 				continue;
 			}
 			if ( isset( $rendered_set[ $key ] ) ) {
+				$removed[ $key ] = true;
 				continue; // 頁面列出、這次沒送回 → 使用者移除。
 			}
 			$out[] = $row; // 沒列出的原樣保留。
@@ -2608,7 +2793,8 @@ class YSPermissionController {
 				$seen[ $key ] = true;
 			}
 		}
-		return $out;
+		// v1.11.2：錨點被移除（刪掉的複製項、移回原位的項目）時，接在它後面、這次沒送 after 的列不留指向它的 after。
+		return [] === $removed ? $out : self::drop_dangling_anchors( $out, array_diff_key( $removed, $submitted_by_key ), $native_items );
 	}
 
 	/**

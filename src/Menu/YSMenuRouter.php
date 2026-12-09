@@ -65,39 +65,85 @@ class YSMenuRouter {
 		// v1.7.0：開新分頁的選單、子選單分組標題、改名時頁面標題也跟著改。
 		add_action( 'admin_footer', [ self::class, 'print_menu_link_fix' ], 5 );
 		add_filter( 'admin_title', [ self::class, 'filter_admin_title' ], 10, 2 );
-		// v1.7.1：沒有本外掛設定、沒接手 Hub client 共用整理時，在它之後（同為最後一個 priority、較晚註冊）改名。
-		add_action( 'admin_menu', [ self::class, 'neutral_toolbox_label' ], PHP_INT_MAX );
+		// v1.7.1 起掛在 admin_menu 最後一個 priority（比外掛載入時就掛好的 Hub client 晚註冊，同一個 priority 排在它後面）。
+		// v1.11.5：名稱交給 Hub client 2.0.10 的名稱校正與 YS CART 核心，這裡只在不是電商網站時換圖示；本外掛接手時（有設定）不在這裡跑。
+		add_action( 'admin_menu', [ self::class, 'neutral_toolbox_icon' ], PHP_INT_MAX );
+		self::$toolbox_icon_hooked = true;
 		// v1.12.0：admin_menu 跑完時的選單快照（只在「選單與權限」頁與列舉 REST 記；remember_menu_snapshot()）。
 		add_action( 'admin_menu', [ self::class, 'remember_menu_snapshot' ], PHP_INT_MAX );
 	}
 
-	/** v1.7.1：不是電商網站時「電商工具箱」改用的名稱與圖示。 */
+	/** v1.11.5：register() 有把 neutral_toolbox_icon() 掛在 admin_menu 的 PHP_INT_MAX（接手時只拿掉自己掛的）。 */
+	private static bool $toolbox_icon_hooked = false;
+
+	/** v1.11.5：「YS 工具箱」頂層選單的統一名稱（Hub client 2.0.10、3.0.1 之後的 YS CART 核心都用這個名稱）。v1.7.1 起的常數名稱照舊。 */
 	public const TOOLBOX_NEUTRAL_LABEL = 'YS 工具箱';
 	private const TOOLBOX_NEUTRAL_ICON = 'dashicons-screenoptions';
+	private const TOOLBOX_SHARED_ICON  = 'dashicons-store';
 
 	/**
-	 * v1.7.1（不是電商網站的後台也出現「電商工具箱」）：
-	 * 內附 Hub client 的共用整理（YSToolboxMenuNormalizer）不管網站有沒有在賣東西，都把 Hub 的頂層選單寫死成「電商工具箱」＋商店圖示。
-	 * 站上沒有 YS CART、WooCommerce、FluentCart 時改叫「YS 工具箱」、換成方塊圖示；有電商外掛的站照舊。
-	 * 只改還是「電商工具箱」的那一列：在本外掛改過名或換過圖示的照樣以設定為準。
+	 * v1.11.5：認得出「名稱還是統一名稱」用：名稱後面只准接空白，或（可隔空白）WordPress 的數字徽章。
+	 * 與 Hub client 2.0.10（YSToolboxLabelPass）、YS CART 核心（YSAdminMenu）的工具箱改名同一條正規式；這裡只拿來判斷，不改名稱。
 	 */
-	public static function neutral_toolbox_label(): void {
+	private const TOOLBOX_BADGE_TAIL = '/^\s*(?:$|<span\s+class=(["\'])(?:[^"\']*\s)?(?:update-plugins|awaiting-mod)(?:\s[^"\']*)?\1)/';
+
+	/**
+	 * v1.11.5：在 admin_menu 最後（PHP_INT_MAX）整理「YS 工具箱」頂層的步驟。本外掛有設定時，在 9999 照這個順序各跑一次並拿掉，
+	 * 之後才套用本外掛的設定（見 take_over_toolbox_late_steps()）：
+	 * - Hub client 的共用整理（2.0.4 起）：名稱、圖示、位置 56，系統資訊與聯絡我們排最後（WordPress 上也一定是它先註冊）；
+	 * - 舊副本的名稱類別：ys-cart-blocksy 1.2.5／1.2.6 內附的 2.0.8（改成「YS Plugin」）、2.0.9 開發期間的副本（改成「YS 外掛市集」）；
+	 *   本外掛內附的 2.0.10 先載入時，這兩個類別是 2.0.10 的轉接，不會掛到這裡；
+	 * - Hub client 2.0.10 的名稱校正（舊名稱改成「YS 工具箱」，自訂的名稱不動）：排在舊副本後面，舊副本寫的舊名稱由它改過來；
+	 * - 3.0.1 之後的 YS CART 核心最後那次改名（規則與名稱校正相同；核心在 admin_menu 10 才掛，9990 已經先改過一次）。
+	 */
+	private const TOOLBOX_LATE_STEPS = [
+		[ 'YangSheep\\PluginHubClient\\Admin\\YSToolboxMenuNormalizer', 'normalize' ],
+		[ 'YangSheep\\PluginHubClient\\Admin\\YSToolboxBrandingCompatibility', 'normalize_label' ],
+		[ 'YangSheep\\PluginHubClient\\Admin\\YSToolboxMenuLabel', 'apply' ],
+		[ 'YangSheep\\PluginHubClient\\Admin\\YSToolboxLabelPass', 'apply' ],
+		[ 'YangSheep\\Ecommerce\\Admin\\YSAdminMenu', 'rename_toolbox_menu' ],
+	];
+
+	/** v1.11.6：同一個請求的接手診斷只記一次。 */
+	private static bool $toolbox_late_steps_checked = false;
+
+	/**
+	 * v1.7.1 起：不是電商網站時，「YS 工具箱」的商店圖示換成方塊圖示。
+	 * v1.11.5：名稱不在這裡改了（以前只在不是電商網站時把「電商工具箱」改成「YS 工具箱」，而且只比開頭，「電商工具箱Pro」也會被改）。
+	 * 現在每個網站的名稱都由 Hub client 2.0.10 的名稱校正與 YS CART 核心收斂成「YS 工具箱」，自訂的名稱不動。
+	 * 這裡只在頂層還是共用的預設時（名稱是「YS 工具箱」、可以接數字徽章，圖示是商店圖示）換圖示；別的選單、改過名或換過圖示的都不動。
+	 */
+	public static function neutral_toolbox_icon(): void {
 		global $menu;
 		if ( ! is_array( $menu ) || self::is_commerce_site() ) {
 			return;
 		}
 		foreach ( $menu as $key => $item ) {
-			$label = is_array( $item ) ? (string) ( $item[0] ?? '' ) : '';
-			if ( ! is_array( $item ) || 'ys-toolbox' !== ( $item[2] ?? '' ) || 0 !== strpos( ltrim( $label ), '電商工具箱' ) ) {
+			if ( ! is_array( $item ) || 'ys-toolbox' !== ( $item[2] ?? '' ) || self::TOOLBOX_SHARED_ICON !== ( $item[6] ?? '' ) ) {
 				continue;
 			}
-			// 只換開頭的名稱，後面若有其他外掛加的數字徽章照樣保留
-			$menu[ $key ][0] = esc_html( self::TOOLBOX_NEUTRAL_LABEL ) . substr( ltrim( $label ), strlen( '電商工具箱' ) );
-			$menu[ $key ][3] = esc_html( self::TOOLBOX_NEUTRAL_LABEL );
-			if ( 'dashicons-store' === ( $item[6] ?? '' ) ) {
+			if ( self::is_unified_toolbox_label( $item[0] ?? null ) ) {
 				$menu[ $key ][6] = self::TOOLBOX_NEUTRAL_ICON;
 			}
 		}
+	}
+
+	/**
+	 * v1.11.5：名稱是不是統一名稱「YS 工具箱」（前面可有空白，後面只准接空白或數字徽章）。
+	 *
+	 * @param mixed $label 選單名稱。
+	 */
+	private static function is_unified_toolbox_label( $label ): bool {
+		if ( ! is_string( $label ) ) {
+			return false;
+		}
+		$trimmed = ltrim( $label );
+		$name    = esc_html( self::TOOLBOX_NEUTRAL_LABEL );
+		if ( 0 !== strpos( $trimmed, $name ) ) {
+			return false;
+		}
+		$rest = (string) substr( $trimmed, strlen( $name ) );
+		return '' === $rest || 1 === preg_match( self::TOOLBOX_BADGE_TAIL, $rest );
 	}
 
 	/** v1.7.1：有在賣東西的網站（YS CART、WooCommerce、FluentCart）。 */
@@ -287,8 +333,9 @@ class YSMenuRouter {
 		// v1.12.0：設定裡有勾「底下的子選單也照這個設定」的上層時，記下這次請求「子頁 → 上層」的登記結構（本外掛的規則還沒動選單）。
 		self::remember_page_parents( $config );
 
-		// v1.5.1：「電商工具箱」的共用整理（Hub client 2.0.4 起）先在這裡跑，本外掛的設定在它之後生效。
-		self::take_over_toolbox_normalizer();
+		// v1.5.1：「YS 工具箱」的共用整理（Hub client 2.0.4 起）先在這裡跑，本外掛的設定在它之後生效。
+		// v1.11.5：名稱校正（Hub client 2.0.10、舊副本、YS CART 核心最後那次）也一起在這裡跑。
+		self::take_over_toolbox_late_steps();
 
 		// ─────────────────────────────────────────────
 		// 1. 隱藏 YS CART 給特定使用者（v2.37.1 legacy hide_for_user_ids
@@ -539,26 +586,117 @@ class YSMenuRouter {
 
 	/**
 	 * v1.5.1：內附的 YS Plugin Hub Client 2.0.4 起有 YSToolboxMenuNormalizer：在 admin_menu 的最後（PHP_INT_MAX）
-	 * 把「電商工具箱」改回固定的名稱、圖示與位置 56，系統資訊、聯絡我們補回並排在最後。那一步跑在本外掛
-	 * （9999）之後，會蓋掉本外掛對電商工具箱的改名、排序、隱藏、角色、僅限本人與白名單。
+	 * 把工具箱頂層改回固定的名稱、圖示與位置 56，系統資訊、聯絡我們補回並排在最後。那一步跑在本外掛
+	 * （9999）之後，會蓋掉本外掛對工具箱的改名、排序、隱藏、角色、僅限本人與白名單。
 	 *
 	 * 本外掛有設定、要套用到側欄時：先在這裡跑一次（名稱、圖示、位置先照 Hub client 的共用規則，之後再照本外掛的設定），
-	 * 再拿掉它最後那一步。沒有本外掛的設定、或站上的 Hub client 沒有這個類別時，什麼都不做。
+	 * 再拿掉它最後那一步。沒有本外掛的設定時不在這裡跑（apply_config() 不會呼叫）。
+	 *
+	 * v1.11.5：同一個 priority 的名稱校正也一起接手（TOOLBOX_LATE_STEPS：Hub client 2.0.10 的名稱校正、舊副本的名稱類別、
+	 * YS CART 核心最後那次改名），照 WordPress 執行的先後在這裡各跑一次再拿掉。名稱先收斂成「YS 工具箱」，之後才套用本外掛的設定，
+	 * 這些步驟在 9999 之後不再改工具箱頂層的名稱：在本外掛「主選單」或「全部選單」分頁取的名稱（就算剛好是「電商工具箱」這種舊名稱）照設定顯示，
+	 * 不會被這些步驟改回來。v1.11.6 也從實際 callback 辨識改過類別名的已知方法；找不到預期步驟時在 WP_DEBUG 下記錄。
+	 * 只接手 PHP_INT_MAX；9999 與 PHP_INT_MAX 之間的第三方步驟維持原順序，不額外攔截或改名。
+	 * 不是電商網站時換方塊圖示也在這裡先做，本外掛設定的圖示照樣蓋過去；最後一個 priority 那次就不再跑。
 	 */
-	private static function take_over_toolbox_normalizer(): void {
-		$class = 'YangSheep\\PluginHubClient\\Admin\\YSToolboxMenuNormalizer';
-		if ( ! class_exists( $class, false ) || ! is_callable( [ $class, 'normalize' ] ) ) {
-			return;
+	private static function take_over_toolbox_late_steps(): void {
+		global $wp_filter;
+		$steps  = [];
+		$issues = [];
+		foreach ( self::TOOLBOX_LATE_STEPS as $rank => $callback ) {
+			if ( class_exists( $callback[0], false ) && is_callable( $callback ) ) {
+				$steps[ strtolower( implode( '::', $callback ) ) ] = [ $rank, $callback ];
+			}
 		}
-		$callback = [ $class, 'normalize' ];
-		$priority = has_action( 'admin_menu', $callback );
-		if ( false === $priority ) {
-			return;
+		$hook = $wp_filter['admin_menu'] ?? null;
+		if ( $hook instanceof \WP_Hook ) {
+			foreach ( $hook->callbacks as $priority => $entries ) {
+				if ( $priority <= 9999 ) {
+					continue;
+				}
+				foreach ( $entries as $entry ) {
+					$callback = $entry['function'];
+					$parts    = is_string( $callback ) ? explode( '::', $callback ) : $callback;
+					if ( ! is_array( $parts ) || 2 !== count( $parts ) || ! is_string( $parts[1] ) ) {
+						continue;
+					}
+					$class = is_object( $parts[0] ) ? get_class( $parts[0] ) : $parts[0];
+					if ( ! is_string( $class ) || ! class_exists( $class, false ) || ! is_callable( $callback ) ) {
+						continue;
+					}
+					$rank = self::toolbox_late_step_rank( $class, $parts[1] );
+					if ( null === $rank ) {
+						continue;
+					}
+					if ( $priority !== PHP_INT_MAX || $rank < 0 ) {
+						$issues[] = $class . '::' . $parts[1] . ' at ' . $priority;
+						continue;
+					}
+					$key = is_object( $parts[0] ) ? spl_object_hash( $parts[0] ) . '::' . strtolower( $parts[1] ) : strtolower( $class . '::' . $parts[1] );
+					$steps[ $key ] = [ $rank, $callback ];
+				}
+			}
 		}
-		call_user_func( $callback );
-		remove_action( 'admin_menu', $callback, (int) $priority );
-		// v1.7.1：共用整理寫死的「電商工具箱」在套用本外掛設定之前就換掉，設定裡的改名、圖示照樣蓋過去。
-		self::neutral_toolbox_label();
+		// 已知類別維持原順序；改名類別依同一職責插入，同職責保留 WordPress 註冊順序。
+		uasort( $steps, static fn( array $a, array $b ): int => $a[0] <=> $b[0] );
+		$taken = [];
+		foreach ( $steps as [ $rank, $callback ] ) {
+			// 只接手掛在 PHP_INT_MAX 的那一個（核心同一個 callback 另外掛在 9990，已經跑過了，不動）。
+			if ( remove_action( 'admin_menu', $callback, PHP_INT_MAX ) ) {
+				call_user_func( $callback );
+				$taken[ $rank ] = true;
+			}
+		}
+		if ( defined( 'WP_DEBUG' ) && WP_DEBUG && ! self::$toolbox_late_steps_checked ) {
+			foreach ( [ 0 => 'Hub normalizer', 3 => 'Hub label pass' ] as $rank => $name ) {
+				if ( empty( $taken[ $rank ] ) ) {
+					$issues[] = $name . ' missing at PHP_INT_MAX';
+				}
+			}
+			if ( defined( 'YS_ECOMMERCE_VERSION' ) && version_compare( YS_ECOMMERCE_VERSION, '3.0.2', '>=' ) && empty( $taken[4] ) ) {
+				$issues[] = 'YS CART rename missing at PHP_INT_MAX';
+			}
+			if ( [] !== $issues ) {
+				error_log( '[YS Admin Menu] Toolbox late-step takeover: ' . implode( '; ', $issues ) );
+			}
+		}
+		self::$toolbox_late_steps_checked = true;
+		self::neutral_toolbox_icon();
+		if ( self::$toolbox_icon_hooked ) {
+			remove_action( 'admin_menu', [ self::class, 'neutral_toolbox_icon' ], PHP_INT_MAX );
+			self::$toolbox_icon_hooked = false;
+		}
+	}
+
+	/**
+	 * v1.11.6：固定名單以外，只辨識 Hub／核心命名空間內帶工具箱 slug 常數的類別與已知方法。
+	 * 核心的 rename_toolbox_menu 方法本身已限定工具箱；未知方法回傳 -1，只供診斷，不執行。
+	 * 其他命名空間的同名 apply／normalize 不接手，避免提早執行第三方的一般選單工作。
+	 */
+	private static function toolbox_late_step_rank( string $class, string $method ): ?int {
+		$class  = ltrim( $class, '\\' );
+		$method = strtolower( $method );
+		foreach ( self::TOOLBOX_LATE_STEPS as $rank => $known ) {
+			if ( 0 === strcasecmp( $class, $known[0] ) && $method === $known[1] ) {
+				return $rank;
+			}
+		}
+		$hub  = 0 === stripos( $class, 'YangSheep\\PluginHubClient\\Admin\\' );
+		$core = 0 === stripos( $class, 'YangSheep\\Ecommerce\\Admin\\' );
+		if ( ! $hub && ! $core ) {
+			return null;
+		}
+		$core_rename = $core && 'rename_toolbox_menu' === $method;
+		if ( ! $core_rename && ! in_array( 'ys-toolbox', ( new \ReflectionClass( $class ) )->getConstants(), true ) ) {
+			return null;
+		}
+		if ( ! method_exists( $class, $method ) || ( new \ReflectionMethod( $class, $method ) )->getNumberOfRequiredParameters() > 0 ) {
+			return -1;
+		}
+		if ( $core_rename ) {
+			return 4;
+		}
+		return [ 'normalize' => 0, 'normalize_label' => 1, 'apply' => 3 ][ $method ] ?? -1;
 	}
 
 	/**
