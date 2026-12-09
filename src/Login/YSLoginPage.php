@@ -14,7 +14,6 @@
  *   - 忘記密碼、註冊、設定新密碼等畫面沿用同一套配色。
  *   - WordPress 的語言切換預設不顯示（login_display_language_dropdown），白牌設定可以打開。
  *   - 登入網址被其他外掛改掉（例如 WPS Hide Login）時照樣套用：它們在新網址載入的還是 wp-login.php。
- *   - v1.11.4：「保持登入」的說明（WordPress 7.1 起，login_remember_me_help_text）補一句主機閒置登出的提醒。
  *
  * 總開關 ys_admin_menu_login_enabled（預設關）。沒開時不載入任何東西，登入頁維持 WordPress 預設。
  *
@@ -91,8 +90,6 @@ final class YSLoginPage {
 		add_filter( 'login_display_language_dropdown', [ self::class, 'language_dropdown' ] );
 		// 在 wp_print_footer_scripts（priority 20）之前輸出頁尾。
 		add_action( 'login_footer', [ self::class, 'render_footer' ], 5 );
-		// v1.11.4：「保持登入」的說明補一句閒置登出的提醒（WordPress 7.1 起才有這個 filter，舊版不會呼叫）。
-		add_filter( 'login_remember_me_help_text', [ self::class, 'remember_me_help_text' ] );
 	}
 
 	/* ─────────────────────────── 設定讀取 ─────────────────────────── */
@@ -407,27 +404,6 @@ final class YSLoginPage {
 	 */
 	public static function language_dropdown( $display ) {
 		return self::show_language_switcher() ? (bool) $display : false;
-	}
-
-	/**
-	 * login_remember_me_help_text（WordPress 7.1 起）：「保持登入」旁邊說明鈕的文字，最後補一句。
-	 *
-	 * 勾選只會延長登入的有效期限；主機若另外設了閒置登出（頁面開著、閒置一段時間後結束登入），勾了也一樣會被登出，
-	 * 這裡先講清楚。只改說明文字，不改登入行為。
-	 * 其他外掛把說明改成空字串（WordPress 會拿掉說明鈕）時維持空字串。WordPress 以 esc_html 輸出，這裡回純文字。
-	 *
-	 * @param mixed $text 核心或其他外掛的說明文字。
-	 * @return mixed
-	 */
-	public static function remember_me_help_text( $text ) {
-		if ( ! is_string( $text ) || '' === trim( $text ) ) {
-			return $text;
-		}
-		$text = rtrim( $text );
-		$note = __( '若主機啟用了閒置登出，就算勾選這個選項，開著的頁面閒置一段時間後仍會自動登出。', 'ys-admin-menu' );
-		// 前一句以全形標點結尾（中文）時直接接上，其他語言空一格。
-		$glue = 1 === preg_match( '/[\x{3000}-\x{303F}\x{FF00}-\x{FFEF}]$/u', $text ) ? '' : ' ';
-		return $text . $glue . $note;
 	}
 
 	/**

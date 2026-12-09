@@ -1545,7 +1545,7 @@ final class YSMenuMovesMigrator {
 	 * @param array<int,mixed>                                                                  $items
 	 * @param array<int,mixed>                                                                  $native
 	 * @param array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null $carry   parent_access()
-	 * @param int                                                                               $dropped 超過一列上限、改成一條擋全部帳號限制的條數（加上去）。
+	 * @param int                                                                               $dropped 超過上限的條數（加上去）。
 	 */
 	private static function carry_access( array &$items, array $native, string $slug, ?array $carry, int &$dropped = 0 ): bool {
 		if ( null === $carry ) {
@@ -1752,12 +1752,12 @@ final class YSMenuMovesMigrator {
 	/**
 	 * v1.12.0：同一頁的幾列併成 $row 一列時（merge_rows()、convert_top()），被併掉的列的 access 與 access_also 不丟：
 	 * $row 沒有自己的 access 時取第一個有的；其他列自己的 access 改放進 access_also（也要過；來源記 moves）；各列的 access_also
-	 * 照加（重複的只留一條，加滿 ACCESS_ALSO_MAX 條就停；沒加的條數加到 $dropped，呼叫端在遷移紀錄記一筆 also_overflow）。
+	 * 照加（重複的只留一條，超過 ACCESS_ALSO_MAX 條的那幾條改成一條擋全部帳號的限制；超過上限的條數加到 $dropped，呼叫端在遷移紀錄記一筆 also_overflow）。
 	 * 只會更嚴：同一頁的規則本來就照鍵一起生效。
 	 *
 	 * @param array<string,mixed>            $row
 	 * @param array<int,array<string,mixed>> $others  被併掉的列。
-	 * @param int                            $dropped 超過一列上限、改成一條擋全部帳號限制的條數（加上去）。
+	 * @param int                            $dropped 超過上限的條數（加上去）。
 	 * @return array<string,mixed>
 	 */
 	private static function keep_rules_of( array $row, array $others, int &$dropped = 0 ): array {
@@ -1978,7 +1978,7 @@ final class YSMenuMovesMigrator {
 	 * @param array<string,mixed> $base
 	 * @param array<string,mixed> $other
 	 * @param bool                $other_first $other 在清單裡排在 $base 前面。
-	 * @param int                 $dropped     移轉來的限制超過一列上限、改成一條擋全部帳號限制的條數（keep_rules_of()，加上去）。
+	 * @param int                 $dropped     超過上限的條數（keep_rules_of()，加上去）。
 	 * @return array<string,mixed>
 	 */
 	private static function merge_rows( array $base, array $other, bool $other_first, int &$dropped = 0 ): array {

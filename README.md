@@ -106,7 +106,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - 本外掛停用期間 YS CART 已經升到 V3、自己搬過一次選單設定的站：啟用本外掛時，只要本外掛自己還沒搬過這一批，帳號設定（使用者覆寫、舊版只允許受保護選單的帳號清單）照 YS CART 現在那份帶過來；選單每一列的設定（順序、名稱、顏色、上層與層級、移到主選單、複製到主選單、隱藏與角色等規則，連同哪些列存在）改用 YS CART 搬家前存下的那份（`ys_ec_menu_config_pre_moves_b1`，只讀），照本外掛的規則重新搬一次再同步回去。升級 V3 之後在 YS CART 改的選單設定（包括 V3 的「全部隱藏」等新規則）不會帶過來；換掉之前 YS CART 原本那份會原樣另存，查看：`wp option get ys_admin_menu_core_copy_pre_activation`。本外掛已經搬過、或讀不到 YS CART 的搬家標記與備份時照 1.4.0 沿用 YS CART 那份；裡面有 V3 的新可見規則（全部隱藏、隱藏指定角色、僅限操作本人）時，本外掛看不懂這些規則，後台會提醒一次並列出選單。
 - 多站網路「網路啟用」時，只有主站走上面這段啟用時的處理，其他站照各自留著的本外掛設定遷移。
 - V3 上把「商店設定」底下的分頁連結移到主選單時，「使用者覆寫」的可見清單仍把它列在商店設定底下，勾了沒作用：它跟著「商店設定」判斷。
-- WP-CLI（只讀）：`wp ys-admin-menu moves status` 看遷移狀態、`wp ys-admin-menu moves dry-run` 預覽會改哪些設定列。v1.12.0 起 `moves status` 另列最近一次合併匯入，以及搬家時沒帶過去的限制（見下面「已知限制與降版（v1.12.0）」）。
+- WP-CLI（只讀）：`wp ys-admin-menu moves status` 看遷移狀態、`wp ys-admin-menu moves dry-run` 預覽會改哪些設定列。v1.12.0 起 `moves status` 另列最近一次合併匯入，以及搬家時超過上限而改成擋全部帳號的限制（見下面「已知限制與降版（v1.12.0）」）。
 - WP-CLI 合併匯入（v1.12.0，跟 `merge_import()` 同一套，只作用在目前這個站）：`wp ys-admin-menu import merge <檔>` 併入 JSON 檔裡的規則（`--dry-run`、`--expect-sha256=`、`--source=`、`--remove-fields=visibility`、`--format=table|json`；檔案是本機路徑、最大 5 MB，`php://` 這類 `scheme://` 寫法不收）；`import sha256` 看設定原值的 sha256；`import backups` 列出寫入前的備份（最近 3 份）；`import restore <n> --yes` 還原成第 n 份（會放寬，要加 `--yes`；只有 WP-CLI 能還原；備份的內容跟記下的 sha256 對不上時不還原；跟現在的設定一樣時什麼都不寫；還原前先把現在的設定備份一份，紀錄記一筆 `import_restore`）。
 - 搭配舊版 YS CART 或沒有 YS CART 時不會做任何事，側欄與直接開網址都跟 1.4.0 一樣。
 
