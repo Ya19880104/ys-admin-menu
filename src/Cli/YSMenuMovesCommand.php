@@ -27,8 +27,8 @@ final class YSMenuMovesCommand {
 	/**
 	 * 顯示 YS CART 有沒有提供搬家對照、遷移標記、鎖、備份與後台提醒的狀態。
 	 * 有過靜默的遷移（其他外掛要求不出提醒）時，另列最近一次那一輪的明細：每一種調整幾筆。
-	 * 搬家時（併列、拆頂層或把上層的限制帶給子選單）有頁面因為一列的移轉來的限制已滿 5 條、多的沒帶過去時，
-	 * 另列「搬家時沒帶過去的限制」：遷移紀錄留著的最近 10 輪裡的每一筆（頁面、日期、少帶幾條），不管那一輪有沒有出後台提醒。
+	 * 搬家時（併列、拆頂層或把上層的限制帶給子選單）有頁面的移轉來的限制超過一列 5 條、放不下的改成一條擋全部帳號的限制時，
+	 * 另列「搬家時沒帶過去的限制」：遷移紀錄留著的最近 10 輪裡的每一筆（頁面、日期、超過上限幾條），不管那一輪有沒有出後台提醒。
 	 *
 	 * ## EXAMPLES
 	 *
@@ -101,14 +101,14 @@ final class YSMenuMovesCommand {
 			foreach ( (array) ( $run['entries'] ?? [] ) as $e ) {
 				if ( is_array( $e ) && 'also_overflow' === ( $e['type'] ?? null ) ) {
 					$overflow[] = self::clean( is_string( $e['slug'] ?? null ) ? $e['slug'] : '?' )
-						. '（' . gmdate( 'Y-m-d', (int) ( $run['at'] ?? 0 ) ) . '，少 ' . (int) ( $e['dropped'] ?? 0 ) . ' 條）';
+						. '（' . gmdate( 'Y-m-d', (int) ( $run['at'] ?? 0 ) ) . '，超過上限 ' . (int) ( $e['dropped'] ?? 0 ) . ' 條）';
 				}
 			}
 		}
 		if ( [] !== $overflow ) {
 			$rows[] = [
 				'項目' => '搬家時沒帶過去的限制',
-				'值'   => count( $overflow ) . ' 筆：' . implode( '、', $overflow ) . '。這些頁面可能比搬家前寬，請到「選單與權限」確認誰看得到',
+				'值'   => count( $overflow ) . ' 筆：' . implode( '、', $overflow ) . '。放不下的那幾條已改成一條擋全部帳號的限制，可能比搬家前嚴，請到「選單與權限」逐條檢查那一頁的移轉來的限制',
 			];
 		}
 		// v1.12.0：合併匯入（import_merge、import_restore）跟啟用的事件記在同一份清單，分開列。
