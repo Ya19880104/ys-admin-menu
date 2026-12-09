@@ -1035,7 +1035,7 @@ final class YSMenuMovesMigrator {
 							$items[ $i ]  = $gone;
 							$log[]        = [ 'type' => 'merge', 'slug' => $slug, 'to' => $to ];
 							if ( $dropped_also > 0 ) {
-								// v1.12.0：一列的移轉來的限制已滿 ACCESS_ALSO_MAX 條，多的沒帶過去。
+								// v1.12.0：一列的移轉來的限制已滿 ACCESS_ALSO_MAX 條，超額的改成一條擋全部帳號的限制。
 								$log[] = [ 'type' => 'also_overflow', 'slug' => $slug, 'to' => $to, 'dropped' => $dropped_also ];
 							}
 						} else {
@@ -1545,7 +1545,7 @@ final class YSMenuMovesMigrator {
 	 * @param array<int,mixed>                                                                  $items
 	 * @param array<int,mixed>                                                                  $native
 	 * @param array{access:array<string,mixed>|null,also:array<int,array<string,mixed>>}|null $carry   parent_access()
-	 * @param int                                                                               $dropped 一列已滿、沒帶過去的條數（加上去）。
+	 * @param int                                                                               $dropped 超過一列上限、改成一條擋全部帳號限制的條數（加上去）。
 	 */
 	private static function carry_access( array &$items, array $native, string $slug, ?array $carry, int &$dropped = 0 ): bool {
 		if ( null === $carry ) {
@@ -1757,7 +1757,7 @@ final class YSMenuMovesMigrator {
 	 *
 	 * @param array<string,mixed>            $row
 	 * @param array<int,array<string,mixed>> $others  被併掉的列。
-	 * @param int                            $dropped 一列已滿、沒帶過去的條數（加上去）。
+	 * @param int                            $dropped 超過一列上限、改成一條擋全部帳號限制的條數（加上去）。
 	 * @return array<string,mixed>
 	 */
 	private static function keep_rules_of( array $row, array $others, int &$dropped = 0 ): array {
@@ -1978,7 +1978,7 @@ final class YSMenuMovesMigrator {
 	 * @param array<string,mixed> $base
 	 * @param array<string,mixed> $other
 	 * @param bool                $other_first $other 在清單裡排在 $base 前面。
-	 * @param int                 $dropped     移轉來的限制一列已滿、沒帶過去的條數（keep_rules_of()，加上去）。
+	 * @param int                 $dropped     移轉來的限制超過一列上限、改成一條擋全部帳號限制的條數（keep_rules_of()，加上去）。
 	 * @return array<string,mixed>
 	 */
 	private static function merge_rows( array $base, array $other, bool $other_first, int &$dropped = 0 ): array {
@@ -2093,7 +2093,7 @@ final class YSMenuMovesMigrator {
 		$row['promote_to_top'] = $promote;
 		[ $row ]               = self::apply_merged( $row, $merged );
 		$row['self_only_uid']  = $rules['last'];
-		// v1.12.0：併掉的列的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）；一列已滿、沒帶過去的記一筆。
+		// v1.12.0：併掉的列的 access 與移轉來的限制（access_also）也帶過來（keep_rules_of()）；超過一列上限的改成一條擋全部帳號的限制，並記一筆。
 		$dropped_also = 0;
 		$row          = self::keep_rules_of( $row, array_map( static fn( $i ) => $items[ $i ], array_values( array_diff( $all, [ $base ] ) ) ), $dropped_also );
 		if ( $dropped_also > 0 ) {

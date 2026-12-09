@@ -28,7 +28,7 @@ final class YSMenuMovesCommand {
 	 * 顯示 YS CART 有沒有提供搬家對照、遷移標記、鎖、備份與後台提醒的狀態。
 	 * 有過靜默的遷移（其他外掛要求不出提醒）時，另列最近一次那一輪的明細：每一種調整幾筆。
 	 * 搬家時（併列、拆頂層或把上層的限制帶給子選單）有頁面的移轉來的限制超過一列 5 條、放不下的改成一條擋全部帳號的限制時，
-	 * 另列「搬家時沒帶過去的限制」：遷移紀錄留著的最近 10 輪裡的每一筆（頁面、日期、超過上限幾條），不管那一輪有沒有出後台提醒。
+	 * 另列「搬家時超過上限而改成擋全部帳號的限制」：遷移紀錄留著的最近 10 輪裡的每一筆（頁面、日期、超過上限幾條），不管那一輪有沒有出後台提醒。
 	 *
 	 * ## EXAMPLES
 	 *
@@ -95,7 +95,7 @@ final class YSMenuMovesCommand {
 			];
 		}
 		// v1.12.0：搬家時一列的移轉來的限制已滿、超過容量（also_overflow）的頁面。舊紀錄可能來自尚未從嚴封鎖的版本。不管那一輪有沒有出後台提醒都列
-		// （遷移紀錄只留最近 MAX_RUNS 輪；從每一輪的 entries 算，不另外記）。後面再有沒丟東西的一輪，前一輪沒帶過去的照樣列著。
+		// （遷移紀錄只留最近 MAX_RUNS 輪；從每一輪的 entries 算，不另外記）。後面再有未超額的一輪，前一輪超額而改成擋全部帳號的紀錄照樣列著。
 		$overflow = [];
 		foreach ( $log['runs'] as $run ) {
 			foreach ( (array) ( $run['entries'] ?? [] ) as $e ) {
@@ -107,7 +107,7 @@ final class YSMenuMovesCommand {
 		}
 		if ( [] !== $overflow ) {
 			$rows[] = [
-				'項目' => '搬家時沒帶過去的限制',
+				'項目' => '搬家時超過上限而改成擋全部帳號的限制',
 				'值'   => count( $overflow ) . ' 筆：' . implode( '、', $overflow ) . '。放不下的那幾條已改成一條擋全部帳號的限制，可能比搬家前嚴，請到「選單與權限」逐條檢查那一頁的移轉來的限制',
 			];
 		}
@@ -370,7 +370,7 @@ final class YSMenuMovesCommand {
 			'rules_row'          => '新增只帶規則的列',
 			'convert'            => '頂層改成子選單',
 			'merge_self'         => '併入同 slug 的子選單列',
-			'also_overflow'      => '一列的移轉來的限制已滿 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，請核對該頁規則',
+			'also_overflow'      => '一列的移轉來的限制已滿 ' . YSMenuRouter::ACCESS_ALSO_MAX . ' 條，放不下的已改成一條擋全部帳號的限制，請到「選單與權限」逐條檢查',
 			'drop_group_title'   => '群組名稱不帶過去',
 			'copy'               => '複製項換來源上層',
 			'copy_duplicate'     => '重複的複製項拿掉',
