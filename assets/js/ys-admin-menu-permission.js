@@ -15,6 +15,10 @@
  * v1.3.0（YS Admin Menu）：子選單「移到主選單」「複製到主選單」按鈕、複製區（按鈕或拖進來）、
  *   主選單分頁的複製項（圖示、刪除）；儲存時多送 top_copies（只動頁面上列出的複製項）。
  *
+ * v1.12.2（YS Admin Menu）：「儲存設定」在分頁最下面的固定儲存列；儲存列的「有尚未儲存的變更」跟離開頁面的提醒同一個狀態
+ *   （使用者覆寫、外掛使用權限分頁也算）；匯出、匯入的進度寫在那兩個按鈕旁邊。送出的內容不變。
+ *   「誰看得到」面板的「加帳號」搜尋框只打字不算修改（選了帳號才算）；匯入成功、重新載入前清掉未存狀態（確認時先講明會捨棄）。
+ *
  * Dependencies：sortablejs（CDN 或 enqueue local）+ wp-color-picker（jQuery + WP API）
  *
  * @package YangSheep\Ecommerce
@@ -35,6 +39,8 @@
     // ─────────────────────────────────────────────
     var rowsTbody = document.getElementById( 'ys-ec-permission-rows' );
     var userList  = document.getElementById( 'ys-ec-user-overrides-list' );
+    // v1.12.2：「外掛使用權限」分頁（YSAccessAdmin 的表單，admin-post 送出）。
+    var accessForm = document.querySelector( 'form.ys-am-access__form' );
 
     /**
      * v2.39.0：保留 v2.38.2 baseline test 的 bootstrap() 名稱（避免破壞 regression）
@@ -45,6 +51,8 @@
             bootMainTable( rowsTbody );
         } else if ( userList ) {
             bootUserOverrides( userList );
+        } else if ( accessForm ) {
+            bootAccessForm( accessForm );
         }
     }
 
@@ -53,10 +61,31 @@
     // ═════════════════════════════════════════════
     // v1.3.2：有沒有未儲存的變更（離開頁面時提醒）。
     // v1.11.0：每一次修改也記進 saveState（YSAdminMenuSaveState，bootMainTable 建）：存檔回應回來時，送出之後又改過的照樣算沒存。
+    // v1.12.2：同一個狀態也顯示在儲存列（「有尚未儲存的變更」，#ys-ec-unsaved-note）。
     var isDirty = false;
     var saveState = null;
-    function markDirty() { isDirty = true; if ( saveState ) { saveState.touch(); } }
-    function markClean() { isDirty = false; }
+    function syncUnsavedNote() {
+        var note = document.getElementById( 'ys-ec-unsaved-note' );
+        if ( ! note ) {
+            return;
+        }
+        if ( isDirty ) {
+            note.removeAttribute( 'hidden' );
+        } else {
+            note.setAttribute( 'hidden', '' );
+        }
+    }
+    function markDirty() { isDirty = true; if ( saveState ) { saveState.touch(); } syncUnsavedNote(); }
+    function markClean() { isDirty = false; syncUnsavedNote(); }
+    // v1.12.2：表格裡的輸入、勾選都算修改，只有「誰看得到」面板的「加帳號」搜尋框例外：打字只是找帳號，
+    // 真的選了帳號時（帳號搜尋那一段）另外呼叫 markDirty()。
+    function markDirtyFromField( e ) {
+        var t = e && e.target;
+        if ( t && t.classList && t.classList.contains( 'ys-ec-access-user-search' ) ) {
+            return;
+        }
+        markDirty();
+    }
     window.addEventListener( 'beforeunload', function ( e ) {
         if ( ! isDirty ) {
             return undefined;
@@ -117,8 +146,8 @@
                 }
             } );
             if ( unlistedTable ) {
-                unlistedTable.addEventListener( 'input', markDirty );
-                unlistedTable.addEventListener( 'change', markDirty );
+                unlistedTable.addEventListener( 'input', markDirtyFromField );
+                unlistedTable.addEventListener( 'change', markDirtyFromField );
             }
         }
         // v1.12.0：「新增一個不在側欄上的頁面規則」（「全部選單」分頁）：寫法對、表上與這一區都還沒有，才在這一區最後加一列。
@@ -273,9 +302,9 @@
             }
         } );
 
-        // 任何輸入／勾選都算有未儲存變更。
-        table.addEventListener( 'input', markDirty );
-        table.addEventListener( 'change', markDirty );
+        // 任何輸入／勾選都算有未儲存變更（「加帳號」搜尋框除外，見 markDirtyFromField）。
+        table.addEventListener( 'input', markDirtyFromField );
+        table.addEventListener( 'change', markDirtyFromField );
         [ 'ys-ec-new-items-visibility', 'ys-ec-rename-page-titles' ].forEach( function ( id ) {
             var control = document.getElementById( id );
             if ( control ) { control.addEventListener( 'change', markDirty ); }
@@ -354,18 +383,19 @@
             } );
         }
 
-        // 匯出 / 匯入設定。
+        // 匯出 / 匯入設定。v1.12.2：進度寫在匯出、匯入按鈕旁邊（#ys-ec-file-status），不寫在儲存列。
         var exportBtn = document.getElementById( 'ys-ec-export-config' );
         var importBtn = document.getElementById( 'ys-ec-import-config' );
         var importFile = document.getElementById( 'ys-ec-import-file' );
+        var fileStatus = document.getElementById( 'ys-ec-file-status' ) || saveStatus;
         if ( exportBtn ) {
-            exportBtn.addEventListener( 'click', function () { exportConfig( saveStatus ); } );
+            exportBtn.addEventListener( 'click', function () { exportConfig( fileStatus ); } );
         }
         if ( importBtn && importFile ) {
             importBtn.addEventListener( 'click', function () { importFile.value = ''; importFile.click(); } );
             importFile.addEventListener( 'change', function () {
                 var file = importFile.files && importFile.files[ 0 ];
-                if ( file ) { importConfig( file, saveStatus ); }
+                if ( file ) { importConfig( file, fileStatus ); }
             } );
         }
     }
@@ -975,7 +1005,9 @@
                 setStatus( statusEl, '匯入失敗：這不是本外掛的設定匯出檔', '#dc2626' );
                 return;
             }
-            if ( ! window.confirm( '匯入將以此檔案的內容「覆蓋」目前全部的選單、權限與樣式設定，確定要繼續嗎？\n（建議先按「匯出設定」備份目前設定）' ) ) {
+            // v1.12.2：有還沒存的修改時先講明：匯入成功後重新載入，那些修改不會保留。
+            var discardNote = isDirty ? '\n目前有尚未儲存的變更：未存的修改會一併捨棄。' : '';
+            if ( ! window.confirm( '匯入將以此檔案的內容「覆蓋」目前全部的選單、權限與樣式設定，確定要繼續嗎？\n（建議先按「匯出設定」備份目前設定）' + discardNote ) ) {
                 return;
             }
             setStatus( statusEl, '匯入中…', '#6b7280' );
@@ -992,6 +1024,9 @@
                 .then( function ( r ) { return r.json().then( function ( d ) { return { ok: r.ok, data: d }; } ); } )
                 .then( function ( res ) {
                     if ( res.ok && res.data && res.data.success ) {
+                        // v1.12.2：伺服器已經寫入、接著重新載入：畫面上還沒存的修改已經捨棄（確認時講過），重新載入時不再跳離開提醒；
+                        // 也免得按「留下」後再按「儲存設定」，用匯入前的表格蓋掉剛匯入的設定。
+                        markClean();
                         // v1.7.0：設定裡指到這個站上沒有的帳號時，先提示再重新載入。
                         if ( Array.isArray( res.data.warnings ) && res.data.warnings.length ) {
                             window.alert( '已匯入，但請注意：\n' + res.data.warnings.join( '\n' ) );
@@ -2236,6 +2271,10 @@
         if ( ! template || ! searchInput || ! resultsBox ) {
             return;
         }
+        // v1.12.2：每一次修改記進 saveState（跟主表同一個工具）：回應回來時，送出之後又改過的照樣算沒存。
+        if ( window.YSAdminMenuSaveState ) {
+            saveState = window.YSAdminMenuSaveState.create( {} );
+        }
 
         // ─── User search autocomplete (debounced) ───
         var searchTimer = null;
@@ -2350,6 +2389,7 @@
             var card = temp.firstElementChild;
             if ( card ) {
                 list.appendChild( card );
+                markDirty(); // v1.12.2
             }
         }
 
@@ -2360,11 +2400,14 @@
                 var card = rm.closest( '.ys-ec-user-override-card' );
                 if ( card && window.confirm( '確定移除此使用者覆寫？\n（儲存後該使用者將回到預設權限）' ) ) {
                     card.parentNode.removeChild( card );
+                    markDirty(); // v1.12.2
                 }
                 return;
             }
         } );
 
+        // v1.12.2：卡片裡任何勾選都算有未儲存的變更（儲存列顯示提示、離開頁面提醒）。
+        list.addEventListener( 'change', markDirty );
         list.addEventListener( 'change', function ( e ) {
             // 即時更新 picked-count
             var cb = e.target;
@@ -2406,11 +2449,18 @@
                 } );
 
                 var payload = { user_overrides: { items: items } };
+                var sent = saveState ? saveState.begin( {} ) : null; // v1.12.2
 
                 postMenuConfig( payload )
                     .then( function ( ok ) {
+                        var clean = saveState ? saveState.done( sent, ok ) : ok;
                         if ( ok ) {
-                            setStatus( saveStatus, '已儲存 ✓', '#16a34a', 3000 );
+                            if ( clean ) {
+                                markClean();
+                                setStatus( saveStatus, '已儲存 ✓', '#16a34a', 3000 );
+                            } else {
+                                setStatus( saveStatus, '已儲存；送出之後又有修改還沒存，請再按一次「儲存設定」', '#b45309' );
+                            }
                         }
                     } )
                     .finally( function () {
@@ -2418,6 +2468,18 @@
                     } );
             } );
         }
+    }
+
+    // ═════════════════════════════════════════════
+    // CONTROLLER C：「外掛使用權限」分頁（v1.12.2）
+    // 表單照舊用 admin-post 送出；這裡只管未儲存提示：改過就顯示、送出（就是儲存）時清掉，離開頁面的提醒沿用上面同一個。
+    // ═════════════════════════════════════════════
+    function bootAccessForm( form ) {
+        form.addEventListener( 'change', markDirty );
+        form.addEventListener( 'input', markDirty );
+        form.addEventListener( 'submit', function () {
+            markClean();
+        } );
     }
 
     // ═════════════════════════════════════════════

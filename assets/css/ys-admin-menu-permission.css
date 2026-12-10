@@ -141,13 +141,30 @@
     padding: 0 4px;
     letter-spacing: 2px;
 }
-.ys-ec-permission-admin .ys-ec-toolbar-spacer {
-    display: inline-block;
-    width: 1px;
-    height: 20px;
-    margin: 0 8px;
-    vertical-align: middle;
-    background: #e5e7eb;
+/* v1.12.2：工具列分兩組——左邊編輯動作（新增），右邊檔案操作（匯出、匯入）；「儲存設定」改到分頁最下面的固定儲存列 */
+.ys-ec-permission-admin .ys-ec-edit-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin: 12px 0;
+}
+.ys-ec-permission-admin .ys-ec-edit-actions,
+.ys-ec-permission-admin .ys-ec-file-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+/* 用邏輯方向：右到左的語言時推到另一側 */
+.ys-ec-permission-admin .ys-ec-file-actions {
+    margin-inline-start: auto;
+}
+.ys-ec-permission-admin #ys-ec-file-status {
+    color: var(--ysca-muted, #5f6773);
+    font-size: 13px;
 }
 
 /* v1.2.1：提升區（拖子選單到此 → 升頂層） */
@@ -354,11 +371,14 @@
     width: 80px;
 }
 
+/* v1.12.2：儲存狀態與未儲存提示都在儲存列裡（間距由儲存列的 gap 管） */
 .ys-ec-permission-admin #ys-ec-save-status {
     color: #6b7280;
     font-size: 13px;
-    margin-left: 12px;
-    vertical-align: middle;
+}
+.ys-ec-permission-admin .ys-ec-unsaved-note {
+    color: var(--ysca-muted, #5f6773);
+    font-size: 13px;
 }
 
 /* Delete button — 緊湊 */

@@ -393,7 +393,7 @@ class YSPermissionAdmin {
 
 					<p class="ys-ec-toolbar-hint description">
 						<span class="dashicons dashicons-move ysca-icon-align-middle"></span>
-						可拖拉每列最左側的 <code>⋮⋮</code> 圖示調整順序，或直接修改「順序」數字；調整後記得按「儲存設定」。
+						可拖拉每列最左側的 <code>⋮⋮</code> 圖示調整順序，或直接修改「順序」數字。
 					</p>
 
 					<?php if ( $self_mismatch > 0 ) : ?>
@@ -428,37 +428,38 @@ class YSPermissionAdmin {
 						<span class="description">照「已儲存」的設定算出這個帳號的側欄與直接網址，不會切換身分。</span>
 					</div>
 
-					<p>
-						<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-add-separator">
-							<span class="dashicons dashicons-plus ysca-icon-align-middle"></span>
-							新增空白標題（分隔列）
-						</button>
-						<?php if ( 'wp_native' === $tab ) : ?>
-							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-add-custom-link">
-								<span class="dashicons dashicons-admin-links ysca-icon-align-middle"></span>
-								新增自訂連結
+					<?php // v1.12.2：工具列只放編輯動作（左）與匯出、匯入（右，檔案操作另成一組、進度寫在旁邊）；儲存在分頁最下面的固定儲存列（savebar_html()）。 ?>
+					<div class="ys-ec-edit-toolbar">
+						<div class="ys-ec-edit-actions">
+							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-add-separator">
+								<span class="dashicons dashicons-plus ysca-icon-align-middle"></span>
+								新增空白標題（分隔列）
 							</button>
-						<?php else : ?>
-							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-add-subhead" title="新增一列子選單標題，拖到某個選單的子選單之間">
-								<span class="dashicons dashicons-editor-textcolor ysca-icon-align-middle"></span>
-								新增子選單標題
+							<?php if ( 'wp_native' === $tab ) : ?>
+								<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-add-custom-link">
+									<span class="dashicons dashicons-admin-links ysca-icon-align-middle"></span>
+									新增自訂連結
+								</button>
+							<?php else : ?>
+								<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-add-subhead" title="新增一列子選單標題，拖到某個選單的子選單之間">
+									<span class="dashicons dashicons-editor-textcolor ysca-icon-align-middle"></span>
+									新增子選單標題
+								</button>
+							<?php endif; ?>
+						</div>
+						<div class="ys-ec-file-actions">
+							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-export-config" title="把目前全部選單／權限／樣式設定匯出成 JSON 檔備份">
+								<span class="dashicons dashicons-download ysca-icon-align-middle"></span>
+								匯出設定
 							</button>
-						<?php endif; ?>
-						<button type="button" class="ysca-btn ysca-btn--primary ysca-btn--sm" id="ys-ec-save-permissions">
-							儲存設定
-						</button>
-						<span class="ys-ec-toolbar-spacer"></span>
-						<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-export-config" title="把目前全部選單／權限／樣式設定匯出成 JSON 檔備份">
-							<span class="dashicons dashicons-download ysca-icon-align-middle"></span>
-							匯出設定
-						</button>
-						<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-import-config" title="從先前匯出的 JSON 檔還原全部設定（會覆蓋目前設定）">
-							<span class="dashicons dashicons-upload ysca-icon-align-middle"></span>
-							匯入設定
-						</button>
-						<input type="file" id="ys-ec-import-file" accept="application/json,.json" style="display:none">
-						<span id="ys-ec-save-status" aria-live="polite"></span>
-					</p>
+							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-import-config" title="從先前匯出的 JSON 檔還原全部設定（會覆蓋目前設定）">
+								<span class="dashicons dashicons-upload ysca-icon-align-middle"></span>
+								匯入設定
+							</button>
+							<input type="file" id="ys-ec-import-file" accept="application/json,.json" style="display:none">
+							<span id="ys-ec-file-status" aria-live="polite"></span>
+						</div>
+					</div>
 
 					<div class="ysca-table-wrap ysca-table-scroll">
 					<table class="ys-ec-permission-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>">
@@ -521,9 +522,24 @@ class YSPermissionAdmin {
 					$omitted
 				);
 			}
+			echo self::savebar_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串
 			?>
 		</div>
 		<?php
+	}
+
+	/**
+	 * v1.12.2：分頁最下面的儲存列（YS 後台中央樣式的 .ys-admin-savebar：固定在畫面底部，跟白牌設定、後台精簡等頁同一個元件）。
+	 * 主選單、全部選單、使用者覆寫三個分頁共用；原本「儲存設定」夾在表格上方的工具列裡，表格很長時要捲回上面才存得到。
+	 * 「有尚未儲存的變更」由 permission JS 依 isDirty 切換 hidden（跟離開頁面的提醒同一個狀態；role="status" 讓螢幕報讀器知道它出現）。
+	 * 按鈕與狀態的 id 不變，存檔流程不變。
+	 */
+	private static function savebar_html(): string {
+		return '<div class="ys-admin-savebar">'
+			. '<button type="button" class="ysca-btn ysca-btn--primary" id="ys-ec-save-permissions">儲存設定</button>'
+			. '<span class="ys-ec-unsaved-note" id="ys-ec-unsaved-note" role="status" hidden>有尚未儲存的變更</span>'
+			. '<span id="ys-ec-save-status" aria-live="polite"></span>'
+			. '</div>';
 	}
 
 	/**
@@ -553,7 +569,7 @@ class YSPermissionAdmin {
 		<section class="ysca-card ys-ec-unlisted" id="ys-ec-unlisted" data-tab="<?php echo esc_attr( $tab ); ?>">
 			<div class="ysca-card__head"><div>
 				<h3 class="ysca-card__title"><?php echo esc_html( '不在側欄上的頁面規則（' . count( $entries ) . '）' ); ?></h3>
-				<p class="ysca-card__sub"><?php echo esc_html( '這些規則對應的頁面不在上面的表格裡（不是選單的頁面、停用中外掛的頁面、只有其他角色或帳號看得到的選單、外掛在畫面輸出前從側欄拿掉的頁，或沒有上層選單的頁），規則照樣生效，直接開網址也照樣擋。可以在這裡改「誰看得到」與「隱藏」，或按 × 移除，改完按上方的「儲存設定」。「僅限本人」綁給別的帳號的只能看；綁定的帳號已不存在的只能移除。' . $more ); ?></p>
+				<p class="ysca-card__sub"><?php echo esc_html( '這些規則對應的頁面不在上面的表格裡（不是選單的頁面、停用中外掛的頁面、只有其他角色或帳號看得到的選單、外掛在畫面輸出前從側欄拿掉的頁，或沒有上層選單的頁），規則照樣生效，直接開網址也照樣擋。可以在這裡改「誰看得到」與「隱藏」，或按 × 移除，改完按「儲存設定」。「僅限本人」綁給別的帳號的只能看；綁定的帳號已不存在的只能移除。' . $more ); ?></p>
 			</div></div>
 			<div class="ysca-table-wrap ysca-table-scroll">
 			<table class="ys-ec-permission-table ys-ec-unlisted-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>">
@@ -594,7 +610,7 @@ class YSPermissionAdmin {
 							<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-unlisted-add">新增</button>
 							<span id="ys-ec-unlisted-add-status" aria-live="polite"></span>
 						</div>
-						<p class="ysca-field__hint">外掛的頁面填網址上 admin.php?page= 後面那一段（例如 ys-ec-settings-payment），也可以直接貼上那一頁的網址；WordPress 自己的頁面填 wp-admin 底下的檔名，例如 options.php、edit.php?post_type=product、edit-tags.php?taxonomy=product_cat。加上之後在那一列設定「誰看得到」或「隱藏」，再按上方的「儲存設定」；兩個都沒設定的不會存。這些頁面不在側欄上，規則管的是直接開網址。</p>
+						<p class="ysca-field__hint">外掛的頁面填網址上 admin.php?page= 後面那一段（例如 ys-ec-settings-payment），也可以直接貼上那一頁的網址；WordPress 自己的頁面填 wp-admin 底下的檔名，例如 options.php、edit.php?post_type=product、edit-tags.php?taxonomy=product_cat。加上之後在那一列設定「誰看得到」或「隱藏」，再按「儲存設定」；兩個都沒設定的不會存。這些頁面不在側欄上，規則管的是直接開網址。</p>
 					</div>
 				</div>
 			<?php endif; ?>
@@ -1680,7 +1696,7 @@ class YSPermissionAdmin {
 	 * 渲染 user_overrides tab（v2.39.0 完整重做）
 	 *
 	 * 取代 v2.37.1 的 render_legacy_user_overrides() — 改成：
-	 *   1. 上方 toolbar：search input + 「+ 新增使用者覆寫」 button + 「儲存」 button
+	 *   1. 上方 toolbar：search input（v1.12.2：「儲存設定」移到分頁最下面的固定儲存列，savebar_html()）
 	 *   2. 主清單：每個 user 一張 card（user_login + email + 「移除」 button）
 	 *   3. card 內：「完全隱藏 YS CART」checkbox + details（展開可見 slug 多選 grid）
 	 *   4. JS：debounced fetch wp/v2/users 自動完成，append/remove card
@@ -1717,10 +1733,6 @@ class YSPermissionAdmin {
 								autocomplete="off">
 							<ul class="ys-ec-user-search-results" id="ys-ec-user-search-results" hidden></ul>
 						</div>
-						<button type="button" class="ysca-btn ysca-btn--primary ysca-btn--sm" id="ys-ec-save-permissions">
-							儲存設定
-						</button>
-						<span id="ys-ec-save-status" aria-live="polite"></span>
 					</div>
 
 					<div id="ys-ec-user-overrides-list" data-all-slugs='<?php echo esc_attr( wp_json_encode( $all_slugs ) ); ?>'>
@@ -1746,6 +1758,7 @@ class YSPermissionAdmin {
 					</template>
 				</div>
 			</div>
+			<?php echo self::savebar_html(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串 ?>
 		</div>
 		<?php
 	}
