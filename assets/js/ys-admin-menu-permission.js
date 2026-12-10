@@ -62,6 +62,8 @@
     // v1.3.2：有沒有未儲存的變更（離開頁面時提醒）。
     // v1.11.0：每一次修改也記進 saveState（YSAdminMenuSaveState，bootMainTable 建）：存檔回應回來時，送出之後又改過的照樣算沒存。
     // v1.12.2：同一個狀態也顯示在儲存列（「有尚未儲存的變更」，#ys-ec-unsaved-note）。
+    // v1.12.3：#ys-ec-unsaved-note 是常駐的 role="status" 容器，只換文字（字在 data-unsaved-text）：螢幕報讀器先看到這個區域，
+    // 內容改變才會唸；用 hidden 切換時區域跟內容一起出現，有的報讀器不唸。文字沒變就不重寫（每打一個字都會呼叫）。
     var isDirty = false;
     var saveState = null;
     function syncUnsavedNote() {
@@ -69,10 +71,12 @@
         if ( ! note ) {
             return;
         }
-        if ( isDirty ) {
+        if ( note.hasAttribute( 'hidden' ) ) {
             note.removeAttribute( 'hidden' );
-        } else {
-            note.setAttribute( 'hidden', '' );
+        }
+        var text = isDirty ? ( note.getAttribute( 'data-unsaved-text' ) || '有尚未儲存的變更' ) : '';
+        if ( note.textContent !== text ) {
+            note.textContent = text;
         }
     }
     function markDirty() { isDirty = true; if ( saveState ) { saveState.touch(); } syncUnsavedNote(); }
@@ -1830,6 +1834,8 @@
     // v1.7.0：表格外框有捲軸（overflow），往下展開的面板在最後幾列會被切掉、外框多出垂直捲軸。打開時看外框（與視窗）裡
     // 還有多少空間：下面放不下而上面比較寬就往上開，兩邊都放不下就限高；右邊超出外框就往左移。面板留在 details 裡用
     // absolute 定位（新版 Chrome 的 details 內容有 containment，position:fixed 會變成相對 details，不能用）。
+    // v1.12.3：可見範圍比面板窄時（375px 寬的手機，表格外框只有約 300px），面板最寬限在可見寬度減 16px（border-box，內距與框線
+    // 一起算，min-width 也放掉），不然右邊會被外框切掉；寬度夠時不加。每次打開先清掉上一次加的。
     function positionPanel( box ) {
         var sum = box.querySelector( '.ys-ec-roles__sum' );
         var panel = box.querySelector( '.ys-ec-roles__panel' );
@@ -1838,6 +1844,9 @@
         panel.style.bottom = '';
         panel.style.left = '';
         panel.style.maxHeight = '';
+        panel.style.maxWidth = '';
+        panel.style.minWidth = '';
+        panel.style.boxSizing = '';
         var wrap = box.closest( '.ysca-table-wrap' ) || document.documentElement;
         var w = wrap.getBoundingClientRect();
         var view = {
@@ -1846,6 +1855,12 @@
             left:   Math.max( 0, w.left ),
             right:  Math.min( document.documentElement.clientWidth, w.right )
         };
+        var room = Math.floor( view.right - view.left - 16 );
+        if ( panel.offsetWidth > room ) {
+            panel.style.boxSizing = 'border-box';
+            panel.style.minWidth = '0';
+            panel.style.maxWidth = Math.max( 200, room ) + 'px';
+        }
         var s = sum.getBoundingClientRect();
         var h = panel.offsetHeight;
         var pw = panel.offsetWidth;

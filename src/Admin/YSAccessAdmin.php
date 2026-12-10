@@ -142,10 +142,10 @@ final class YSAccessAdmin {
 					</p>
 				</div>
 			</div>
-			<?php // v1.12.2：按鈕字跟「選單與權限」其他分頁的儲存列一致；未儲存提示由 permission JS 依表單有沒有改過切換。 ?>
+			<?php // v1.12.2：按鈕字跟「選單與權限」其他分頁的儲存列一致；未儲存提示由 permission JS 依表單有沒有改過切換。v1.12.3：常駐的 role="status" 容器，JS 只換文字（同 YSPermissionAdmin::savebar_html()）。 ?>
 			<div class="ys-admin-savebar">
 				<button type="submit" class="ysca-btn ysca-btn--primary">儲存設定</button>
-				<span class="ys-ec-unsaved-note" id="ys-ec-unsaved-note" role="status" hidden>有尚未儲存的變更</span>
+				<span class="ys-ec-unsaved-note" id="ys-ec-unsaved-note" role="status" data-unsaved-text="有尚未儲存的變更"></span>
 			</div>
 			</form>
 		</div>

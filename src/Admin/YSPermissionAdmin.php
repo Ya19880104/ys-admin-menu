@@ -531,13 +531,15 @@ class YSPermissionAdmin {
 	/**
 	 * v1.12.2：分頁最下面的儲存列（YS 後台中央樣式的 .ys-admin-savebar：固定在畫面底部，跟白牌設定、後台精簡等頁同一個元件）。
 	 * 主選單、全部選單、使用者覆寫三個分頁共用；原本「儲存設定」夾在表格上方的工具列裡，表格很長時要捲回上面才存得到。
-	 * 「有尚未儲存的變更」由 permission JS 依 isDirty 切換 hidden（跟離開頁面的提醒同一個狀態；role="status" 讓螢幕報讀器知道它出現）。
+	 * 「有尚未儲存的變更」跟離開頁面的提醒同一個狀態（permission JS 的 isDirty）。
+	 * v1.12.3：#ys-ec-unsaved-note 是常駐的 role="status" 容器，一開始是空的、不加 hidden；JS 有沒存的修改時把 data-unsaved-text 的字放進去，存好清空。
+	 * 螢幕報讀器要先看到這個 status 區域，內容改變才會唸（用 hidden 切換時區域跟內容一起出現，有的報讀器不唸）。
 	 * 按鈕與狀態的 id 不變，存檔流程不變。
 	 */
 	private static function savebar_html(): string {
 		return '<div class="ys-admin-savebar">'
 			. '<button type="button" class="ysca-btn ysca-btn--primary" id="ys-ec-save-permissions">儲存設定</button>'
-			. '<span class="ys-ec-unsaved-note" id="ys-ec-unsaved-note" role="status" hidden>有尚未儲存的變更</span>'
+			. '<span class="ys-ec-unsaved-note" id="ys-ec-unsaved-note" role="status" data-unsaved-text="有尚未儲存的變更"></span>'
 			. '<span id="ys-ec-save-status" aria-live="polite"></span>'
 			. '</div>';
 	}

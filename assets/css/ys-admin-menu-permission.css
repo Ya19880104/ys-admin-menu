@@ -292,6 +292,8 @@
     outline: 2px solid #2563eb;
     outline-offset: 1px;
 }
+/* v1.12.3：寬度照內容（width: max-content），「誰看得到」面板最寬仍是下面的 320px；面板裡的勾選可以換行之後，
+ * 不會因為表格那一欄窄就跟著變窄。 */
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__panel {
     position: absolute;
     z-index: 30;
@@ -299,6 +301,7 @@
     left: 0;
     display: grid;
     gap: 2px;
+    width: max-content;
     min-width: 170px;
     max-height: 260px;
     overflow-y: auto;
@@ -308,12 +311,15 @@
     background: #fff;
     box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
 }
+/* v1.12.3：面板放在 .role-cb-group 裡，上面那條給表格並排角色勾選用的不換行也套進來，最長的勾選（「底下的子選單也照這個設定…」）
+ * 把面板唯一那一欄撐得比面板寬，整個面板內容右邊被切掉。面板裡的勾選可以換行（同權重、排在後面）。 */
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__panel label {
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 3px 2px;
     font-size: 13px;
+    white-space: normal;
 }
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__missing {
     color: #b45309;
@@ -379,6 +385,11 @@
 .ys-ec-permission-admin .ys-ec-unsaved-note {
     color: var(--ysca-muted, #5f6773);
     font-size: 13px;
+}
+/* v1.12.3：提示是常駐的 role="status" 容器，沒有沒存的修改時是空的；空的時候把儲存列多出來的那段間距還回去，
+ * 儲存狀態的位置跟 1.12.2 一樣。不能用 display:none 之類藏起來（報讀器會看不到這個區域）。 */
+.ys-ec-permission-admin .ys-ec-unsaved-note:empty {
+    margin-inline-end: calc(-1 * var(--ysca-space-2, 8px));
 }
 
 /* Delete button — 緊湊 */
