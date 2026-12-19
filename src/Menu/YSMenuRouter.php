@@ -315,8 +315,10 @@ class YSMenuRouter {
 	public static function apply_config(): void {
 		global $menu;
 
-		self::$moves_site = null;
-		$config           = self::get_config();
+		// v1.12.4：unlisted_top_positions 這次沒有重排就是 null（reorder_and_insert_separators() 才記）。
+		self::$moves_site             = null;
+		self::$unlisted_top_positions = null;
+		$config                       = self::get_config();
 		if ( empty( $config ) ) {
 			return;
 		}
@@ -1398,8 +1400,10 @@ class YSMenuRouter {
 				continue;
 			}
 			$wp_native_items[] = [
-				'slug'  => $key,
-				'order' => $order_by_slug[ self::slug_key( (string) $parent ) ],
+				'slug'    => $key,
+				'order'   => $order_by_slug[ self::slug_key( (string) $parent ) ],
+				// v1.12.4：這是跟著原父選單的列（reorder_and_insert_separators() 讓原父選單後面沒列到的項目接在它後面，不夾在中間）。
+				'follows' => (string) $parent,
 			];
 		}
 
@@ -3352,20 +3356,43 @@ class YSMenuRouter {
 	}
 
 	/**
+	 * v1.12.4：這次請求的側欄重排（reorder_and_insert_separators()）把設定沒列到的頂層項目放在哪裡。
+	 * null＝這次沒有重排（沒有設定、主選單分頁沒存過頂層列：側欄照 WordPress 原本的順序）；否則 slug（$menu[2]）=> 接在哪個項目後面
+	 * （錨點的 slug；''＝放在最後）。沒列到的原生分隔線不在裡面。設定頁「主選單」分頁列沒存過的項目時照這份排（YSPermissionAdmin）。
+	 *
+	 * @var array<string,string>|null
+	 */
+	private static ?array $unlisted_top_positions = null;
+
+	/**
+	 * v1.12.4：見 $unlisted_top_positions。
+	 *
+	 * @return array<string,string>|null
+	 */
+	public static function unlisted_top_positions(): ?array {
+		return self::$unlisted_top_positions;
+	}
+
+	/**
 	 * 重排 + 注入空白標題分隔列
 	 *
-	 * 規則：依照 items[i].order 升冪排列，未在 config 內的選單放最後保留原順序。
-	 * separator items 以 wp-menu-separator class 注入到對應 order 位置。
+	 * 規則：依照 items[i].order 升冪排列；separator items 以 wp-menu-separator class 注入到對應 order 位置。
+	 * v1.12.4：config 沒列到的頂層項目不再一律放最後，照 WordPress 原生的相對位置插入（unlisted_anchors()）：接在原生順序裡最近一個
+	 * 這次有被 config 排進來的項目後面，同一個錨點後面有好幾個時照原生順序。往前找不到錨點的、沒列到的原生分隔線、本外掛自己接在最後的
+	 * 項目（已移到主選單的項目、自訂連結）照舊放最後、保留原順序。config 排進來的列順序與內容不變，分組標籤的代稱也照舊
+	 * （ys-ec-sep- 後面的數字只算 config 的列）；鍵最後整串重編 1、3、5…，沒有插入任何項目時跟以前逐位元組相同。
+	 * 鍵重編而不是用「錨點鍵.0001」：之後的 place_anchored_top_items() 用「錨點鍵.0001」放指定位置的列，指定接在同一個錨點後面的列
+	 * 才會緊接在錨點後面，新項目排在它們後面。
 	 */
 	private static function reorder_and_insert_separators( array $items ): void {
 		global $menu;
 		if ( ! is_array( $menu ) || empty( $menu ) ) {
 			return;
 		}
+		self::$unlisted_top_positions = [];
 
 		// 收集現有 menu items（依 slug 索引）
 		$existing_by_slug = [];
-		$untracked        = []; // 未被 config 列出的（保留尾巴）
 		$altered_by_key   = []; // v1.5.1：存檔時會被改掉的 slug：鍵 => [ slug, … ]（側欄順序）
 		foreach ( $menu as $menu_item ) {
 			if ( ! is_array( $menu_item ) ) {
@@ -3388,8 +3415,8 @@ class YSMenuRouter {
 		} );
 
 		$used_slugs = [];
-		$new_menu   = [];
-		$position   = 1; // wp-admin 內 position 為任意 numeric key，遞增即可
+		$sequence   = []; // v1.12.4：config 排進來的列，依序：[ 選單項, 排進來的 slug（分隔列是 null）, 跟著的原父選單（只有 with_copy_placeholders() 補的列） ]
+		$position   = 1; // wp-admin 內 position 為任意 numeric key，遞增即可。v1.12.4：只算 config 的列（分組標籤的代稱用）。
 
 		foreach ( $sorted as $item ) {
 			if ( ! is_array( $item ) ) {
@@ -3402,17 +3429,20 @@ class YSMenuRouter {
 				$separator_id = 'ys-ec-sep-' . $position;
 				if ( '' === $title ) {
 					// 無標題：WP 原生視覺分隔線
-					$new_menu[ $position ] = [ '', 'read', $separator_id, '', 'wp-menu-separator', $separator_id, '' ];
+					$sequence[] = [ [ '', 'read', $separator_id, '', 'wp-menu-separator', $separator_id, '' ], null ];
 				} else {
 					// 有標題：以 menu-top 結構承載標題，再由 output_section_label_css 樣式化為不可點分組小標。
-					$new_menu[ $position ] = [
-						$title,
-						'read',
-						$separator_id,
-						$title,
-						'menu-top ys-am-section-label',
-						$separator_id,
-						'',
+					$sequence[] = [
+						[
+							$title,
+							'read',
+							$separator_id,
+							$title,
+							'menu-top ys-am-section-label',
+							$separator_id,
+							'',
+						],
+						null,
 					];
 				}
 				$position += 2;
@@ -3444,21 +3474,150 @@ class YSMenuRouter {
 				$menu_item[0] = wp_strip_all_tags( (string) $item['title_override'] );
 			}
 
-			$new_menu[ $position ] = $menu_item;
-			$used_slugs[ $slug ]   = true;
+			$sequence[]          = [ $menu_item, $slug, isset( $item['follows'] ) ? (string) $item['follows'] : null ];
+			$used_slugs[ $slug ] = true;
 			$position += 2;
 		}
 
-		// 把 config 沒列到的 menu items 接在後面（保留原順序）
+		// v1.12.4：錨點的後面接在 $sequence 的哪一列後面：錨點自己那一列（config 裡同一個 slug 有兩列時用第一次排進來的）；錨點是某個複製項／
+		// 已移到主選單項目的原父選單、而且有跟著它排的列（with_copy_placeholders() 補的）時，接在最後一個跟著它的列後面，
+		// 才不會夾在原父選單和它的複製項／已移到主選單的項目中間（1.12.3 以前它們緊接在原父選單後面）。
+		$holder = [];
+		$by_key = [];
+		foreach ( $sequence as $i => $entry ) {
+			$placed = $entry[1];
+			if ( null !== $placed && ! isset( $holder[ $placed ] ) ) {
+				$holder[ $placed ] = $i;
+				$by_key[ self::slug_key( $placed ) ] ??= $placed;
+			}
+		}
+		// 跟著原父選單的暫時列：原父選單也排進來了的，只是暫時佔位，不當錨點（沒列到的項目接原父選單，上面的 $holder 會讓它排在暫時列後面）。
+		// 它那一列的順序值不是它在側欄的位置（複製項／已移到主選單項目指定了位置之後，隨後被 place_anchored_top_items() 搬走），
+		// 當錨點的話，設定頁表格會把新項目掛到那個順序值上，按「儲存設定」後側欄就跳動。原父選單沒排進來（例如這個帳號看不到）的，
+		// 暫時列代替它佔著原父選單的位置，還是當錨點。
+		$skip = [];
+		foreach ( $sequence as $i => $entry ) {
+			$follows = $entry[2] ?? null;
+			$parent  = null === $follows ? null : ( $by_key[ self::slug_key( $follows ) ] ?? null );
+			if ( null !== $parent ) {
+				$skip[ (string) $entry[1] ] = true;
+				if ( $i > $holder[ $parent ] ) {
+					$holder[ $parent ] = $i;
+				}
+			}
+		}
+
+		// config 沒列到的項目接在原生順序裡的錨點後面（錨點 slug => [ slug, … ]，原生順序）。
+		$anchors   = self::unlisted_anchors( $used_slugs, $skip );
+		$followers = [];
+		foreach ( $anchors as $slug => $anchor ) {
+			$followers[ $anchor ][] = (string) $slug;
+		}
+		$after_row = []; // $sequence 的索引 => [ 錨點 slug, … ]
+		foreach ( array_keys( $followers ) as $anchor ) {
+			if ( isset( $holder[ $anchor ] ) ) {
+				$after_row[ $holder[ $anchor ] ][] = (string) $anchor;
+			}
+		}
+
+		$new_menu = [];
+		$position = 1;
+		foreach ( $sequence as $i => $entry ) {
+			$new_menu[ $position ] = $entry[0];
+			$position += 2;
+			foreach ( $after_row[ $i ] ?? [] as $anchor ) {
+				foreach ( $followers[ $anchor ] as $slug ) {
+					$new_menu[ $position ] = $existing_by_slug[ $slug ];
+					$position += 2;
+				}
+			}
+		}
+
+		// 其餘 config 沒列到的 menu items 接在後面（保留原順序）：往前找不到錨點的、原生分隔線、已移到主選單的項目、自訂連結。
 		foreach ( $existing_by_slug as $slug => $menu_item ) {
-			if ( isset( $used_slugs[ $slug ] ) ) {
+			$slug = (string) $slug;
+			if ( isset( $used_slugs[ $slug ] ) || isset( $anchors[ $slug ] ) ) {
 				continue;
 			}
 			$new_menu[ $position ] = $menu_item;
 			$position += 2;
+			if ( false === strpos( (string) ( $menu_item[4] ?? '' ), 'wp-menu-separator' ) ) {
+				self::$unlisted_top_positions[ $slug ] = '';
+			}
+		}
+		foreach ( $anchors as $slug => $anchor ) {
+			self::$unlisted_top_positions[ (string) $slug ] = $anchor;
 		}
 
 		$menu = $new_menu;
+	}
+
+	/**
+	 * v1.12.4：config 沒列到的頂層項目各自接在哪個項目後面（slug => 錨點 slug）。
+	 *
+	 * 原生順序＝WordPress 在 admin_menu 之後的排法：$menu 的鍵以 strnatcasecmp 排序（不是陣列的插入順序；外掛在 admin_menu 才登記的
+	 * 選單在陣列後段，鍵是它要的位置，例如 '2.1'）。每個沒列到的項目往前找最近一個這次有被 config 排進來（$used）、這個帳號也看得到的
+	 * 項目當錨點。被隱藏、被角色或「誰看得到」拿掉的已經不在 $menu 裡；WordPress 之後才會因為沒有權限拿掉的也跳過（kept_by_wordpress()）。
+	 * 不列：往前找不到錨點的、原生分隔線（wp-menu-separator，例如 separator1、separator-last）、已移到主選單的項目（ys-am-promoted）、
+	 * 自訂連結（ys-am-custom）：後兩種是本外掛接在 $menu 最後的，沒有原生位置。複製項（ys-am-copy）的鍵是「原父選單鍵.0001」，
+	 * 照原生順序就緊接在原父選單後面，所以照一般項目處理。同一個 slug 出現兩次時以原生順序的第一次為準。
+	 *
+	 * @param array<string,bool> $used config 這次排進來的項目（slug => true）。
+	 * @param array<string,bool> $skip $used 裡不當錨點的項目（with_copy_placeholders() 補的暫時列，而且它的原父選單也排進來了：複製項／已移到主選單項目的
+	 *                                 位置是另外指定的，新項目改接原父選單）；它們仍算「已排進來」，不會被當成沒列到的項目。
+	 * @return array<string,string>
+	 */
+	private static function unlisted_anchors( array $used, array $skip = [] ): array {
+		global $menu;
+		$native = is_array( $menu ) ? $menu : [];
+		uksort( $native, static fn( $a, $b ): int => strnatcasecmp( (string) $a, (string) $b ) );
+
+		$out    = [];
+		$seen   = [];
+		$anchor = null;
+		foreach ( $native as $item ) {
+			$slug = is_array( $item ) && isset( $item[2] ) ? (string) $item[2] : '';
+			if ( '' === $slug || isset( $seen[ $slug ] ) ) {
+				continue;
+			}
+			$seen[ $slug ] = true;
+			if ( isset( $used[ $slug ] ) ) {
+				if ( ! isset( $skip[ $slug ] ) && self::kept_by_wordpress( $item ) ) {
+					$anchor = $slug;
+				}
+				continue;
+			}
+			$classes = (string) ( $item[4] ?? '' );
+			if ( null === $anchor || false !== strpos( $classes, 'wp-menu-separator' )
+				|| false !== strpos( $classes, 'ys-am-promoted' ) || false !== strpos( $classes, 'ys-am-custom' ) ) {
+				continue;
+			}
+			$out[ $slug ] = $anchor;
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.12.4：WordPress 在 admin_menu 跑完之後還會不會留著這個頂層項目（照 wp-admin/includes/menu.php 的收尾）：帳號有這個頂層的權限就留；
+	 * 沒有權限時，子選單空了、或只剩一列而且跟頂層連到同一頁，WordPress 就把它從側欄拿掉。拿掉的不當錨點。
+	 *
+	 * @param array<int,mixed> $item 頂層選單項。
+	 */
+	private static function kept_by_wordpress( array $item ): bool {
+		global $submenu;
+		if ( ! function_exists( 'current_user_can' ) || current_user_can( (string) ( $item[1] ?? '' ) ) ) {
+			return true;
+		}
+		$slug = (string) ( $item[2] ?? '' );
+		$rows = ( is_array( $submenu ) && is_array( $submenu[ $slug ] ?? null ) ) ? $submenu[ $slug ] : [];
+		if ( [] === $rows ) {
+			return false;
+		}
+		if ( 1 === count( $rows ) ) {
+			$first = reset( $rows );
+			return ! is_array( $first ) || (string) ( $first[2] ?? '' ) !== $slug;
+		}
+		return true;
 	}
 
 	/**

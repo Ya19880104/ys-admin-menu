@@ -291,7 +291,7 @@ class YSPermissionAdmin {
 		$tabs       = self::tabs();
 		$tab_title  = $tabs[ $tab ] ?? '選單';
 		$tab_desc   = ( 'wp_native' === $tab )
-			? '管理 wp-admin 左側 sidebar 上 <strong>所有</strong>頂層選單（含 WordPress 核心與第三方外掛）：拖拉調整順序、限制角色可見、套色、勾選「隱藏」完全藏起來，或插入「空白標題」分隔列。未列入此處的選單會接續顯示於設定排序之後。從子選單複製來的項目標示「複製」，可在這裡排序、改名、換圖示、隱藏或刪除。'
+			? '管理 wp-admin 左側 sidebar 上 <strong>所有</strong>頂層選單（含 WordPress 核心與第三方外掛）：拖拉調整順序、限制角色可見、套色、勾選「隱藏」完全藏起來，或插入「空白標題」分隔列。還沒存進這裡的選單（例如存過之後才裝的外掛加的）照 WordPress 原本的相對位置，接在原本排在它前面的選單後面；前面沒有已存的選單時接在最後。從子選單複製來的項目標示「複製」，可在這裡排序、改名、換圖示、隱藏或刪除。'
 			: '管理 <strong>所有</strong>選單端點 — 不只頂層，包含每個頂層底下的子選單（sub-page）。可拖拉調整順序、限制角色可見、勾選「隱藏」、插入分隔列；每個子選單列右側的「移到主選單」「複製到主選單」可把它提升或複製成 wp-admin 頂層選單。';
 
 		// v2.38.2 hotfix：直接在 admin context 讀全域 $menu / $submenu，在伺服器端輸出 rows
@@ -760,6 +760,10 @@ class YSPermissionAdmin {
 	 * @param array<string, bool> $promoted_urls                 已提升項的 URL => true。
 	 */
 	private static function render_wp_native_rows( array $items, array $saved_by_slug, array $saved_separators, array $copy_entries, array $promoted_urls ): void {
+		// v1.12.4：側欄這次把沒存過的頂層項目放在哪裡（YSMenuRouter::unlisted_top_positions()；null＝主選單分頁沒存過，側欄照 WordPress 原本的順序）。
+		$positions   = YSMenuRouter::unlisted_top_positions();
+		$follow      = []; // 錨點 slug => [ 列, … ]（接在錨點那一列後面，順序同側欄）
+		$last        = []; // 側欄放在最後的列
 		$render_list = [];
 		$idx         = 0;
 		foreach ( $items as $item ) {
@@ -768,13 +772,22 @@ class YSPermissionAdmin {
 			if ( '' === $slug ) {
 				continue;
 			}
-			$saved         = $saved_by_slug[ $slug ] ?? [];
-			$render_list[] = [
+			$saved = $saved_by_slug[ $slug ] ?? [];
+			$entry = [
 				'kind'  => 'item',
 				'order' => isset( $saved['order'] ) ? (int) $saved['order'] : ( $idx * 10 ),
 				'item'  => $item,
 				'saved' => $saved,
 			];
+			if ( ! isset( $saved['order'] ) && null !== $positions && isset( $positions[ $slug ] ) ) {
+				if ( '' === $positions[ $slug ] ) {
+					$last[] = $entry;
+				} else {
+					$follow[ $positions[ $slug ] ][] = $entry;
+				}
+				continue;
+			}
+			$render_list[] = $entry;
 		}
 		foreach ( $saved_separators as $sep ) {
 			$render_list[] = [
@@ -783,12 +796,45 @@ class YSPermissionAdmin {
 				'title' => (string) ( $sep['title'] ?? '' ),
 			];
 		}
-		usort(
-			$render_list,
-			static function ( $a, $b ) {
-				return $a['order'] <=> $b['order'];
+		$by_order = static function ( $a, $b ) {
+			return $a['order'] <=> $b['order'];
+		};
+		usort( $render_list, $by_order );
+
+		// v1.12.4：沒存過的項目放到跟側欄同一個位置。接在錨點後面的用錨點的順序值：按「儲存設定」時表格順序就是送出的順序，
+		// 側欄同一個順序值照送出的先後排，存完之後仍然緊接在錨點後面。側欄放在最後的接在表格最後，順序值從目前最大的往上加 10。
+		// 錨點不在表上（例如這次搬到別的上層顯示）的照以前：照它在側欄上的位置給順序值，跟其他列一起排。
+		if ( [] !== $follow || [] !== $last ) {
+			$placed = [];
+			foreach ( $render_list as $entry ) {
+				$placed[] = $entry;
+				$anchor   = 'item' === $entry['kind'] ? (string) ( $entry['item']['slug'] ?? '' ) : '';
+				if ( '' === $anchor || empty( $follow[ $anchor ] ) ) {
+					continue;
+				}
+				foreach ( $follow[ $anchor ] as $row ) {
+					$row['order'] = $entry['order'];
+					$placed[]     = $row;
+				}
+				unset( $follow[ $anchor ] );
 			}
-		);
+			foreach ( $follow as $rows ) {
+				foreach ( $rows as $row ) {
+					$placed[] = $row;
+				}
+			}
+			usort( $placed, $by_order );
+			$max = 0;
+			foreach ( $placed as $entry ) {
+				$max = max( $max, (int) $entry['order'] );
+			}
+			foreach ( $last as $row ) {
+				$max         += 10;
+				$row['order'] = $max;
+				$placed[]     = $row;
+			}
+			$render_list = $placed;
+		}
 
 		// v1.7.0：自訂連結（側欄上的代稱＝YSMenuRouter::custom_menu_key()）。只認側欄上真的是自訂連結的那一項：
 		// 網址跟現有選單相同而沒加進側欄的，不會把那個真的選單畫成自訂連結。
