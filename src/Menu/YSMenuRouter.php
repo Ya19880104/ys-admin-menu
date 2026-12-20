@@ -702,6 +702,30 @@ class YSMenuRouter {
 	}
 
 	/**
+	 * 改顯示名稱時留住原標題的數字泡泡：名稱換成設定值（純文字），原標題裡 WordPress 的數字泡泡照原順序接在後面（前面一個空白）。
+	 *
+	 * 新名稱先拆掉標籤、再做 HTML 跳脫，所以設定值帶 HTML 也只會變成純文字。
+	 * 泡泡只認 WordPress 選單那一層：class 含 update-plugins 或 awaiting-mod 的 span（可單引號或雙引號、可帶 count-N 等其他 class），
+	 * 內層最多再一層 span（外掛更新數、留言待審、訂單數都是這個寫法）。不是數字泡泡的 span、拆不出來的寫法（巢狀更深）不帶，
+	 * 只剩新名稱。同一個請求再套一次結果相同（泡泡從目前標題取，只會有原本那幾顆）。
+	 *
+	 * @param string $title    目前的選單標題（可能帶泡泡）。
+	 * @param string $override 設定的顯示名稱。
+	 */
+	private static function title_with_badges( string $title, string $override ): string {
+		$name = esc_html( wp_strip_all_tags( $override ) );
+		if ( ! preg_match_all( '#<span\b([^>]*)>(?:[^<]++|<span\b[^>]*>[^<]*</span>)*+</span>#i', $title, $spans, PREG_SET_ORDER ) ) {
+			return $name;
+		}
+		foreach ( $spans as $span ) {
+			if ( 1 === preg_match( '/\bclass\s*=\s*(["\'])(?:[^"\']*\s)?(?:update-plugins|awaiting-mod)(?:\s[^"\']*)?\1/i', $span[1] ) ) {
+				$name .= ' ' . $span[0];
+			}
+		}
+		return $name;
+	}
+
+	/**
 	 * v1.2.0：套用「全部選單（含子選單）」tab 的自訂顯示名稱（title_override）。
 	 *
 	 * 頂層項改 $menu[i][0]；子項改 $submenu[parent][i][0]。在 promote 與
@@ -732,12 +756,12 @@ class YSMenuRouter {
 				}
 				$hit = self::matching_rows( $submenu[ $parent ], $slug );
 				if ( [] !== $hit ) {
-					$submenu[ $parent ][ $hit[0] ][0] = $name;
+					$submenu[ $parent ][ $hit[0] ][0] = self::title_with_badges( (string) ( $submenu[ $parent ][ $hit[0] ][0] ?? '' ), (string) $item['title_override'] );
 				}
 			} elseif ( is_array( $menu ) ) {
 				$hit = self::matching_rows( $menu, $slug );
 				if ( [] !== $hit ) {
-					$menu[ $hit[0] ][0] = $name;
+					$menu[ $hit[0] ][0] = self::title_with_badges( (string) ( $menu[ $hit[0] ][0] ?? '' ), (string) $item['title_override'] );
 				}
 			}
 		}
@@ -3471,7 +3495,7 @@ class YSMenuRouter {
 
 			// 套用 title_override（若有）
 			if ( ! empty( $item['title_override'] ) ) {
-				$menu_item[0] = wp_strip_all_tags( (string) $item['title_override'] );
+				$menu_item[0] = self::title_with_badges( (string) ( $menu_item[0] ?? '' ), (string) $item['title_override'] );
 			}
 
 			$sequence[]          = [ $menu_item, $slug, isset( $item['follows'] ) ? (string) $item['follows'] : null ];
