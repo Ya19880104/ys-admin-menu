@@ -1194,7 +1194,7 @@ class YSMenuRouter {
 			$name = isset( $own['title_override'] ) ? trim( wp_strip_all_tags( (string) $own['title_override'] ) ) : '';
 
 			$entry = [
-				'' !== $name ? $name : $title,
+				'' !== $name ? self::title_with_badges( $title, (string) $own['title_override'] ) : $title,
 				(string) ( $row[1] ?? 'read' ),
 				$key,
 				(string) ( $row[3] ?? wp_strip_all_tags( $title ) ),
@@ -1543,7 +1543,7 @@ class YSMenuRouter {
 				unset( $menu[ $old_key ] );
 				$name = isset( $row['title_override'] ) ? trim( wp_strip_all_tags( (string) $row['title_override'] ) ) : '';
 				if ( '' !== $name ) {
-					$entry[0] = $name;
+					$entry[0] = self::title_with_badges( (string) ( $entry[0] ?? '' ), (string) $row['title_override'] );
 				}
 				$menu[ $new_key ] = $entry; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 選單管理外掛本來就在調整側欄。
 				$key_of[ $id ]    = $new_key;
