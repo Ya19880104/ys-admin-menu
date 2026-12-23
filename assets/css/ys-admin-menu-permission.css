@@ -99,6 +99,7 @@
     color: #6b7280;
     font-size: 13px;
     padding: 1px 6px;
+    overflow-wrap: anywhere; /* v1.12.6：很長的代稱可以斷行，不把整欄撐寬、擠掉其他欄位 */
 }
 
 .ys-ec-permission-admin .ys-ec-permission-table .menu-line .level-badge {
@@ -134,6 +135,7 @@
 }
 .ys-ec-permission-admin .ys-ec-toolbar-hint .dashicons {
     color: #9ca3af;
+    flex: none;
 }
 .ys-ec-permission-admin .ys-ec-toolbar-hint code {
     background: #f3f4f6;
@@ -223,6 +225,12 @@
     padding: 1px 6px;
     width: 100%;
     max-width: 320px;
+}
+/* v1.12.6：桌面寬度時改名欄位至少這麼寬（手機一欄一列，不限） */
+@media (min-width: 783px) {
+    .ys-ec-permission-admin .ys-ec-permission-table .title-override-inline {
+        min-width: 240px;
+    }
 }
 
 .ys-ec-permission-admin .ys-ec-permission-table .title-override-inline:focus {
@@ -369,6 +377,11 @@
     padding: 2px 4px;
     text-align: center;
     width: 50px;
+}
+/* v1.12.6：中央樣式把輸入框設成跟欄位同寬、左右各留 12px，欄位被擠窄時（1280、1440px 寬）數字整個看不到。固定放得下四位數。 */
+.ys-ec-permission-admin .ys-ec-permission-table.ysca-table tbody input.ys-ec-order-input[type="number"] {
+    min-width: 64px;
+    padding: 2px 4px;
 }
 
 .ys-ec-permission-admin .ys-ec-color-picker {

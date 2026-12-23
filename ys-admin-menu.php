@@ -3,7 +3,7 @@
  * Plugin Name: YS Admin Menu
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 後台選單管理工具 — wp-admin 原生選單的拖拉排序、隱藏、重新命名、改色、角色權限、個別使用者覆寫、直接網址防護，外加原生選單樣式美化與白牌、關閉留言、隱藏控制台小工具、限定可使用本外掛的帳號。從 YS CART 抽離的獨立工具。
- * Version:     1.12.5
+ * Version:     1.12.6
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,12 +20,14 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_ADMIN_MENU_VERSION', '1.12.5' );
+define( 'YS_ADMIN_MENU_VERSION', '1.12.6' );
 define( 'YS_ADMIN_MENU_PLUGIN_FILE', __FILE__ );
 define( 'YS_ADMIN_MENU_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_ADMIN_MENU_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'YS_ADMIN_MENU_BASENAME', plugin_basename( __FILE__ ) );
 define( 'YS_ADMIN_MENU_OWNS_MENU_ROUTING', true );
+// 給 YS CART 看：這一版的「原生選單樣式」頁會跟它同步（YSThemeConfigBridge），它可以收起自己那一頁。
+define( 'YS_ADMIN_MENU_OWNS_MENU_LOOK', true );
 
 /* ──────────────────────────────────────────────
  * Hub Client（內嵌子外掛，自帶 PSR-4 autoloader 與初始化）
@@ -64,6 +66,8 @@ register_deactivation_hook(
 	__FILE__,
 	[ \YangSheep\AdminMenu\Menu\YSMenuConfigBridge::class, 'deactivate' ]
 );
+// 原生選單樣式：啟用時站上已經有 YS CART，就把它現在的樣子帶進來。停用時不用另外寫：兩邊一直是同步的。
+register_activation_hook( __FILE__, [ \YangSheep\AdminMenu\Theme\YSThemeConfigBridge::class, 'activate' ] );
 
 /* ──────────────────────────────────────────────
  * v1.6.0 登入入口的兩個獨立開關（關閉 XML-RPC 登入、停用應用程式密碼）

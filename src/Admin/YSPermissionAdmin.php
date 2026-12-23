@@ -393,7 +393,12 @@ class YSPermissionAdmin {
 
 					<p class="ys-ec-toolbar-hint description">
 						<span class="dashicons dashicons-move ysca-icon-align-middle"></span>
-						可拖拉每列最左側的 <code>⋮⋮</code> 圖示調整順序，或直接修改「順序」數字。
+						<span>
+							可拖拉每列最左側的 <code>⋮⋮</code> 圖示調整順序，或直接修改「順序」數字。
+							<?php if ( 'wp_native' !== $tab ) : ?>
+								頂層選單的順序與分隔列，請到「主選單（頂層）」分頁調整。
+							<?php endif; ?>
+						</span>
 					</p>
 
 					<?php if ( $self_mismatch > 0 ) : ?>
@@ -489,7 +494,7 @@ class YSPermissionAdmin {
 								</tr>
 								<?php
 							elseif ( 'wp_native' === $tab ) :
-								self::render_wp_native_rows( $items, $saved_by_slug, $saved_separators, $copy_entries, $promoted_urls );
+								self::render_wp_native_rows( YSPermissionController::get_all_admin_menu_items( true ), $saved_by_slug, $saved_items, $copy_entries, $promoted_urls );
 							else :
 								self::render_ys_cart_rows( $items, $saved_config, $saved_by_slug, $saved_separators, $copy_entries, $top_titles );
 							endif;
@@ -751,91 +756,185 @@ class YSPermissionAdmin {
 	}
 
 	/**
-	 * v1.3.2：「主選單（頂層）」分頁的列。頂層列（含由子選單複製／移到主選單來的頂層項）依 order 排序。
+	 * v1.12.6：「主選單（頂層）」分頁有哪些列、照什麼順序、順序欄填多少：由上到下就是這次的左側選單（含分組標籤），逐項照列，不用順序值重排。
 	 *
-	 * @param array<int, array<string, mixed>> $items            get_all_admin_menu_items()。
-	 * @param array<string, array<string,mixed>> $saved_by_slug  wp_native 已存設定（以 slug 索引）。
-	 * @param array<int, array<string, mixed>> $saved_separators wp_native 分隔列。
-	 * @param array<string, array<string,mixed>> $copy_entries   YSMenuRouter::copy_entries()。
-	 * @param array<string, bool> $promoted_urls                 已提升項的 URL => true。
+	 * 以前照順序值排，這幾種列跟左側選單不同，存一次左側選單就跟著跳：複製／已移到主選單的項目（位置是在「全部選單」分頁指定的 after，
+	 * 順序值常是 0，全部列在最上面）、跟選單同一個順序值的分組標籤（側欄照存下的先後）、前面那個選單改「顯示在」別的上層的項目。
+	 *
+	 * 順序欄：
+	 * - 存過順序的照存下的值。
+	 * - 沒存過的、位置另外指定的跟前一列同一個值：側欄同一個值照送出的先後排，存完還是在同一個地方。
+	 * - 沒存過、接在不在這張表上的選單（綁給另一個管理員的）後面的：那個選單的下一號。
+	 * - 側欄放在最後的（YSMenuRouter::unlisted_top_positions() 是空字串）從目前最大的往上加 10。
+	 * - 側欄這次沒有照設定重排的（主選單分頁沒存過；null）照 WordPress 的順序編 10、20、30…。
+	 *
+	 * 「誰看得到」把自己也擋掉的選單不在左側選單上，照存下的順序值插進來（位置另外指定的接在指定的那一列後面），之後才改得回去。
+	 * 沒存過、接在它後面的選單列在它下面：看得到它的帳號就是這個先後。
+	 *
+	 * @param array<int, array<string, mixed>>   $items         get_all_admin_menu_items( true )：左側選單的項目與分組標籤，由上到下。
+	 * @param array<string, array<string,mixed>> $saved_by_slug wp_native 已存設定（以 slug 索引）。
+	 * @param array<int|string, mixed>           $saved_items   wp_native 已存的列（含分隔列），照存下的先後。
+	 * @return array<int, array<string, mixed>> kind（item｜separator）、order、item、saved、title；kept＝位置另外指定的列存下的順序值（其他是 null）。
 	 */
-	private static function render_wp_native_rows( array $items, array $saved_by_slug, array $saved_separators, array $copy_entries, array $promoted_urls ): void {
-		// v1.12.4：側欄這次把沒存過的頂層項目放在哪裡（YSMenuRouter::unlisted_top_positions()；null＝主選單分頁沒存過，側欄照 WordPress 原本的順序）。
-		$positions   = YSMenuRouter::unlisted_top_positions();
-		$follow      = []; // 錨點 slug => [ 列, … ]（接在錨點那一列後面，順序同側欄）
-		$last        = []; // 側欄放在最後的列
-		$render_list = [];
-		$idx         = 0;
+	private static function wp_native_table( array $items, array $saved_by_slug, array $saved_items ): array {
+		$positions = YSMenuRouter::unlisted_top_positions();
+
+		// 在設定裡的位置 [ 順序值, 第幾列 ]：同一個順序值時側欄照存下的先後（同一個選單有好幾列時照最後一列，跟表格顯示的設定同一列）。
+		$labels = [];
+		$place  = [];
+		foreach ( array_values( $saved_items ) as $i => $row ) {
+			if ( ! is_array( $row ) ) {
+				continue;
+			}
+			$order = (int) ( $row['order'] ?? 0 );
+			if ( ! empty( $row['separator'] ) ) {
+				$labels[] = [ 'kind' => 'separator', 'order' => $order, 'place' => [ $order, $i ], 'last' => false, 'title' => (string) ( $row['title'] ?? '' ) ];
+			} elseif ( ! empty( $row['slug'] ) && ! isset( $row['after'] ) ) {
+				$place[ YSMenuRouter::slug_key( (string) $row['slug'] ) ] = [ $order, $i ];
+			}
+		}
+		usort( $labels, static fn( array $a, array $b ): int => $a['place'] <=> $b['place'] );
+
+		$rows   = [];
+		$absent = []; // 不在左側選單上的（「誰看得到」把自己也擋掉的）。
+		$count  = 0;
+		$seen   = [ PHP_INT_MIN, 0 ]; // 前一個標籤的位置：同名的標籤有好幾個時，左側選單上的是排在它後面的那一個。
 		foreach ( $items as $item ) {
-			++$idx;
-			$slug = (string) ( $item['slug'] ?? '' );
-			if ( '' === $slug ) {
-				continue;
-			}
-			$saved = $saved_by_slug[ $slug ] ?? [];
-			$entry = [
-				'kind'  => 'item',
-				'order' => isset( $saved['order'] ) ? (int) $saved['order'] : ( $idx * 10 ),
-				'item'  => $item,
-				'saved' => $saved,
-			];
-			if ( ! isset( $saved['order'] ) && null !== $positions && isset( $positions[ $slug ] ) ) {
-				if ( '' === $positions[ $slug ] ) {
-					$last[] = $entry;
-				} else {
-					$follow[ $positions[ $slug ] ][] = $entry;
+			if ( ! empty( $item['label'] ) ) {
+				foreach ( $labels as $i => $label ) {
+					if ( $label['place'] > $seen && wp_strip_all_tags( $label['title'] ) === $item['title'] ) {
+						$rows[] = $label;
+						$seen   = $label['place'];
+						unset( $labels[ $i ] );
+						break;
+					}
 				}
 				continue;
 			}
-			$render_list[] = $entry;
-		}
-		foreach ( $saved_separators as $sep ) {
-			$render_list[] = [
-				'kind'  => 'separator',
-				'order' => (int) ( $sep['order'] ?? 0 ),
-				'title' => (string) ( $sep['title'] ?? '' ),
+			++$count;
+			$slug   = (string) ( $item['slug'] ?? '' );
+			$saved  = $saved_by_slug[ $slug ] ?? [];
+			$kept   = is_string( $saved['after'] ?? null ) ? (int) ( $saved['order'] ?? 0 ) : null;
+			$behind = null === $kept ? ( $positions[ $slug ] ?? null ) : $saved['after']; // 接在哪個選單後面（沒存過的：''＝最後）。
+			$hidden = ! empty( $item['access_hidden'] );
+			$entry  = [
+				'kind'   => 'item',
+				'order'  => null, // 跟前一列同一個值（下面編）。
+				'place'  => null,
+				'item'   => $item,
+				'saved'  => $saved,
+				'kept'   => $kept,
+				'last'   => null === $kept && '' === $behind,
+				'behind' => YSMenuRouter::slug_key( (string) $behind ),
 			];
+			if ( null === $kept && isset( $saved['order'] ) ) {
+				$entry['order'] = (int) $saved['order'];
+				$entry['place'] = $place[ YSMenuRouter::slug_key( $slug ) ] ?? [ $entry['order'], -1 ];
+			} elseif ( $hidden ? null === $kept : null === $positions ) {
+				$entry['order'] = $count * 10;
+				$entry['place'] = [ $entry['order'], -1 ];
+			}
+			if ( $hidden ) {
+				$absent[] = $entry;
+				continue;
+			}
+			$rows[] = $entry;
 		}
-		$by_order = static function ( $a, $b ) {
-			return $a['order'] <=> $b['order'];
+
+		// 側欄放在最後的只算最後那一段：其他外掛把它排到前面去的，跟前一列同一個值。
+		$end   = true;
+		$next  = [ PHP_INT_MAX, 0 ];
+		$shown = [];
+		for ( $i = count( $rows ) - 1; $i >= 0; --$i ) {
+			$end = $end && null === $rows[ $i ]['order'];
+			if ( ! $end ) {
+				$rows[ $i ]['last'] = false;
+			}
+			$rows[ $i ]['next'] = $next;
+			$next               = $rows[ $i ]['place'] ?? $next;
+			if ( 'item' === $rows[ $i ]['kind'] ) {
+				$shown[ YSMenuRouter::slug_key( (string) $rows[ $i ]['item']['slug'] ) ] = true;
+			}
+		}
+		// 沒有自己的位置的（沒存過、位置另外指定）跟前一列同一個位置；接在不在左側選單上的選單後面的照那個選單的位置，才知道那個選單要插在它上面。
+		$prev = [ PHP_INT_MIN, 0 ];
+		foreach ( $rows as $i => $row ) {
+			if ( null === $row['place'] ) {
+				$above        = isset( $shown[ $row['behind'] ] ) ? $prev : ( $place[ $row['behind'] ] ?? $prev );
+				$row['place'] = $row['last'] ? [ PHP_INT_MAX, 0 ] : max( $prev, min( $above, $row['next'] ) );
+			}
+			$prev                = $row['place'];
+			$rows[ $i ]['place'] = $prev;
+		}
+
+		// 不在左側選單上的（底下這次沒有選單的標籤也是）：照位置插進來，排在最後那一段前面。
+		$insert = static function ( array $entry ) use ( &$rows ): void {
+			$to = count( $rows );
+			foreach ( $rows as $i => $row ) {
+				if ( $row['place'] >= $entry['place'] ) {
+					$to = $i;
+					break;
+				}
+			}
+			array_splice( $rows, $to, 0, [ $entry ] );
 		};
-		usort( $render_list, $by_order );
-
-		// v1.12.4：沒存過的項目放到跟側欄同一個位置。接在錨點後面的用錨點的順序值：按「儲存設定」時表格順序就是送出的順序，
-		// 側欄同一個順序值照送出的先後排，存完之後仍然緊接在錨點後面。側欄放在最後的接在表格最後，順序值從目前最大的往上加 10。
-		// 錨點不在表上（例如這次搬到別的上層顯示）的照以前：照它在側欄上的位置給順序值，跟其他列一起排。
-		if ( [] !== $follow || [] !== $last ) {
-			$placed = [];
-			foreach ( $render_list as $entry ) {
-				$placed[] = $entry;
-				$anchor   = 'item' === $entry['kind'] ? (string) ( $entry['item']['slug'] ?? '' ) : '';
-				if ( '' === $anchor || empty( $follow[ $anchor ] ) ) {
-					continue;
-				}
-				foreach ( $follow[ $anchor ] as $row ) {
-					$row['order'] = $entry['order'];
-					$placed[]     = $row;
-				}
-				unset( $follow[ $anchor ] );
+		foreach ( array_merge( $labels, $absent ) as $entry ) {
+			if ( null === ( $entry['kept'] ?? null ) ) {
+				$insert( $entry );
 			}
-			foreach ( $follow as $rows ) {
-				foreach ( $rows as $row ) {
-					$placed[] = $row;
+		}
+		foreach ( $absent as $entry ) {
+			if ( null === $entry['kept'] ) {
+				continue;
+			}
+			$after = YSMenuRouter::slug_key( (string) $entry['saved']['after'] );
+			$found = '' === $after ? -1 : null;
+			foreach ( $rows as $i => $row ) {
+				if ( null === $found && 'item' === $row['kind'] && YSMenuRouter::slug_key( (string) $row['item']['slug'] ) === $after ) {
+					$found = $i;
 				}
 			}
-			usort( $placed, $by_order );
-			$max = 0;
-			foreach ( $placed as $entry ) {
-				$max = max( $max, (int) $entry['order'] );
+			if ( null === $found ) {
+				$insert( array_merge( $entry, [ 'order' => $entry['kept'], 'place' => [ $entry['kept'], -1 ] ] ) );
+			} else {
+				array_splice( $rows, $found + 1, 0, [ array_merge( $entry, [ 'place' => $rows[ $found ]['place'] ?? [ PHP_INT_MIN, 0 ] ] ) ] );
 			}
-			foreach ( $last as $row ) {
-				$max         += 10;
-				$row['order'] = $max;
-				$placed[]     = $row;
-			}
-			$render_list = $placed;
 		}
 
+		// 編數字。不在這張表上的列（綁給另一個管理員的、外掛停用中的）存檔時照原本的數字接在最後，所以接在它後面的要比它大一號、
+		// 排在最後的也要比它大，存完才不會跑到它前面。
+		$cap  = [];
+		$next = PHP_INT_MAX;
+		foreach ( array_reverse( $rows, true ) as $i => $row ) {
+			$cap[ $i ] = $next;
+			$next      = $row['order'] ?? $next;
+			if ( 'item' === $row['kind'] ) {
+				unset( $place[ YSMenuRouter::slug_key( (string) $row['item']['slug'] ) ] );
+			}
+		}
+		$prev = 0;
+		$max  = max( [ 0, ...array_column( $place, 0 ) ] );
+		foreach ( $rows as $i => $row ) {
+			if ( null === $row['order'] ) {
+				$above               = isset( $place[ $row['behind'] ] ) ? min( $place[ $row['behind'] ][0] + 1, $cap[ $i ] ) : 0;
+				$rows[ $i ]['order'] = $row['last'] ? $max + 10 : max( $prev, $above );
+			}
+			$prev = $rows[ $i ]['order'];
+			$max  = max( $max, $prev );
+		}
+		return $rows;
+	}
+
+	/**
+	 * v1.3.2：「主選單（頂層）」分頁的列（哪些列、什麼順序見 wp_native_table()）。
+	 *
+	 * @param array<int, array<string, mixed>>   $items          get_all_admin_menu_items( true )。
+	 * @param array<string, array<string,mixed>> $saved_by_slug  wp_native 已存設定（以 slug 索引）。
+	 * @param array<int|string, mixed>           $saved_items    wp_native 已存的列（含分隔列）。
+	 * @param array<string, array<string,mixed>> $copy_entries   YSMenuRouter::copy_entries()。
+	 * @param array<string, bool>                $promoted_urls  已提升項的 URL => true。
+	 */
+	private static function render_wp_native_rows( array $items, array $saved_by_slug, array $saved_items, array $copy_entries, array $promoted_urls ): void {
 		// v1.7.0：自訂連結（側欄上的代稱＝YSMenuRouter::custom_menu_key()）。只認側欄上真的是自訂連結的那一項：
 		// 網址跟現有選單相同而沒加進側欄的，不會把那個真的選單畫成自訂連結。
 		$custom_by_key = [];
@@ -843,7 +942,7 @@ class YSPermissionAdmin {
 			$custom_by_key[ YSMenuRouter::slug_key( YSMenuRouter::custom_menu_key( $ci['url'] ) ) ] = $ci;
 		}
 
-		foreach ( $render_list as $entry ) {
+		foreach ( self::wp_native_table( $items, $saved_by_slug, $saved_items ) as $entry ) {
 			if ( 'separator' === $entry['kind'] ) {
 				self::render_separator_row( 'wp_native', $entry['title'], $entry['order'] );
 				continue;
@@ -853,6 +952,7 @@ class YSPermissionAdmin {
 			$extra     = [
 				'copy'   => $copy,
 				'custom' => ( null === $copy && ! empty( $entry['item']['custom'] ) ) ? ( $custom_by_key[ YSMenuRouter::slug_key( $item_slug ) ] ?? null ) : null,
+				'kept'   => $entry['kept'],
 			];
 			self::render_item_row( 'wp_native', $entry['item'], $entry['saved'], $entry['order'], $promoted_urls, $extra );
 		}
@@ -1308,7 +1408,8 @@ class YSPermissionAdmin {
 	 * @param int                  $order         最終要寫入 input 的 order 值
 	 * @param array<string, bool>  $promoted_urls （wp_native tab）promoted URL => true，用於標示「已提升」badge
 	 * @param array<string, mixed> $extra         v1.3.0：全部選單分頁子選單列的 parent_title / copy_key / copied；
-	 *                                            主選單分頁的 copy（YSMenuRouter::copy_entries() 的一筆，非複製項為 null）。
+	 *                                            主選單分頁的 copy（YSMenuRouter::copy_entries() 的一筆，非複製項為 null）、
+	 *                                            v1.12.6 kept（位置是在全部選單分頁指定的列：存下的順序值；其他是 null）。
 	 */
 	private static function render_item_row( string $tab, array $item, array $saved, int $order, array $promoted_urls = [], array $extra = [] ): void {
 		$slug           = (string) ( $item['slug'] ?? '' );
@@ -1351,6 +1452,10 @@ class YSPermissionAdmin {
 		$attrs = '';
 		if ( isset( $item['cap'] ) && '' !== (string) $item['cap'] ) {
 			$attrs .= ' data-cap="' . esc_attr( (string) $item['cap'] ) . '"';
+		}
+		if ( isset( $extra['kept'] ) ) {
+			// v1.12.6：沒在這一頁動過就送回這個值，伺服器保留指定的位置（permission.js）。
+			$attrs .= ' data-kept-order="' . (int) $extra['kept'] . '"';
 		}
 		if ( null !== $custom ) {
 			// data-slug 是選單代稱（YSMenuRouter::custom_menu_key()），data-custom-url 是網址（存檔時分辨刪掉的與沒列出來的）。

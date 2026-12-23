@@ -14,8 +14,20 @@ defined( 'ABSPATH' ) || exit;
 
 /** @var string $saved_notice */
 /** @var string $reset_notice */
+/** @var string $failed_notice 沒有存成或沒有套用時的說明。 */
 /** @var array  $cfg */
 /** @var array{url:string}|null $ys_cart_notice v1.11.0：站上有 YS CART 時的提示（YSAdminThemeAdmin::ys_cart_notice()）。 */
+/** @var bool $ys_cart_paints 這裡的設定由站上的 YS CART 畫（YSAdminThemeRenderer::sets_look_for_ys_cart()）。 */
+
+// 由 YS CART 畫而且所有後台頁都套用時，分組標籤一律跟子選單的字色、字級與行高（YSMenuRouter::section_label_yield_css()），那一區的欄位沒有作用，不顯示。
+$ys_am_scope       = (string) ( $cfg['scope'] ?? 'global' );
+$ys_am_label_fixed = $ys_cart_paints && ! empty( $cfg['enabled'] ) && 'ys_only' !== $ys_am_scope;
+$ys_am_label_sub   = '此區可調整其外觀，且不套用 hover 效果。';
+if ( $ys_cart_paints ) {
+	$ys_am_label_sub = $ys_am_label_fixed
+		? '跟 YS CART 一起使用時，字色、字級與行高跟著子選單，不另外設定。'
+		: '此區的設定用在 YS CART 的選單樣式沒有套用的頁面；有套用的頁面，字色、字級與行高跟著子選單。';
+}
 
 $color_fields = [
 	[
@@ -133,7 +145,10 @@ $ys_am_number = static function ( string $key, string $label, string $value, str
 
 $ys_am_value = static fn( string $key, $fallback ): string => (string) ( $cfg[ $key ] ?? $fallback );
 
-echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的配色、字級與行高，含即時預覽與全站皮膚套用。', 'ys-ec-admin-theme-page' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 內已逐欄 escape
+$ys_am_intro = $ys_cart_paints
+	? '顏色與文字大小會套用到 WordPress 後台左側選單、YS CART 頁面裡的 WordPress 選單，以及 YS CART 後台的側欄。'
+	: '自訂側欄與 admin bar 的配色、字級與行高，含即時預覽與全站皮膚套用。';
+echo YSMenuPage::page_open( '原生選單樣式', $ys_am_intro, 'ys-ec-admin-theme-page' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- page_open 內已逐欄 escape
 ?>
 
 	<?php if ( ! empty( $saved_notice ) ) : ?>
@@ -148,6 +163,12 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 		</div>
 	<?php endif; ?>
 
+	<?php if ( ! empty( $failed_notice ) ) : ?>
+		<div class="notice notice-error" role="alert">
+			<p><?php echo esc_html( $failed_notice ); ?></p>
+		</div>
+	<?php endif; ?>
+
 	<?php if ( ! empty( $ys_cart_notice ) ) : // v1.11.0：有 YS CART 時本頁的皮膚設定不會套用（YSAdminThemeRenderer 讓位）。 ?>
 		<div class="ys-admin-note ys-admin-note--warning">
 			<p>
@@ -159,12 +180,14 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 		</div>
 	<?php endif; ?>
 
+	<?php if ( ! $ys_cart_paints ) : // 這一段寫的是本外掛自己畫的樣子；由 YS CART 畫時，說明在頁首標題下面。 ?>
 	<div class="ys-admin-note ys-admin-note--info">
 		<p>
 			<strong>說明：</strong>
 			本頁設定會套用到 WordPress 原生後台選單。啟用後側欄改成自訂配色，桌機寬版的側欄寬度是 300px，子選單改成點右側箭頭收放；側欄收成圖示列時（按了「收合選單」或視窗較窄）維持 WordPress 原生的飛出子選單。停用就完全回到 WordPress 原生外觀與操作。
 		</p>
 	</div>
+	<?php endif; ?>
 
 	<form method="post" action="">
 		<?php wp_nonce_field( YSAdminThemeAdmin::NONCE_ACTION, YSAdminThemeAdmin::NONCE_FIELD ); ?>
@@ -177,8 +200,22 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 						<input type="checkbox" id="enabled" name="enabled" value="1" <?php checked( ! empty( $cfg['enabled'] ) ); ?>>
 						<span class="slider"></span>
 					</span>
-					<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式</strong>預設啟用。關閉後會回到 WordPress 原生外觀；開啟時會套用到所有 wp-admin 頁面。</span>
+					<?php if ( $ys_cart_paints ) : ?>
+						<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式</strong>預設啟用。關閉後 WordPress 選單回到原生外觀。YS CART「進階介面」的後台選單模式會改到同一個開關。</span>
+					<?php else : ?>
+						<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式</strong>預設啟用。關閉後會回到 WordPress 原生外觀；開啟時會套用到所有 wp-admin 頁面。</span>
+					<?php endif; ?>
 				</label>
+				<?php if ( $ys_cart_paints ) : ?>
+					<div class="ysca-field">
+						<label class="ysca-field__label" for="ys-am-theme-scope">套用範圍</label>
+						<select id="ys-am-theme-scope" name="scope" class="ysca-select ys-admin-w-md">
+							<option value="global" <?php selected( $ys_am_scope, 'global' ); ?>>所有後台頁</option>
+							<option value="ys_only" <?php selected( $ys_am_scope, 'ys_only' ); ?>>只有 YS CART 的頁面</option>
+						</select>
+						<p class="ysca-field__hint">選「只有 YS CART 的頁面」時，其他後台頁（包含這一頁）維持 WordPress 原生外觀。</p>
+					</div>
+				<?php endif; ?>
 			</div>
 		</section>
 
@@ -211,7 +248,8 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 		</section>
 
 		<section class="ysca-card">
-			<div class="ysca-card__head"><div><h3 class="ysca-card__title">分組標籤樣式</h3><p class="ysca-card__sub">「分組標籤」＝在選單排序頁插入的「帶標題分隔列」，會在側欄顯示為不可點的區塊小標；此區可調整其外觀，且不套用 hover 效果。</p></div></div>
+			<div class="ysca-card__head"><div><h3 class="ysca-card__title">分組標籤樣式</h3><p class="ysca-card__sub">「分組標籤」＝在選單排序頁插入的「帶標題分隔列」，會在側欄顯示為不可點的區塊小標；<?php echo esc_html( $ys_am_label_sub ); ?></p></div></div>
+			<?php if ( ! $ys_am_label_fixed ) : ?>
 			<?php if ( ! empty( $ys_cart_notice ) ) : ?>
 				<div class="ys-admin-note ys-admin-note--info"><p>已安裝 YS CART：YS CART 的選單樣式套用的頁面，分組標籤與子選單標題的字色、字級和行高照 YS CART 的子選單設定；這一區的設定在其他頁面與停用 YS CART 後生效。</p></div>
 			<?php endif; ?>
@@ -242,6 +280,7 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 					?>
 				</div>
 			</div>
+			<?php endif; ?>
 		</section>
 
 		<section class="ysca-card">
@@ -261,13 +300,13 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 		<section class="ysca-card">
 			<div class="ysca-card__head"><div><h3 class="ysca-card__title">子選單項（展開後的選項）</h3><p class="ysca-card__sub">調整展開子選單內各選項的文字大小、粗細、行高、留白與 hover 背景色；子選單整體「背景色」與「文字顏色」請用上方「顏色」區。</p></div></div>
 			<div class="ysca-card__body">
-				<?php $ys_am_color( 'submenu_hover_bg', '子選項 hover 背景色', $ys_am_value( 'submenu_hover_bg', '' ), '', '滑鼠移到子選項時的背景色；留空＝無 hover 效果。' ); ?>
+				<?php $ys_am_color( 'submenu_hover_bg', '子選項 hover 背景色', $ys_am_value( 'submenu_hover_bg', '' ), '', $ys_cart_paints ? '滑鼠移到子選項時的背景色；留空＝使用上方 Hover 背景色。' : '滑鼠移到子選項時的背景色；留空＝無 hover 效果。' ); ?>
 				<div class="ys-admin-fields">
 					<?php
 					$ys_am_number( 'submenu_font_size', '字級', $ys_am_value( 'submenu_font_size', 14 ), '10', '18', '1', 'px，建議 12-14。' );
 					$ys_am_number( 'submenu_font_weight', '粗細', $ys_am_value( 'submenu_font_weight', 500 ), '100', '900', '100', '100–900，預設 500。' );
 					$ys_am_number( 'submenu_line_height', '行高', $ys_am_value( 'submenu_line_height', 1.45 ), '1.0', '2.5', '0.05', '建議 1.3-1.5。' );
-					$ys_am_number( 'submenu_indent', '面板左縮排', $ys_am_value( 'submenu_indent', 42 ), '0', '80', '1', 'px，YS CART 選單抽屜裡子選單面板的左縮排（預設 42）。WordPress 側欄展開時（含手機抽屜），子選單文字固定對齊上一層名稱，不用這個值。' );
+					$ys_am_number( 'submenu_indent', '面板左縮排', $ys_am_value( 'submenu_indent', 42 ), '0', '80', '1', $ys_cart_paints ? 'px，展開後子選單整塊往右縮的距離，預設 42。' : 'px，YS CART 選單抽屜裡子選單面板的左縮排（預設 42）。WordPress 側欄展開時（含手機抽屜），子選單文字固定對齊上一層名稱，不用這個值。' );
 					?>
 				</div>
 				<div class="ys-admin-fields">
@@ -275,7 +314,7 @@ echo YSMenuPage::page_open( '原生選單樣式', '自訂側欄與 admin bar 的
 					$ys_am_number( 'submenu_item_padding_top', '上留白', $ys_am_value( 'submenu_item_padding_top', 6 ), '0', '40', '1', 'px' );
 					$ys_am_number( 'submenu_item_padding_right', '右留白', $ys_am_value( 'submenu_item_padding_right', 12 ), '0', '60', '1', 'px' );
 					$ys_am_number( 'submenu_item_padding_bottom', '下留白', $ys_am_value( 'submenu_item_padding_bottom', 6 ), '0', '40', '1', 'px' );
-					$ys_am_number( 'submenu_item_padding_left', '左留白', $ys_am_value( 'submenu_item_padding_left', 12 ), '0', '60', '1', 'px。側欄展開時子選單文字固定對齊上一層名稱，左邊不用這個值。' );
+					$ys_am_number( 'submenu_item_padding_left', '左留白', $ys_am_value( 'submenu_item_padding_left', 12 ), '0', '60', '1', $ys_cart_paints ? 'px' : 'px。側欄展開時子選單文字固定對齊上一層名稱，左邊不用這個值。' );
 					?>
 				</div>
 			</div>

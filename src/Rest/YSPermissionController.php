@@ -540,17 +540,25 @@ class YSPermissionController {
 	 * 主選單分頁不送 after（它只有順序欄），1.11.1 以前存一次就把 after 拿掉，全部選單分頁拖好的位置被悄悄改回順序。
 	 * 順序數字改了＝在主選單分頁重新排過，以順序為準，照舊不帶 after。已存的列沒有順序時無從判斷，也保留 after。
 	 * 同一個鍵存了好幾列時照最後一列（設定頁顯示的是最後一列）。
+	 * v1.12.6：設定頁對這種列顯示它在左側選單上的位置，沒動過的送回存下的順序值，拖過、改過數字的另外標 moved：
+	 * 重編之後的數字剛好跟存下的一樣時，也照新的位置。
 	 *
 	 * @param array<int, array<string,mixed>> $submitted 主選單分頁送出的列（已清理）。
 	 * @param array<int, mixed>               $stored    已存的 wp_native 列。
+	 * @param array<int|string, mixed>        $raw       v1.12.6：主選單分頁送出的原始列（看 moved）。
 	 * @return array<int, array<string,mixed>>
 	 */
-	private static function keep_unmoved_anchors( array $submitted, array $stored ): array {
+	private static function keep_unmoved_anchors( array $submitted, array $stored, array $raw ): array {
 		$anchor = [];
 		foreach ( $stored as $row ) {
 			if ( is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) && '' !== $row['slug']
 				&& isset( $row['after'] ) && is_string( $row['after'] ) ) {
 				$anchor[ YSMenuRouter::slug_key( $row['slug'] ) ] = [ 'after' => $row['after'], 'order' => array_key_exists( 'order', $row ) ? (int) $row['order'] : null ];
+			}
+		}
+		foreach ( $raw as $row ) {
+			if ( is_array( $row ) && ! empty( $row['moved'] ) && is_string( $row['slug'] ?? null ) ) {
+				unset( $anchor[ YSMenuRouter::slug_key( sanitize_text_field( $row['slug'] ) ) ] );
 			}
 		}
 		if ( [] === $anchor ) {
@@ -566,6 +574,37 @@ class YSPermissionController {
 			}
 		}
 		return $submitted;
+	}
+
+	/**
+	 * v1.12.6：主選單分頁存檔時，指定位置（after）的列彼此的先後照已存的：接在同一個選單後面的幾項，側欄照存下的先後排，在這一頁改不了
+	 * （拖過、改過數字的已經不帶 after）。管理員自己看不到的不在表格上、存檔時接在最後，以前存一次，看得到的帳號那裡先後就反過來。
+	 *
+	 * @param array<int, mixed> $rows   合併好、準備存的 wp_native 列。
+	 * @param array<int, mixed> $stored 已存的 wp_native 列。
+	 * @return array<int, mixed>
+	 */
+	private static function keep_anchored_order( array $rows, array $stored ): array {
+		$key = static fn( $row ): string => is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) && is_string( $row['after'] ?? null )
+			? YSMenuRouter::slug_key( $row['slug'] )
+			: '';
+		$was = []; // 選單 => 已存的第幾列（同一個選單有兩列時，側欄用第一列）
+		foreach ( array_values( $stored ) as $i => $row ) {
+			$was[ $key( $row ) ] ??= $i;
+		}
+		$at = []; // 準備存的第幾列 => 已存的第幾列
+		foreach ( $rows as $i => $row ) {
+			if ( '' !== $key( $row ) && isset( $was[ $key( $row ) ] ) ) {
+				$at[ $i ] = $was[ $key( $row ) ];
+			}
+		}
+		$places = array_keys( $at );
+		asort( $at );
+		$out = $rows;
+		foreach ( array_keys( $at ) as $n => $i ) {
+			$out[ $places[ $n ] ] = $rows[ $i ];
+		}
+		return $out;
 	}
 
 	/**
@@ -706,6 +745,13 @@ class YSPermissionController {
 		$out = [];
 
 		$out['enabled'] = ! empty( $raw['enabled'] );
+
+		// 套用範圍（跟 YS CART 一起使用時才有）。匯出檔沒有這一項時（來源站沒有 YS CART，或是舊版匯出的）留著這個站原本的。
+		$stored = get_option( \YangSheep\AdminMenu\Theme\YSAdminThemeRenderer::OPTION_KEY, [] );
+		$scope  = $raw['scope'] ?? ( is_array( $stored ) ? ( $stored['scope'] ?? null ) : null );
+		if ( in_array( $scope, \YangSheep\AdminMenu\Theme\YSAdminThemeRenderer::SCOPES, true ) ) {
+			$out['scope'] = $scope;
+		}
 
 		$color_keys = [
 			'admin_main_bg', 'menu_bg', 'menu_text_color', 'menu_icon_color', 'admin_bar_bg',
@@ -877,10 +923,13 @@ class YSPermissionController {
 				// v1.12.0：access_also 以伺服器已存的為準（keep_unknown_fields() 帶過去），按了「移除」的頁才拿掉。
 				// v1.11.2：複製／已移到主選單的列順序沒改時，保留它在「全部選單」分頁拖好的位置（keep_unmoved_anchors()）。
 				[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
-					self::merge_unrendered_items(
-						self::keep_unmoved_anchors( self::keep_unknown_fields( $submitted, $stored, 'wp_native' ), $stored ),
-						$stored,
-						$slice['rendered_slugs'] ?? null
+					self::keep_anchored_order(
+						self::merge_unrendered_items(
+							self::keep_unmoved_anchors( self::keep_unknown_fields( $submitted, $stored, 'wp_native' ), $stored, $slice['items'] ),
+							$stored,
+							$slice['rendered_slugs'] ?? null
+						),
+						$stored
 					),
 					$stored,
 					self::access_also_removals( $slice['items'] )
@@ -2340,6 +2389,8 @@ class YSPermissionController {
 	 * 跳過 separator（slug 'separator1'/'separator2' 等）— 但保留在 sidebar
 	 * 視覺上有意義的真實 menu items，使 admin 能完整管理。
 	 *
+	 * v1.12.6：$with_labels＝連本外掛的分組標籤也列在它的位置（label＝true，設定頁「主選單（頂層）」分頁的表格照左側選單列時用）。
+	 *
 	 * @return array<int, array{slug:string,title:string,icon:string,position:mixed}>
 	 */
 	/**
@@ -2366,7 +2417,7 @@ class YSPermissionController {
 		return [ $m, $s ];
 	}
 
-	public static function get_all_admin_menu_items(): array {
+	public static function get_all_admin_menu_items( bool $with_labels = false ): array {
 		[ $menu ] = self::listing_menus();
 
 		if ( empty( $menu ) ) {
@@ -2394,6 +2445,9 @@ class YSPermissionController {
 			}
 			// 跳過本外掛注入的分組標籤（帶標題的分隔列），避免被當成真實選單重複列出
 			if ( 0 === strpos( $slug, 'ys-ec-sep-' ) || false !== strpos( $classes, 'ys-am-section-label' ) ) {
+				if ( $with_labels ) {
+					$out[] = [ 'slug' => $slug, 'title' => wp_strip_all_tags( (string) ( $item[0] ?? '' ) ), 'label' => true ];
+				}
 				continue;
 			}
 

@@ -334,6 +334,7 @@
 
                     // v1.11.0：送出當下的狀態。存成功後以它為基準（表格上存下的列、「不在側欄上的頁面規則」每一列的設定），
                     // 不是回應回來時畫面上的樣子：送出之後才改、才刪的照樣算沒存，下次照樣送、離開頁面照樣提醒。
+                    markRenumbered( tbody );
                     var sentRendered = renderedAtSend( tbody, tab );
                     var sent = saveState.begin( unlistedTbody ? unlistedSnapshot( unlistedTbody ) : {} );
 
@@ -495,6 +496,16 @@
             }
         } );
     }
+    // v1.12.6：「主選單」分頁裡位置是在「全部選單」分頁指定的列（data-kept-order＝存下的順序值；順序欄顯示的是它在左側選單上的位置）：
+    // 這一頁改過它的順序數字，也算親手放過。拖動時整張表重編，reassignOrder() 會標。
+    function markRenumbered( tbody ) {
+        Array.prototype.forEach.call( tbody.querySelectorAll( 'tr[data-kept-order]' ), function ( r ) {
+            var inp = r.querySelector( '.ys-ec-order-input' );
+            if ( inp && inp.value !== inp.defaultValue ) {
+                markPlaced( r );
+            }
+        } );
+    }
     // 送出當下標著的列：列 => 流水號。
     function placedMarks( tbody ) {
         return Array.prototype.map.call( tbody.querySelectorAll( 'tr[data-ys-placed]' ), function ( r ) {
@@ -502,8 +513,10 @@
         } );
     }
     // 存成功：拿掉這次送出時標著、之後沒再拖動的標記（送出之後又拖的，下次照樣送）。
+    // v1.12.6：「主選單」分頁送過的列，伺服器已經改照順序數字排，之後跟一般列一樣送（拿掉 data-kept-order）。
     function clearPlaced( tbody, placed ) {
         ( placed || [] ).forEach( function ( p ) {
+            p.row.removeAttribute( 'data-kept-order' );
             if ( p.row.getAttribute( 'data-ys-placed' ) === p.mark ) {
                 p.row.removeAttribute( 'data-ys-placed' );
             }
@@ -808,7 +821,17 @@
             if ( ! row.getAttribute( 'data-slug' ) ) {
                 return;
             }
-            items.push( readRowItem( row ) );
+            var rowItem = readRowItem( row );
+            // v1.12.6：位置是在「全部選單」分頁指定的列：這一頁沒動過就送回存下的順序值（伺服器保留指定的位置）；
+            // 拖過、改過數字的照表上的數字，標 moved。
+            if ( row.hasAttribute( 'data-kept-order' ) ) {
+                if ( row.hasAttribute( 'data-ys-placed' ) ) {
+                    rowItem.moved = true;
+                } else {
+                    rowItem.order = parseInt( row.getAttribute( 'data-kept-order' ), 10 ) || 0;
+                }
+            }
+            items.push( rowItem );
         } );
         var copies = collectCopies( 'wp_native' );
         var newItems = document.getElementById( 'ys-ec-new-items-visibility' );
@@ -2235,18 +2258,19 @@
         iconPanelField = null;
     }
 
-    // 重新指派某清單內各列 order = (i+1)*10（跳過 hint / 非資料列）。
-    // 重新指派各列 order = (i+1)*10（拖曳後；跳過複製／提升列，它們的位置用 after 記錄）。
+    // 重新指派各列 order = (i+1)*10（拖曳後；「全部選單」分頁的複製／提升列沒有順序欄，位置用 after 記錄）。
+    // v1.12.6：「主選單」分頁的複製項也跟著編號（以前跳過，拖了沒有作用）；位置原本是在「全部選單」分頁指定的列改照表上的數字。
     function reassignOrder( listEl ) {
         var i = 0;
         Array.prototype.forEach.call( listEl.querySelectorAll( 'tr' ), function ( row ) {
-            if ( row.getAttribute( 'data-copy' ) === '1' || row.getAttribute( 'data-promoted' ) === '1' ) {
+            var inp = row.querySelector( '.ys-ec-order-input' );
+            if ( ! inp ) {
                 return;
             }
-            var inp = row.querySelector( '.ys-ec-order-input' );
-            if ( inp ) {
-                i += 1;
-                inp.value = i * 10;
+            i += 1;
+            inp.value = i * 10;
+            if ( row.hasAttribute( 'data-kept-order' ) ) {
+                markPlaced( row );
             }
         } );
     }

@@ -16,12 +16,32 @@ class YSAdminThemeRenderer {
 
 	public const OPTION_KEY = 'ys_admin_menu_theme_config';
 
+	/** 皮膚讓位給 YS CART 的紀錄（每個版本記一次；跟 YS CART 同步樣式設定時不記，見 YSThemeConfigBridge）。 */
+	public const STAND_DOWN_OPTION = 'ys_admin_menu_theme_stand_down_logged_version';
+
+	/** 有這個常數的 YS CART 會收起自己的「原生選單樣式」頁，改由本外掛的頁面設定、它來畫。 */
+	private const YS_CART_YIELDS_CONST = 'YangSheep\\Ecommerce\\Permission\\YSMenuOwnership::YIELDS_MENU_LOOK';
+
+	/** 由 YS CART 畫的時候才有的「套用範圍」（scope）：所有後台頁，或只有 YS CART 的頁面。本外掛自己畫時一律所有後台頁。 */
+	public const SCOPES = [ 'global', 'ys_only' ];
+
+	/** 由 YS CART 畫的時候，沒設的值跟本外掛自己畫時不同的幾項：套用範圍，以及子選單項內距（它是上下 0、左右 10）。 */
+	public const YS_CART_DEFAULTS = [
+		'scope'                       => 'global',
+		'submenu_item_padding_top'    => 0,
+		'submenu_item_padding_right'  => 10,
+		'submenu_item_padding_bottom' => 0,
+		'submenu_item_padding_left'   => 10,
+	];
+
 	/**
 	 * 註冊 hook：在所有 wp-admin 頁面套用皮膚。
 	 */
 	public static function register(): void {
 		if ( self::should_stand_down() ) {
-			self::log_stand_down_once();
+			if ( ! self::sets_look_for_ys_cart() ) {
+				self::log_stand_down_once();
+			}
 			return;
 		}
 
@@ -51,11 +71,21 @@ class YSAdminThemeRenderer {
 	}
 
 	/**
+	 * 站上的 YS CART 收起了自己的「原生選單樣式」頁：在本外掛這一頁設定、由它畫，兩邊的設定由 YSThemeConfigBridge 保持一致。
+	 * 舊版 YS CART 沒有那個常數，回 false（照舊由它自己那一頁設定）。只讀常數，不呼叫它的任何方法。
+	 */
+	public static function sets_look_for_ys_cart(): bool {
+		return self::should_stand_down()
+			&& defined( self::YS_CART_YIELDS_CONST )
+			&& true === constant( self::YS_CART_YIELDS_CONST );
+	}
+
+	/**
 	 * Record the ownership decision once per standalone version.
 	 */
 	private static function log_stand_down_once(): void {
 		$version    = defined( 'YS_ADMIN_MENU_VERSION' ) ? (string) YS_ADMIN_MENU_VERSION : 'unknown';
-		$option_key = 'ys_admin_menu_theme_stand_down_logged_version';
+		$option_key = self::STAND_DOWN_OPTION;
 
 		if ( function_exists( 'get_option' ) && $version === (string) get_option( $option_key, '' ) ) {
 			return;
@@ -218,10 +248,12 @@ class YSAdminThemeRenderer {
 	}
 
 	/**
+	 * 沒存過的值。由 YS CART 畫的時候用它的（YS_CART_DEFAULTS）。
+	 *
 	 * @return array<string, mixed>
 	 */
-	private static function default_config(): array {
-		return [
+	public static function default_config(): array {
+		$defaults = [
 			'enabled'               => true,
 			'admin_main_bg'         => '#f5f7fb',
 			'menu_bg'               => '#1f2937',
@@ -263,6 +295,8 @@ class YSAdminThemeRenderer {
 			'opensub_bg'                 => '',
 			'current_bg'                 => '',
 		];
+
+		return self::sets_look_for_ys_cart() ? array_merge( $defaults, self::YS_CART_DEFAULTS ) : $defaults;
 	}
 
 	/**

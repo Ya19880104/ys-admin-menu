@@ -1,6 +1,6 @@
 # YS Admin Menu
 
-目前版本：**1.12.5**。
+目前版本：**1.12.6**。
 
 WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、隱藏、重新命名、改色、角色權限、個別使用者覆寫、直接網址防護，外加原生選單樣式美化與白牌。
 
@@ -59,7 +59,10 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
       - 存檔時以伺服器已存的為準：頁面上沒動的、頁面開著期間才併進來的，存檔都不會拿掉。每一條各有一個「移除」，按了只拿掉那一條，其他條照留，按「儲存設定」才生效；在表格上按 × 把整列移除時全部一起刪（確認視窗會提醒）。這是設定頁上唯一會放寬這幾條的地方，由能使用本外掛的管理員自己按，跟其他設定一樣走設定頁的存檔（要有管理員權限、能使用本外掛，並帶設定頁的安全驗證碼）（WP-CLI 的 `import restore` 與合併時的 `remove_fields` 另見「給其他外掛的介面」）。
       - 一列最多 5 條；「套用到底下的子選單」不會帶走或蓋掉子選單自己的這幾條。同一頁有兩列（例如合併時新增的列與表格上的列層級不同）時，存檔把它們的移轉來的限制併到表格上那一列；合起來超過 5 條時整批不存，請先按那一列用不到的那幾條的「移除」。
   - 「以某位使用者試算」（v1.7.0）：搜尋一個帳號，表上每一列標出他在側欄看不看得到、直接開網址進不進得去（v1.12.0 起帶參數的連結列連參數一起算）。照已儲存的設定與 WordPress 權限算，不切換身分；WordPress 自己的選單規則（例如子選單全部沒權限時頂層也不顯示）、「顯示在別的上層」（照原本的上層算）與「新出現的頂層選單」不在試算範圍。一次最多算 600 列（表格的列在前、「不在側欄上的頁面規則」在後），超過時畫面寫明最後幾列沒有算（v1.11.0）。
-  - 設定裡還沒有的頂層選單（主選單分頁存過順序之後才裝的外掛加的）出現在它在 WordPress 原本的相對位置（v1.12.4 起；以前一律排在最後）：接在原本排在它前面、已存進設定的選單後面，同一個選單後面有好幾個時照原本的先後；那個選單這個帳號看不到時再往前找，前面沒有已存的選單時才排在最後。WordPress 原本的分隔線、已移到主選單但主選單分頁沒有它那一列的項目、還沒存進主選單分頁的自訂連結照舊排在最後。主選單分頁列出這些還沒存過的選單時位置跟側欄一樣；按「儲存設定」時它們的順序值跟著前面那個已存的選單（排在最後的接在表格最後），不動任何東西直接存，側欄與表格的順序都不變。更新到 1.12.4 時不寫入任何設定。
+  - 設定裡還沒有的頂層選單（主選單分頁存過順序之後才裝的外掛加的）出現在它在 WordPress 原本的相對位置（v1.12.4 起；以前一律排在最後）：接在原本排在它前面、已存進設定的選單後面，同一個選單後面有好幾個時照原本的先後；那個選單這個帳號看不到時，還是排在它的位置（v1.12.6 起；1.12.4、1.12.5 會再往前找，可能排進別的分組）；前面沒有已存的選單時才排在最後。WordPress 原本的分隔線、已移到主選單但主選單分頁沒有它那一列的項目、還沒存進主選單分頁的自訂連結照舊排在最後。主選單分頁列出這些還沒存過的選單時位置跟側欄一樣；按「儲存設定」時它們的順序值跟著前面那個已存的選單（排在最後的接在表格最後），不動任何東西直接存，側欄與表格的順序都不變。更新到 1.12.4 時不寫入任何設定。
+  - 其他外掛在 WordPress 最後一步改順序（filter `menu_order`，例如 WooCommerce 把排在它上面的「商品」拉回它的下面）時（v1.12.6 起）：主選單分頁存過的選單照設定頁的順序；在「全部選單」分頁指定了位置的項目（複製、移到主選單的）緊接在指定的選單後面；還沒存進設定的選單，那個外掛有搬動它就照那個外掛排的位置，沒有就留在原處。主選單分頁從沒存過順序的站照那些外掛的順序。在 `menu_order` 的最後一個優先序（`PHP_INT_MAX`）才改順序、又比本外掛晚登記的外掛不在範圍內。
+  - 主選單分頁的表格由上到下就是左側選單的順序（v1.12.6 起）。複製、移到主選單的項目也列在它在左側選單上的位置：位置是在「全部選單」分頁拖的，在這一頁沒動它，按「儲存設定」維持原本的位置；在這一頁拖過任何一列（整張表重新編號）或改過它的數字，之後照這一頁的順序。指定接在後面的那個選單不在（外掛停用、刪除，或那是這個帳號看不到的複製項）時，項目留在那個選單存下的位置；那個選單沒有存過順序時，緊接在原來的選單後面。左側選單不顯示的列（底下沒有選單的分組標籤、「誰看得到」把自己也擋掉的選單）照樣列在表格上，才改得回去。
+  - 每個帳號看到的先後，就是設定頁上的順序扣掉他看不到的選單（v1.12.6 起）。帳號進不了某個頂層選單本身、但進得了底下的子選單時，WordPress 把那個選單換成第一個進得去的子選單（沒有「使用者」權限的帳號是「個人資料」；進不了佈景主題頁的帳號，「外觀」開的是「自訂」）：照原本那個選單的位置排，那個選單的改名、顏色與規則不套過去；能使用本外掛的帳號，照他在設定頁上看到的那一列。外掛只替某些帳號登記的選單，其他帳號那裡沒有它的位置可以參考，接在它後面的項目照沒有它的時候排。還沒存進設定、又被其他外掛搬動的選單（存過順序之後才安裝 WooCommerce 的「商品」）和接在它後面的項目，在看不到「WooCommerce」或「商品」的帳號那裡照 WordPress 原本的位置；在主選單分頁存一次之後就跟設定頁一樣。
   - 「新出現的頂層選單」（v1.7.0，主選單分頁，預設「所有人照一般規則」）：改成「先只給能使用本外掛的帳號看」時，設定裡還沒有的頂層選單（主選單分頁存過之後才裝的外掛加的）只有能使用本外掛的人在側欄看得到；在主選單分頁存一次之後照一般規則。只管側欄；WordPress 核心選單、自訂連結、本外掛的選單不算新的。只有其他角色才看得到的頂層選單（你自己的側欄沒有）不會出現在你的表上，也就存不進設定：開了這個選項，它們會一直藏著。
   - 「僅限本人」（v1.7.0 起兩個分頁一致）：表上顯示側欄實際生效的設定；存檔時同一個選單在另一個分頁的列也改成同一個帳號。兩個分頁設得不一樣時（1.6.0 以前存的），設定頁會提示，存一次就統一。
   - 「不在側欄上的頁面規則」（v1.11.0，兩個分頁各一區，只在有這類規則時出現；v1.12.0 起「全部選單」分頁一定出現）：設定裡有、但你的側欄上沒有的頁面規則，例如不是選單的頁面（`options.php`）、停用中外掛的頁面、只有其他角色或帳號看得到的選單。這些規則照樣生效（直接開網址照樣擋）。每一列寫明為什麼不在表上，可以改「誰看得到」與「隱藏」，或按 × 移除，按「儲存設定」生效；同一個頁面有好幾列設定時一起改、一起刪：修改時順序、名稱、顏色、開新分頁與 YS CART 寫入的可見規則都保留，移除會連同整列（含 YS CART 寫入的可見規則）刪掉。「僅限本人」綁給別的帳號的只能看；綁定的帳號已不存在（刪掉的帳號、從別站匯入的設定）的只能移除，這種頁面在移除之前連管理員都打不開。一次最多修改 1000 個、移除 1000 個頁面，超過就整批不存並顯示錯誤；同一次存檔表格送出的頁面以表格為準。存檔期間（還沒回應）又改、又刪的照樣算沒存，要再按一次「儲存設定」。「以某位使用者試算」也算這一區（只看網址）。
@@ -86,7 +89,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
   - **複製到主選單**：原位置保留，主選單另外多一個連到同一頁的項目（也可以把該列拖到「複製區」）。同一個子選單只能複製一次。儲存後到「主選單（頂層）」分頁，複製項標示「複製」，可排序、改名、換圖示、套色、限制角色、隱藏或刪除；刪除複製項不影響原子選單。複製項的角色、隱藏、僅限本人只管複製項，原子選單照它自己的規則（v1.5.1 起；外部網址的子選單以前會連帶套到原子選單）。「設定 → 一般」這類父選單預設頁也可以複製。
   - 兩者的連結都用原生父層組合的網址，頁面、權限、外掛的頁面掛鉤照舊。原子選單看得到、進得去的帳號才看得到複製項。
   - 高亮規則：同一頁只標一個目前所在。原位置優先（原父選單展開、原子選單標為目前頁）；原父選單對這個帳號隱藏時改標複製項。
-- **原生選單樣式**：自訂 wp-admin 側欄與 admin bar 的顏色、字級、行高，支援即時預覽與一鍵重設。站上有 YS CART 時這一頁的設定不會套用（見下面「跟 YS CART 一起使用」），頁首下方會提醒（v1.11.0）。
+- **原生選單樣式**：自訂 wp-admin 側欄與 admin bar 的顏色、字級、行高，支援即時預覽與一鍵重設。站上有 YS CART 時，看 YS CART 的版本：它收起了自己的「原生選單樣式」頁的，在這一頁設定；還有自己那一頁的，這一頁的設定不會套用，頁首下方會提醒（見下面「跟 YS CART 一起使用」）。
 - **主選單的顏色**（「主選單（頂層）」分頁每一列的「顏色」）：只管平常的樣子；滑過去、鍵盤聚焦、浮出子選單開著、目前所在的選單照原生選單樣式（本外掛或 YS CART 的）或 WordPress 配色的 hover 字色（v1.11.0 起；以前這幾種狀態也套用設定的顏色）。
 - **白牌設定**（四個分頁）：
   - **後台品牌**：上傳 LOGO（取代頂層選單圖示、也可放在左側選單最上方）、後台頁尾文字、後台背景色、資料清除設定。
@@ -114,8 +117,13 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 ### 跟 YS CART 一起使用（v1.11.0 補充說明）
 
 - **選單路由由本外掛負責**：外掛主檔載入時宣告 `YS_ADMIN_MENU_OWNS_MENU_ROUTING`，YS CART（2.56.3 起）看到就不套用自己的選單路由；側欄的排序、隱藏、改名、各項顏色、分組標籤、「誰看得到」與直接網址的防護都照本外掛的設定。
-- **側欄的外觀由 YS CART 負責**：站上有 YS CART 時，本外掛的「原生選單樣式」（皮膚與點箭頭收放的子選單）整個不載入，側欄的配色、字級、留白由 YS CART 的「原生選單樣式」頁設定。本外掛那一頁照樣能存，但「啟用」「顏色」「文字大小」「選單項留白」「子選單項」不會套用，停用 YS CART 後才生效；頁首下方有提醒與前往 YS CART 那一頁的連結（v1.11.0）。「分組標籤樣式」：YS CART 的選單樣式套用的頁面，分組標籤與子選單標題的字色、字級和行高跟著 YS CART 的子選單設定（v1.12.0）；其他頁面與停用 YS CART 後照本外掛的設定。
-- 主選單分頁設的「顏色」只管平常的樣子，滑過去與目前所在的選單照 YS CART「原生選單樣式」的 hover 字色（v1.11.0）。
+- **側欄的外觀在本外掛設定，由 YS CART 畫**（YS CART 選單上沒有「原生選單樣式」的版本）：本外掛主檔載入時宣告 `YS_ADMIN_MENU_OWNS_MENU_LOOK`，YS CART 看到就收起自己的「原生選單樣式」頁，舊網址轉到本外掛那一頁。本外掛自己的皮膚不載入，側欄、頂端工具列、YS CART 頁面裡的 WordPress 選單都由 YS CART 照本外掛的設定畫。
+  - 本外掛那一頁多一欄「套用範圍」（所有後台頁、只有 YS CART 的頁面），以前在 YS CART 那一頁設定。啟用開關跟 YS CART「進階介面」的後台選單模式是同一個，兩邊改了都算數。
+  - 第一次一起使用時，設定以 YS CART 現在的為準帶進本外掛，外觀不變；本外掛原本設定過的樣式另存在 `ys_admin_menu_theme_config_before_ys_cart`。「選單項留白」「子選單項」的內距、粗細、縮排與三個背景色在 YS CART 沒有對應的設定，帶過來時一律是沒設。先用本外掛、後來才裝 YS CART（它還沒存過樣式）的站反過來，照本外掛的設定。
+  - 分組標籤與子選單標題的字色、字級和行高跟著子選單；套用範圍是「所有後台頁」時，「分組標籤樣式」不顯示欄位。
+  - 每次儲存都同步到 `ys_ec_admin_theme_config`。停用本外掛後，YS CART 那一頁回來，外觀是停用前最後的樣子。
+- **側欄的外觀由 YS CART 負責**（YS CART 選單上有「原生選單樣式」的舊版本）：本外掛的「原生選單樣式」（皮膚與點箭頭收放的子選單）整個不載入，側欄的配色、字級、留白由 YS CART 的「原生選單樣式」頁設定。本外掛那一頁照樣能存，但「啟用」「顏色」「文字大小」「選單項留白」「子選單項」不會套用，停用 YS CART 後才生效；頁首下方有提醒與前往 YS CART 那一頁的連結（v1.11.0）。「分組標籤樣式」：YS CART 的選單樣式套用的頁面，分組標籤與子選單標題的字色、字級和行高跟著 YS CART 的子選單設定（v1.12.0）；其他頁面與停用 YS CART 後照本外掛的設定。
+- 主選單分頁設的「顏色」只管平常的樣子，滑過去與目前所在的選單照「原生選單樣式」的 hover 字色（v1.11.0）。
 - 本外掛每次存檔、停用時把選單設定同步到 `ys_ec_menu_config`，停用本外掛時 YS CART 讀那一份（見下面「給其他外掛的介面」）。刪除本外掛時，除非確定沒裝 YS CART（外掛目錄與每個子目錄都讀得到、硬碟上沒有 YS CART 的檔、外掛清單與啟用中清單都沒有），否則保留這一份（v1.11.0 起；以前 YS CART 沒啟用時會一起刪）。
 
 ### 多站台（v1.12.0 補充說明）
@@ -329,6 +337,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 | `YSAdminMenuApi::config_sha256(): string` | v1.12.0。資料庫裡本外掛設定原值的 sha256；沒有設定或出錯時回空字串。先讀它，再當 `merge_import()` 的 `expect_sha256` 帶進去 |
 | `YSAdminMenuApi::merge_import( array $incoming, array $opts = [] ): array` | v1.12.0。把翻好的權限規則併進目前這個站的設定（只會變嚴；不開 REST 路由、不出後台提醒；會寫設定）。`$incoming` 是 `[ 'wp_native' => [ 'items' => […] ], 'ys_cart' => [ 'items' => […] ] ]`：每列 `slug`、`access` 必填（`ACCESS_FORMAT_VERSION` 的格式），全部選單分頁另看 `level`、`parent_slug`，可以帶 `access_cascade`（true）與 `url_match`（`'subset'`），其他欄位不收；兩個清單合起來最多 2000 列，超過回 `invalid`。送來的規則一律放進本外掛那一列的 `access_also`（移轉來的限制，也要過），那一列自己的 `access` 照留；`access_also` 不算那一頁自己的規則，上層勾了串聯的子頁照樣跟著上層擋（兩邊都要過）。同一條規則（名單不看順序、旗標一樣）已經在了是 `unchanged`，同一份再送一次不會重複堆。對不到的在「全部選單」分頁新增只帶 `access_also` 的列（那個分頁已經有這一頁別的層級的列時併進那一列）。`$opts`：`dry_run`、`source`（只收 key 字元，最長 40 字）、`expect_sha256`（不符回 conflict；有帶但不是 64 位十六進位回 `invalid`）、`remove_fields`（只收 `visibility`，只從有對到、沒跳過、而且 `dropped` 是空的列拿掉）。回傳 `result`（`dry_run`、`saved`、`unchanged`、`conflict`、`failed`、`invalid`）、`sha256_before`、`sha256_after`、`backup`（寫入前備份的序號）、`counts`（`added`、`merged`、`unchanged`、`skipped`）、`rows`（逐列 `tab`、`slug`、`level`、`parent_slug`、`result`、`reason`、`kept_existing`（那一列原本有自己的 `access`，照留）、`dropped`、`stored_in`（規則放進哪裡：`merged`、`added` 是 `access_also`，其他是空字串）、`kept_core_rule`（要的旗標被拿掉，所以那一列 Core 的 `visibility` 照留），帳號不在站上時另有 `unknown_users`）；`conflict`、`failed`、`invalid` 另有 `error`。跳過的原因：`no_access`、`own_page`、`link_only`（`./` 開頭的複製項、外部網址，以及主選單分頁的複製項、已移到主選單的連結、自訂連結；同一個網址在全部選單分頁的子選單列照樣併得進去）、`bad_slug`、`too_many`（一列已有 5 條，既有的一條都不拿掉）、`limit`（分頁會超過 1000 列）；旗標不符串聯、子集規則的條件時拿掉，記在 `dropped`。寫入前備份一份（最近 3 份，`wp ys-admin-menu import backups`、`restore <n> --yes`；最新一份跟現在的設定一樣時不再存，寫入沒成功時撤回，備份存不進去時回 `failed`、不寫設定），比對原值再寫、讀回確認，遷移紀錄記一筆 `import_merge`。設定的原值讀不出來（不是陣列也不是 JSON）時回 `failed`、不寫。出錯時回 `failed`，不丟例外。**呼叫前**先 `class_exists()`、看 `API_VERSION` 至少 2 並 `method_exists()`；要送 `access_cascade`、`url_match` 時，再確認 `ACCESS_FEATURES` 有 `cascade`、`url_match:subset` |
 | `YS_ADMIN_MENU_OWNS_MENU_ROUTING` | 外掛主檔載入時宣告為 true：本外掛負責選單路由 |
+| `YS_ADMIN_MENU_OWNS_MENU_LOOK` | 外掛主檔載入時宣告為 true：選單的配色、字級與留白在本外掛的「原生選單樣式」頁（`admin.php?page=ys-admin-menu-theme`）設定。YS CART 看到就收起自己那一頁，外觀照舊由它畫 |
+| `ys_ec_admin_theme_config` | YS CART 畫選單樣式時讀的設定。YS CART 收起自己那一頁時，本外掛每次儲存樣式都寫一份過去；兩邊不一樣時（例如本外掛停用期間在 YS CART 改過），下一次打開後台以這一份為準帶回本外掛。除了 YS CART 原本的鍵，另有 `menu_item_padding_*`、`submenu_item_padding_*`、`submenu_font_weight`、`submenu_indent`、`submenu_hover_bg`、`opensub_bg`、`current_bg`，只在店家調整過時才有 |
 | `YSMenuRouter::url_allows( string $page, array $config, int $user_id ): bool`、`YSMenuRouter::get_config(): array`、`YSMenuRouter::current_user_can_access_admin_slug( string $slug, ?int $user_id = null, ?string $parent = null ): bool`、`YSAccess::can_manage(): bool`、`YSLoginPage::is_enabled(): bool` | 供 YS CART 直接呼叫（其中 `YSLoginPage::is_enabled()` YS CART 3.0.1 起就在呼叫），簽章與意思不改；新寫的程式請改用 `YSAdminMenuApi` |
 | `url_allows()` 的頁面寫法 | `admin.php?page=X` 的 X、`.php` 檔名、`edit.php?post_type=X`；分類列表頁是 `edit-tags.php?taxonomy=X`，自訂文章類型的分類另帶 `&post_type=Y`（`YSMenuRouter::taxonomy_page_key()`） |
 | 「白牌設定 › 登入頁」 | `admin.php?page=ys-admin-menu-whitelabel&tab=login`（`YSMenuPage::SLUG_SETTINGS`） |
@@ -341,6 +351,8 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 |------|------|
 | `YS_ECOMMERCE_VERSION` | 有沒有 YS CART：原生選單樣式讓位、解除安裝保留 `ys_ec_menu_config`、「YS 工具箱」用商店圖示還是方塊圖示 |
 | `YangSheep\Ecommerce\Frontend\YSAdminThemeRenderer`（類別在不在） | 有它時本外掛的原生選單樣式讓位 |
+| `YangSheep\Ecommerce\Permission\YSMenuOwnership::YIELDS_MENU_LOOK`（true） | YS CART 會收起自己的「原生選單樣式」頁：本外掛的樣式設定同步到 `ys_ec_admin_theme_config`，設定頁多「套用範圍」。沒有這個常數的 YS CART 照舊由它自己那一頁設定 |
+| `YangSheep\Ecommerce\Frontend\YSAdminThemeRenderer::applies_for_request()` | YS CART 的選單樣式在這一頁有沒有套用（只決定「原生選單樣式」頁要不要即時預覽） |
 | `YangSheep\Ecommerce\Admin\YSAdminThemeAdmin::PAGE_SLUG` | 「原生選單樣式」頁的提醒連結（v1.11.0） |
 | body class `ys-theme-active` 與 YS CART「原生選單樣式」印的 CSS 變數 `--ys-theme-submenu-text`、`--ys-theme-submenu-font-size`、`--ys-theme-submenu-line-height`、`--ys-theme-menu-item-x` | 有 YS CART 時分組標籤與子選單標題的外觀（v1.12.0） |
 | `YangSheep\Ecommerce\Permission\YSMenuRouter::is_ys_cart_admin_slug()` | 「僅允許存取受保護的管理選單」 |
@@ -352,7 +364,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 - **命名空間**：`YangSheep\AdminMenu`
 - **設定儲存**（wp_options；v1.6.0 的登入次數限制另有三張資料表，見「登入次數限制」一節）：
   - `ys_admin_menu_config` — 選單與權限設定（JSON）。子選單複製到主選單存在 `top_copies.items[]`（每筆只記來源 `slug`、`parent_slug`）；複製項在主選單的排序、名稱、圖示（`icon`）等存在 `wp_native.items[]`，`slug` 是 `./` 開頭的選單代稱（例：`./options-writing.php`）
-  - `ys_admin_menu_theme_config` — 原生選單樣式設定
+  - `ys_admin_menu_theme_config` — 原生選單樣式設定；`ys_admin_menu_theme_config_before_ys_cart` — 第一次跟 YS CART 同步樣式時，本外掛原本設定的備份（只寫一次，不自動載入）
   - `ys_admin_menu_logo_url` / `ys_admin_menu_footer_text` — 白牌
   - v1.5.0 YS CART 選單搬家：`ys_admin_menu_moves_applied`（遷移標記：版本、對照的 sha256、本外掛的規則版本、已套用的 `since:slug`、有沒有還沒關掉的提醒；自動載入。後台提醒只在它記著有提醒時才去讀遷移紀錄；沒有 YS CART V3 的站不會遷移，平常後台頁不會多查資料庫）、`ys_admin_menu_moves_log`（遷移紀錄與提醒）、`ys_admin_menu_moves_lock`（遷移時的暫時鎖，值是拿到鎖的請求自己的 token）、`ys_admin_menu_config_pre_moves_b1`（遷移前備份，最後一段是 YS CART 的搬家版本）、`ys_admin_menu_core_copy_pre_activation`（啟用時改用 YS CART 搬家前備份之前，另存的 YS CART 那份原字串），後四種不自動載入
 - **YS CART 的搬家版本**：本外掛只認得 b1（`YSMenuConfigBridge::KNOWN_CORE_MOVES_VERSIONS`）。YS CART 的搬家版本換成 b1 以外的版本時，本外掛要同時更新，否則啟用時改回 1.4.0 的做法（沿用 YS CART 那份）。
@@ -372,7 +384,7 @@ WordPress 後台選單管理工具 — wp-admin 原生選單的拖拉排序、�
 
 ## 注意事項
 
-- 本外掛與 YS CART 內建的選單管理功能為同一套機制（兩者皆在 `admin_menu` priority 9999 套用設定）。兩者都啟用時由本外掛負責選單路由，YS CART（2.56.3 起）不套用自己那一套；側欄的外觀由 YS CART 負責（見上面「跟 YS CART 一起使用」）。
+- 本外掛與 YS CART 內建的選單管理功能為同一套機制（兩者皆在 `admin_menu` priority 9999 套用設定）。兩者都啟用時由本外掛負責選單路由，YS CART（2.56.3 起）不套用自己那一套；側欄的外觀由 YS CART 畫，在哪一頁設定看 YS CART 的版本（見上面「跟 YS CART 一起使用」）。
 - 設定以 `ys_admin_menu_*` option 為準；每次儲存會同步一份到 `ys_ec_menu_config`，供 YS CART 核心在本外掛停用時接手。YS CART 核心接手時不會顯示「複製到主選單」的項目（其他設定照常）。本外掛停用、由 YS CART V3 接手時：副本裡只要有任何一列 YS 頂層選單（包含「YS CART 平台」、「YS 工具箱」等平台列；在本外掛的「主選單（頂層）」分頁存過就會有），YS CART 就照這份設定的順序排側欄；從未存過的套用 YS CART 的預設順序：商家功能接在「控制台」之後，平台列接在「設定」之後。
 
 ## 作者

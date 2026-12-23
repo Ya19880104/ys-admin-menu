@@ -28,6 +28,29 @@
 	// 預覽 <style> 元素 id（與後端 inject 區分）
 	var PREVIEW_STYLE_ID = 'ys-ec-admin-theme-preview';
 
+	// PHP 給的設定：defaults＝沒填時的值；painter＝由誰畫（'self' 本外掛、'ys_cart' YS CART、'none' YS CART 但這一頁沒套用）。
+	var settings = window.ysEcAdminTheme || {};
+	var defaults = settings.defaults || {};
+
+	// 由 YS CART 畫的時候也預覽的細部設定：[ 欄位, CSS 變數, 單位 ]。
+	var DETAIL_NUMBERS = [
+		[ 'menu_item_padding_top', '--ys-theme-menu-item-pt', 'px' ],
+		[ 'menu_item_padding_right', '--ys-theme-menu-item-pr', 'px' ],
+		[ 'menu_item_padding_bottom', '--ys-theme-menu-item-pb', 'px' ],
+		[ 'menu_item_padding_left', '--ys-theme-menu-item-pl', 'px' ],
+		[ 'submenu_item_padding_top', '--ys-theme-submenu-item-pt', 'px' ],
+		[ 'submenu_item_padding_right', '--ys-theme-submenu-item-pr', 'px' ],
+		[ 'submenu_item_padding_bottom', '--ys-theme-submenu-item-pb', 'px' ],
+		[ 'submenu_item_padding_left', '--ys-theme-submenu-item-pl', 'px' ],
+		[ 'submenu_font_weight', '--ys-theme-submenu-font-weight', '' ],
+		[ 'submenu_indent', '--ys-theme-submenu-indent', 'px' ],
+	];
+	var DETAIL_COLORS = [
+		[ 'submenu_hover_bg', '--ys-theme-submenu-hover-bg' ],
+		[ 'opensub_bg', '--ys-theme-opensub-bg' ],
+		[ 'current_bg', '--ys-theme-current-bg' ],
+	];
+
 	$( function () {
 		initColorPickers();
 		bindLivePreview();
@@ -82,34 +105,55 @@
 	function readForm() {
 		return {
 			enabled: $( 'input[name="enabled"]' ).is( ':checked' ),
-			admin_main_bg: getValue( 'admin_main_bg', '#f0f0f1' ),
-			menu_bg: getValue( 'menu_bg', '#1d2327' ),
-			menu_text_color: getValue( 'menu_text_color', '#f0f0f1' ),
+			admin_main_bg: getValue( 'admin_main_bg' ),
+			menu_bg: getValue( 'menu_bg' ),
+			menu_text_color: getValue( 'menu_text_color' ),
 			// v2.39.15 NEW 4 個欄位
-			menu_icon_color: getValue( 'menu_icon_color', '#a7aaad' ),
-			submenu_bg: getValue( 'submenu_bg', '#1d2327' ),
-			submenu_text_color: getValue( 'submenu_text_color', '#bcc0c4' ),
-			admin_bar_text_color: getValue( 'admin_bar_text_color', '#f0f0f1' ),
-			admin_bar_bg: getValue( 'admin_bar_bg', '#1d2327' ),
-			menu_hover_bg: getValue( 'menu_hover_bg', '#2271b1' ),
-			menu_hover_text_color: getValue( 'menu_hover_text_color', '#ffffff' ),
-			menu_font_size: clamp( parseFloat( $( 'input[name="menu_font_size"]' ).val() ), 10, 20, 14 ),
-			menu_line_height: clamp( parseFloat( $( 'input[name="menu_line_height"]' ).val() ), 1.0, 2.5, 1.5 ),
-			submenu_font_size: clamp( parseFloat( $( 'input[name="submenu_font_size"]' ).val() ), 10, 18, 13 ),
-			submenu_line_height: clamp( parseFloat( $( 'input[name="submenu_line_height"]' ).val() ), 1.0, 2.5, 1.4 ),
+			menu_icon_color: getValue( 'menu_icon_color' ),
+			submenu_bg: getValue( 'submenu_bg' ),
+			submenu_text_color: getValue( 'submenu_text_color' ),
+			admin_bar_text_color: getValue( 'admin_bar_text_color' ),
+			admin_bar_bg: getValue( 'admin_bar_bg' ),
+			menu_hover_bg: getValue( 'menu_hover_bg' ),
+			menu_hover_text_color: getValue( 'menu_hover_text_color' ),
+			menu_font_size: getNumber( 'menu_font_size', 10, 20 ),
+			menu_line_height: getNumber( 'menu_line_height', 1.0, 2.5 ),
+			submenu_font_size: getNumber( 'submenu_font_size', 10, 18 ),
+			submenu_line_height: getNumber( 'submenu_line_height', 1.0, 2.5 ),
 		};
 	}
 
 	/**
-	 * 從 input 取值，若為空白則用 fallback
+	 * 細部設定的變數（只在由 YS CART 畫的時候預覽）。範圍照欄位的 min／max；顏色沒填時用 Hover 背景色。
+	 *
+	 * @param {string} hoverBg
+	 * @returns {string[]}
+	 */
+	function readDetails( hoverBg ) {
+		return DETAIL_NUMBERS.map( function ( row ) {
+			var input = $( 'input[name="' + row[ 0 ] + '"]' );
+			return '    ' + row[ 1 ] + ': ' + getNumber( row[ 0 ], parseFloat( input.attr( 'min' ) ), parseFloat( input.attr( 'max' ) ) ) + row[ 2 ] + ';';
+		} ).concat( DETAIL_COLORS.map( function ( row ) {
+			return '    ' + row[ 1 ] + ': ' + ( getValue( row[ 0 ] ) || hoverBg ) + ';';
+		} ) );
+	}
+
+	/**
+	 * 從 input 取值，若為空白則用預設值（跟存檔時一樣）
 	 *
 	 * @param {string} name
-	 * @param {string} fallback
 	 * @returns {string}
 	 */
-	function getValue( name, fallback ) {
+	function getValue( name ) {
 		var val = ( $( 'input[name="' + name + '"]' ).val() || '' ).trim();
-		return val ? val : fallback;
+		return val ? val : ( defaults[ name ] || '' );
+	}
+
+	/**
+	 * 從數字 input 取值，夾在範圍內；不是數字時用預設值
+	 */
+	function getNumber( name, min, max ) {
+		return clamp( parseFloat( $( 'input[name="' + name + '"]' ).val() ), min, max, defaults[ name ] );
 	}
 
 	/**
@@ -132,6 +176,11 @@
 	 *     會自動消費 variables；preview 改 variable 值即時生效
 	 */
 	function applyPreview() {
+		// YS CART 的選單樣式沒有套用在這一頁（它的 CSS 也沒載入）：預覽不出來，畫面維持 WordPress 原生。
+		if ( 'none' === settings.painter ) {
+			return;
+		}
+
 		var cfg = readForm();
 		var existing = document.getElementById( PREVIEW_STYLE_ID );
 
@@ -148,6 +197,10 @@
 		document.body.classList.add( 'ys-theme-active' );
 
 		var css = buildCss( cfg );
+		if ( 'ys_cart' === settings.painter ) {
+			document.body.classList.add( 'ys-theme-details' );
+			css += '\n:root {\n' + readDetails( cfg.menu_hover_bg ).join( '\n' ) + '\n}';
+		}
 		if ( ! existing ) {
 			existing = document.createElement( 'style' );
 			existing.id = PREVIEW_STYLE_ID;

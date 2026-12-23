@@ -33,6 +33,7 @@ use YangSheep\AdminMenu\Dashboard\YSDashboardWidgets;
 use YangSheep\AdminMenu\Menu\YSAdminBarFilter;
 use YangSheep\AdminMenu\Menu\YSMenuConfigBridge;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
+use YangSheep\AdminMenu\Menu\YSMenuOrder;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
 use YangSheep\AdminMenu\Cli\YSMenuMovesCommand;
 use YangSheep\AdminMenu\Cli\YSLoginGuardCommand;
@@ -40,6 +41,7 @@ use YangSheep\AdminMenu\Cli\YSClientIpCommand;
 use YangSheep\AdminMenu\Cli\YSLoginUrlCommand;
 use YangSheep\AdminMenu\Cli\YSImportCommand;
 use YangSheep\AdminMenu\Theme\YSAdminThemeRenderer;
+use YangSheep\AdminMenu\Theme\YSThemeConfigBridge;
 use YangSheep\AdminMenu\Rest\YSRouteRegistrar;
 use YangSheep\AdminMenu\Admin\YSMenuPage;
 use YangSheep\AdminMenu\Admin\YSWhiteLabelAdmin;
@@ -77,6 +79,8 @@ final class YSAdminMenuPlugin {
 
 		// 1. 選單路由引擎 — 套用排序/隱藏/重命名/改色/role/per-user/URL guard
 		YSMenuRouter::register();
+		// v1.12.6：存過的頂層順序，不讓其他外掛在 WordPress 最後一步（menu_order）改掉。
+		YSMenuOrder::register();
 		// v1.5.0：YS CART V3 重新分組選單時，把已存的設定搬到新的上層選單（admin_menu 9000，比路由引擎早）。
 		YSMenuMovesMigrator::register();
 		if ( defined( 'WP_CLI' ) && WP_CLI && class_exists( '\WP_CLI' ) ) {
@@ -97,7 +101,8 @@ final class YSAdminMenuPlugin {
 		// 上方工具列：指向「這個帳號被隱藏的選單」的連結一併拿掉，不留點了是 404 的入口。
 		YSAdminBarFilter::register();
 
-		// 2. 原生選單樣式渲染 — 全 wp-admin 皮膚（CSS 變數 + runtime CSS）
+		// 2. 原生選單樣式渲染 — 全 wp-admin 皮膚（CSS 變數 + runtime CSS）。跟 YS CART 一起使用時由它畫，設定先跟它拉齊。
+		YSThemeConfigBridge::register();
 		YSAdminThemeRenderer::register();
 
 		// 3. REST 路由 — ys-admin-menu/v1（選單列舉 / 設定讀寫）
