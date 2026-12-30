@@ -25,6 +25,8 @@ namespace YangSheep\AdminMenu\Login;
 
 use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Admin\YSWhiteLabelAdmin;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorLogin;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorScreen;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -367,6 +369,10 @@ final class YSLoginPage {
 			'confirmaction' => __( '確認', 'ys-admin-menu' ),
 		];
 		$title    = $titles[ $action ] ?? self::get_title();
+		// 兩步驟登入的第二步頁（v1.13.0）；其他頁面不載入兩步驟登入的程式。
+		if ( 'login' !== $action && ! isset( $titles[ $action ] ) && YSTwoFactorLogin::LOGIN_ACTION === $action ) {
+			$title = YSTwoFactorScreen::title();
+		}
 		$subtitle = 'login' === $action ? self::get_subtitle() : '';
 
 		$head  = '<div class="ys-am-login-head">';

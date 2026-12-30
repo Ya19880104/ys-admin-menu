@@ -92,7 +92,7 @@ final class YSAccessAdmin {
 				<div class="ysca-card__head"><div>
 					<h3 class="ysca-card__title">誰能使用 YS 選單管理</h3>
 					<p class="ysca-card__sub">
-						這裡只管「YS 選單管理」這幾頁與它們的設定（選單與權限、原生選單樣式、白牌設定、後台精簡），不影響側欄上的其他選單。
+						這裡只管「YS 選單管理」這幾頁與它們的設定（選單與權限、原生選單樣式、白牌設定、後台精簡、操作歷史、兩步驟登入），不影響側欄上的其他選單。
 						沒被勾選的管理員在側欄看不到「YS 選單管理」，直接開設定頁或呼叫設定 API 也會被擋。YS 工具箱（外掛市集、Hub 設定）不在這裡的範圍內。
 					</p>
 				</div></div>

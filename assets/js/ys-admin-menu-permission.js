@@ -66,6 +66,7 @@
     // 內容改變才會唸；用 hidden 切換時區域跟內容一起出現，有的報讀器不唸。文字沒變就不重寫（每打一個字都會呼叫）。
     var isDirty = false;
     var saveState = null;
+    var topOrder = null; // v1.13.0：頂層順序（YSAdminMenuTopOrder，bootMainTable 建）；null＝表格沒有帶順序指紋。
     function syncUnsavedNote() {
         var note = document.getElementById( 'ys-ec-unsaved-note' );
         if ( ! note ) {
@@ -83,8 +84,12 @@
     function markClean() { isDirty = false; syncUnsavedNote(); }
     // v1.12.2：表格裡的輸入、勾選都算修改，只有「誰看得到」面板的「加帳號」搜尋框例外：打字只是找帳號，
     // 真的選了帳號時（帳號搜尋那一段）另外呼叫 markDirty()。
+    // v1.13.0：拖拉元件在拖的途中也會送 change（對象是整張表），那不是有人改了欄位；真的換了位置才算（拖拉的 onEnd）。
     function markDirtyFromField( e ) {
         var t = e && e.target;
+        if ( t && t.matches && ! t.matches( 'input, select, textarea' ) ) {
+            return;
+        }
         if ( t && t.classList && t.classList.contains( 'ys-ec-access-user-search' ) ) {
             return;
         }
@@ -114,6 +119,10 @@
                 window.jQuery( tbody ).find( '.ys-ec-color-picker' ).wpColorPicker( { change: markDirty, clear: markDirty } );
             } catch ( e ) { /* swallow */ }
         }
+        // v1.13.0：頂層順序與分組標籤（兩個分頁共用同一份，ys-admin-menu-top-order.js）。
+        topOrder = window.YSAdminMenuTopOrder ? window.YSAdminMenuTopOrder.create( tbody, 'wp_native' !== tab, 'wp_native' === tab ? rowSlug : function ( row ) {
+            return row.getAttribute( 'data-top' ) || '';
+        } ) : null;
         setupSortable( tbody, tab );
         setupIconPickers( table );
 
@@ -128,8 +137,10 @@
         // v1.11.0：「不在側欄上的頁面規則」那一區：載入時每一列的設定是基準，存檔時只送跟基準不同的（改過的與移除的，unlisted）；
         // 存成功後基準換成送出當下的快照（YSAdminMenuSaveState），送出之後才改的下次照樣送。
         var unlistedTbody = document.getElementById( 'ys-ec-unlisted-rows' );
-        if ( ! window.YSAdminMenuSaveState ) {
-            setStatus( saveStatus, '缺少存檔元件（ys-admin-menu-save-state.js），請重新整理頁面後再修改', '#dc2626' );
+        var missing = ! window.YSAdminMenuSaveState ? 'ys-admin-menu-save-state.js'
+            : ( table.hasAttribute( 'data-top-state' ) && ! window.YSAdminMenuTopOrder ? 'ys-admin-menu-top-order.js' : '' );
+        if ( missing ) {
+            setStatus( saveStatus, '缺少存檔元件（' + missing + '），請重新整理頁面後再修改', '#dc2626' );
             if ( saveBtn ) { saveBtn.disabled = true; }
             return;
         }
@@ -217,6 +228,7 @@
                 var newRow = temp.firstElementChild;
                 if ( newRow ) {
                     tbody.appendChild( newRow );
+                    if ( topOrder ) { topOrder.added( newRow ); }
                     var titleInput = newRow.querySelector( '.ys-ec-separator-title' );
                     if ( titleInput ) { titleInput.focus(); }
                     if ( newRow.scrollIntoView ) { newRow.scrollIntoView( { behavior: 'smooth', block: 'center' } ); }
@@ -228,16 +240,12 @@
         // 「+ 新增空白標題」 separator — 直接插入一列可即時編輯的分隔列。
         if ( addSepBtn ) {
             addSepBtn.addEventListener( 'click', function () {
-                var maxOrder = 0;
-                Array.prototype.forEach.call( tbody.querySelectorAll( '.ys-ec-order-input' ), function ( inp ) {
-                    var v = parseInt( inp.value || '0', 10 ) || 0;
-                    if ( v > maxOrder ) { maxOrder = v; }
-                } );
                 var temp = document.createElement( 'tbody' );
-                temp.innerHTML = renderSeparatorRow( '', maxOrder + 10, tab );
+                temp.innerHTML = renderSeparatorRow( '', topOrder ? topOrder.nextOrder() : nextOrder( tbody ), tab );
                 var newRow = temp.firstElementChild;
                 if ( newRow ) {
                     tbody.appendChild( newRow );
+                    if ( topOrder ) { topOrder.added( newRow ); }
                     var titleInput = newRow.querySelector( '.ys-ec-separator-title' );
                     if ( titleInput ) { titleInput.focus(); }
                     if ( newRow.scrollIntoView ) { newRow.scrollIntoView( { behavior: 'smooth', block: 'center' } ); }
@@ -345,6 +353,10 @@
                         payload = Object.assign( payload, { unlisted: unlistedPayload( unlistedTbody, saveState.baseline(), tab ) } );
                     }
                     var sentAfter = sentAfters( payload ); // v1.11.2：這次送了位置（after）的列。
+                    var sentOrder = topOrder ? topOrder.take() : null;
+                    if ( sentOrder ) {
+                        payload.top_order = topOrder.payload( sentOrder );
+                    }
 
                     postMenuConfig( payload )
                         .then( function ( ok ) {
@@ -362,7 +374,13 @@
                                 renderedCopies  = sentRendered.copies;
                                 renderedCustom  = sentRendered.custom;
                                 renderedSelf    = sentRendered.self;
-                                if ( clean ) {
+                                if ( sentOrder ) {
+                                    topOrder.saved( sentOrder, ok );
+                                }
+                                if ( clean && ok.top_order_elsewhere ) {
+                                    markClean();
+                                    setStatus( saveStatus, '已儲存 ✓ 別的分頁也改過主選單的順序，已一併保留；重新整理後看得到', '#b45309' );
+                                } else if ( clean ) {
                                     markClean();
                                     setStatus( saveStatus, '已儲存 ✓', '#16a34a', 3000 );
                                 } else {
@@ -426,6 +444,11 @@
             custom:     customRows.map( function ( c ) { return c.url; } ).filter( function ( u ) { return '' !== u; } ),
             customRows: customRows
         };
+    }
+
+    // v1.13.0：主選單分頁一列在側欄上的代稱（自訂連結照目前填的網址）。
+    function rowSlug( row ) {
+        return ( row.getAttribute( 'data-custom' ) === '1' ? customMenuKey( ( row.querySelector( '.ys-ec-custom-url' ) || {} ).value ) : row.getAttribute( 'data-slug' ) ) || '';
     }
 
     // ── 收集目前列的 slug / 頂層複製鍵（rendered 清單用） ──
@@ -703,7 +726,8 @@
         var moveEl = row.querySelector( '.ys-ec-display-parent' );
         var item = {
             slug:           row.getAttribute( 'data-custom' ) === '1' ? customMenuKey( ( row.querySelector( '.ys-ec-custom-url' ) || {} ).value ) : row.getAttribute( 'data-slug' ),
-            order:          parseInt( ( row.querySelector( '.ys-ec-order-input' ) || {} ).value || '0', 10 ) || 0,
+            // v1.13.0：全部選單分頁的頂層列：順序欄是主選單的順序（另外送，top_order），這裡是它在整份清單裡的順序值。
+            order:          parseInt( row.getAttribute( 'data-list-order' ) || ( row.querySelector( '.ys-ec-order-input' ) || {} ).value || '0', 10 ) || 0,
             roles:          who.roles,
             color:          colorEl ? colorEl.value : null,
             title_override: titleEl ? titleEl.value : '',
@@ -713,6 +737,10 @@
             self_only_uid:  selfOnlyUid,
             promote_to_top: false
         };
+        // v1.13.0：還沒排過順序的子選單，這一組沒動過就不送順序值（ys-admin-menu-top-order.js 動到那一組時會拿掉這個標記）。
+        if ( topOrder && row.hasAttribute( 'data-unordered' ) ) {
+            delete item.order;
+        }
         if ( iconEl ) {
             item.icon = iconEl.value.replace( /^\s+|\s+$/g, '' );
         }
@@ -849,12 +877,24 @@
         };
     }
 
+    // v1.13.0：這一頁拖過、改過數字的子選單與子選單標題（YSAdminMenuTopOrder 標的）：有些子選單沒列在這一頁上時，伺服器才分得出動的是哪一個。
+    function withMoved( row, item ) {
+        if ( row.hasAttribute( 'data-sub-moved' ) ) {
+            item.moved = true;
+        }
+        return item;
+    }
+
     function buildYsCartPayload( tbody, renderedSlugs, renderedTopKeys, renderedCopies, renderedSelf ) {
         var ysItems = [];
         var topCopies = [];
         var topRows = [];
 
         Array.prototype.forEach.call( tbody.querySelectorAll( 'tr' ), function ( row ) {
+            // v1.13.0：分組標籤跟主選單分頁同一份（top_order），不放進全部選單的清單。
+            if ( topOrder && row.getAttribute( 'data-separator' ) === '1' && row.getAttribute( 'data-subhead' ) !== '1' ) {
+                return;
+            }
             // 分隔列 → ys_cart.items。
             if ( row.getAttribute( 'data-separator' ) === '1' ) {
                 var sepTitleInput = row.querySelector( '.ys-ec-separator-title' );
@@ -866,9 +906,9 @@
                 // v1.7.0：子選單標題：記下它夾在哪個上層的子選單之間（依目前位置判斷）。
                 if ( row.getAttribute( 'data-subhead' ) === '1' ) {
                     sep.subhead = true;
-                    sep.parent_slug = subheadParent( row );
+                    sep.parent_slug = topOrder ? ( row.getAttribute( 'data-parent' ) || '' ) : subheadParent( row );
                 }
-                ysItems.push( sep );
+                ysItems.push( withMoved( row, sep ) );
                 return;
             }
             // 父選單預設頁列：只提供複製，不是可管理的選單列。
@@ -897,7 +937,7 @@
             }
             // 一般頂層／子選單列。
             if ( row.getAttribute( 'data-slug' ) ) {
-                ysItems.push( readRowItem( row ) );
+                ysItems.push( withMoved( row, readRowItem( row ) ) );
             }
         } );
 
@@ -968,6 +1008,9 @@
     // 這個頂層列前面最靠近的「頂層錨點」代稱（真實頂層 data-slug，或另一個複製／提升列的 data-copy-key）；
     // 沒有就回空字串＝排在最前面。據此存 after，重新載入與側欄順序一致。
     function computeAfter( row ) {
+        if ( topOrder ) {
+            return topOrder.after( row );
+        }
         var prev = row.previousElementSibling;
         while ( prev ) {
             if ( prev.getAttribute( 'data-separator' ) !== '1' && prev.getAttribute( 'data-self-row' ) !== '1' ) {
@@ -1063,6 +1106,12 @@
                     } else {
                         var msg = ( res.data && ( res.data.error || res.data.message ) ) || '未知錯誤';
                         setStatus( statusEl, '匯入失敗：' + msg, '#dc2626' );
+                        // v1.13.0：已經換掉一部分：畫面上的表格是舊的，重新載入才不會又存回去。
+                        if ( res.data && res.data.reload ) {
+                            markClean();
+                            window.alert( '匯入失敗：' + msg );
+                            window.location.reload();
+                        }
                     }
                 } )
                 .catch( function ( err ) {
@@ -1090,12 +1139,24 @@
             animation: 150,
             ghostClass: 'sortable-ghost',
             onEnd: function ( evt ) {
-                // v1.11.2：拖動的那一列（拖起來又放回原處不算）。
-                if ( evt && evt.item && evt.oldIndex !== evt.newIndex ) {
-                    markPlaced( evt.item );
+                if ( ! evt || ! evt.item || evt.oldIndex === evt.newIndex ) {
+                    return; // 拖起來又放回原處：什麼都沒變，數字也不重編。
                 }
-                reassignOrder( tbody );
                 markDirty();
+                if ( topOrder && 'wp_native' !== tab ) {
+                    // v1.13.0：全部選單分頁：底下的子選單跟著頂層走，頂層的位置另外送（top_order）。
+                    // 這次不在側欄上的複製項沒有位置可以比，照舊記它接在誰後面。
+                    topOrder.dropped( evt.item );
+                    if ( ! evt.item.hasAttribute( 'data-top' ) && evt.item.hasAttribute( 'data-copy-key' ) ) {
+                        markPlaced( evt.item );
+                    }
+                    return;
+                }
+                markPlaced( evt.item );
+                reassignOrder( tbody );
+                if ( topOrder ) {
+                    topOrder.moved( evt.item );
+                }
             }
         } );
     }
@@ -1130,6 +1191,7 @@
             newTab:       false
         } );
         insertAfterGroup( tbody, parent, tr );
+        if ( topOrder ) { topOrder.added( tr ); }
         markPlaced( tr ); // v1.11.2：剛插進來的列，存檔時送它的位置。
         renderIconPreview( tr.querySelector( '.ys-ec-icon-field' ) );
         flashRow( tr );
@@ -1162,6 +1224,7 @@
         insertAfterGroup( tbody, parent, tr );
         markPlaced( tr ); // v1.11.2：剛插進來的列，存檔時送它的位置。
         sub.parentNode.removeChild( sub );
+        if ( topOrder ) { topOrder.added( tr ); }
         renderIconPreview( tr.querySelector( '.ys-ec-icon-field' ) );
         flashRow( tr );
         syncCopyButtons();
@@ -1189,6 +1252,7 @@
         } );
         insertAfterGroup( tbody, parent, tr );
         top.parentNode.removeChild( top );
+        if ( topOrder ) { topOrder.added( tr ); }
         flashRow( tr );
         syncCopyButtons();
         return true;
@@ -2005,8 +2069,12 @@
         if ( row.getAttribute( 'data-copy' ) === '1' || row.getAttribute( 'data-promoted' ) === '1' ) {
             return row.getAttribute( 'data-copy-key' ) || '';
         }
+        // v1.13.0：換到別的上層顯示的，算在現在顯示的那一組。
+        if ( row.hasAttribute( 'data-shown-under' ) ) {
+            return row.getAttribute( 'data-shown-under' );
+        }
         if ( row.getAttribute( 'data-level' ) === 'top' ) {
-            return row.getAttribute( 'data-slug' ) || '';
+            return row.getAttribute( 'data-group' ) || row.getAttribute( 'data-slug' ) || '';
         }
         return row.getAttribute( 'data-parent' ) || '';
     }
@@ -2541,7 +2609,7 @@
             .then( function ( r ) { return r.json().then( function ( data ) { return { ok: r.ok, data: data }; } ); } )
             .then( function ( res ) {
                 if ( res.ok && res.data && res.data.success ) {
-                    return true;
+                    return res.data; // v1.13.0：帶著存好之後的順序指紋（top_order_state）。
                 }
                 var msg = ( res.data && ( res.data.error || res.data.message ) ) || '未知錯誤';
                 setStatus( document.getElementById( 'ys-ec-save-status' ), '錯誤：' + msg, '#dc2626' );

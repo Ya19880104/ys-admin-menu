@@ -76,12 +76,6 @@ body.ys-theme-active #adminmenu .wp-submenu li {
     margin: 0;
 }
 
-/* 子選單項 hover / focus 背景（可控；未設定＝transparent 無效果） */
-body.ys-theme-active #adminmenu .wp-submenu a:hover,
-body.ys-theme-active #adminmenu .wp-submenu a:focus {
-    background: var( --ys-theme-submenu-hover-bg );
-}
-
 /* ── 展開版面：側欄寬度 ≥ 100px 才套用（桌機寬版 300px、未收合的原生 160px、手機抽屜） ── */
 @container ys-am-menu (min-width: 100px) {
 
@@ -335,10 +329,10 @@ body.ys-theme-active #adminmenu li.wp-has-current-submenu > a .wp-menu-image::be
     color: var( --ys-theme-hover-text );
 }
 
-/* Native submenu links use softer states than parent rows. */
+/* 子選單項 hover / focus：背景是「子選項 hover 背景色」，沒設時是淡一點的 Hover 背景色（YSAdminThemeRenderer::output() 決定）。 */
 body.ys-theme-active #adminmenu .wp-submenu a:hover,
 body.ys-theme-active #adminmenu .wp-submenu a:focus {
-    background: color-mix(in srgb, var( --ys-theme-hover-bg ) 28%, transparent);
+    background: var( --ys-theme-submenu-hover-bg );
     color: var( --ys-theme-hover-text );
 }
 

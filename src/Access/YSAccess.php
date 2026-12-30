@@ -232,6 +232,17 @@ final class YSAccess {
 	}
 
 	/**
+	 * v1.13.0：本外掛自己的後台頁。YSMenuPage::add_menu() 只替能使用本外掛的帳號登記，其他管理員的側欄沒有、直接開網址也進不去。
+	 * 「我的兩步驟登入」在「個人資料」底下，每個看得到後台的人都有，不在這裡。
+	 */
+	public const OWN_PAGES = [ 'ys-admin-menu', 'ys-admin-menu-theme', 'ys-admin-menu-whitelabel', 'ys-admin-menu-declutter', 'ys-admin-menu-history', 'ys-admin-menu-two-factor' ];
+
+	/** v1.13.0：這一頁是本外掛自己的頁時，那個帳號能不能使用本外掛；其他頁一律 true（試算用）。 */
+	public static function own_page_allows( string $page, int $user_id ): bool {
+		return ! in_array( $page, self::OWN_PAGES, true ) || self::user_can_manage( $user_id );
+	}
+
+	/**
 	 * 「只有指定帳號」模式下、已確認有 manage_options 的帳號：在不在清單裡（清單失效時一律可以）。
 	 * 在清單裡就直接可以（自己有效＝清單至少有一個有效帳號，不會退回預設）；不在清單裡時，找到第一個有效帳號就確定不行，
 	 * 不必對整份清單逐一查權限（effective() 才需要整份）。

@@ -32,7 +32,7 @@
 	var settings = window.ysEcAdminTheme || {};
 	var defaults = settings.defaults || {};
 
-	// 由 YS CART 畫的時候也預覽的細部設定：[ 欄位, CSS 變數, 單位 ]。
+	// 細部設定：[ 欄位, CSS 變數, 單位 ]。
 	var DETAIL_NUMBERS = [
 		[ 'menu_item_padding_top', '--ys-theme-menu-item-pt', 'px' ],
 		[ 'menu_item_padding_right', '--ys-theme-menu-item-pr', 'px' ],
@@ -84,7 +84,7 @@
 	 */
 	function bindLivePreview() {
 		$( document ).on( 'input change', 'input[type="number"]', applyPreview );
-		$( document ).on( 'change', 'input[name="enabled"]', applyPreview );
+		$( document ).on( 'change', 'input[name="enabled"], input[name="admin_bg_everywhere"]', applyPreview );
 	}
 
 	/**
@@ -124,7 +124,7 @@
 	}
 
 	/**
-	 * 細部設定的變數（只在由 YS CART 畫的時候預覽）。範圍照欄位的 min／max；顏色沒填時用 Hover 背景色。
+	 * 細部設定的變數。範圍照欄位的 min／max；顏色沒填時用 Hover 背景色（本外掛畫的子選項 hover 用淡一點的）。
 	 *
 	 * @param {string} hoverBg
 	 * @returns {string[]}
@@ -134,7 +134,8 @@
 			var input = $( 'input[name="' + row[ 0 ] + '"]' );
 			return '    ' + row[ 1 ] + ': ' + getNumber( row[ 0 ], parseFloat( input.attr( 'min' ) ), parseFloat( input.attr( 'max' ) ) ) + row[ 2 ] + ';';
 		} ).concat( DETAIL_COLORS.map( function ( row ) {
-			return '    ' + row[ 1 ] + ': ' + ( getValue( row[ 0 ] ) || hoverBg ) + ';';
+			var unset = 'submenu_hover_bg' === row[ 0 ] && 'self' === settings.painter ? 'color-mix(in srgb, ' + hoverBg + ' 28%, transparent)' : hoverBg;
+			return '    ' + row[ 1 ] + ': ' + ( getValue( row[ 0 ] ) || unset ) + ';';
 		} ) );
 	}
 
@@ -176,6 +177,8 @@
 	 *     會自動消費 variables；preview 改 variable 值即時生效
 	 */
 	function applyPreview() {
+		previewBackground();
+
 		// YS CART 的選單樣式沒有套用在這一頁（它的 CSS 也沒載入）：預覽不出來，畫面維持 WordPress 原生。
 		if ( 'none' === settings.painter ) {
 			return;
@@ -196,10 +199,9 @@
 		// enabled → 加 body class（companion CSS 才會 match），寫入 variables
 		document.body.classList.add( 'ys-theme-active' );
 
-		var css = buildCss( cfg );
+		var css = buildCss( cfg ) + '\n:root {\n' + readDetails( cfg.menu_hover_bg ).join( '\n' ) + '\n}';
 		if ( 'ys_cart' === settings.painter ) {
 			document.body.classList.add( 'ys-theme-details' );
-			css += '\n:root {\n' + readDetails( cfg.menu_hover_bg ).join( '\n' ) + '\n}';
 		}
 		if ( ! existing ) {
 			existing = document.createElement( 'style' );
@@ -207,6 +209,25 @@
 			document.head.appendChild( existing );
 		}
 		existing.textContent = css;
+	}
+
+	/**
+	 * 「沒有套用選單樣式的後台頁也用這個顏色」另外有一條比較優先的樣式（YSWhiteLabelAdmin::print_admin_bg_style()），一起預覽。
+	 */
+	function previewBackground() {
+		var style = document.getElementById( 'ys-admin-menu-admin-bg' );
+		if ( ! $( 'input[name="admin_bg_everywhere"]' ).is( ':checked' ) ) {
+			if ( style ) {
+				style.textContent = '';
+			}
+			return;
+		}
+		if ( ! style ) {
+			style = document.createElement( 'style' );
+			style.id = 'ys-admin-menu-admin-bg';
+			document.head.appendChild( style );
+		}
+		style.textContent = 'body.wp-admin{background-color:' + getValue( 'admin_main_bg' ) + ' !important;}';
 	}
 
 	/**

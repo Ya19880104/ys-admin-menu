@@ -872,10 +872,12 @@ body.ys-am-login .ys-am-login-footer a:hover {
 		margin: 0;
 		/* 下方留頁尾文字那一行（16px），大標就落在字標與頁尾中間，和 YS CRM 一樣。 */
 		padding: 48px 48px 64px;
-		overflow: hidden;
 	}
 
-	/* 兩團淡藍光暈：左半邊的右上（品牌藍）與左下（青），超出左半邊的部分裁掉。 */
+	/*
+	 * 兩團淡藍光暈：左半邊的右上（品牌藍）與左下（青）。v1.13.0：右上那團跨過中線的部分不裁掉——
+	 * 左右兩半是同一片底色，裁掉會在畫面正中間留下一條直線。登入卡片在它上面。
+	 */
 	body.ys-am-login .ys-am-login-brand::before,
 	body.ys-am-login .ys-am-login-brand::after {
 		content: "";

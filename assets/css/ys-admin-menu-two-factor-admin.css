@@ -1,0 +1,439 @@
+/**
+ * YS Admin Menu v1.13.0：兩步驟登入的設定頁、使用者頁、自己的頁，與緩衝中的精靈外框。
+ * 顏色、字級、間距都用中央樣式的變數；這裡只有中央樣式沒有的排列。
+ */
+
+/* 側欄比較短的帳號（例如編輯），內容也短時底色要鋪滿整個畫面 */
+body.ys-admin-screen:has(.ys-am-2fa) #wpcontent {
+	min-height: calc(100vh - var(--wp-admin--admin-bar--height, 32px));
+}
+
+/* ─── 設定頁 ─── */
+
+.ys-am-2fa-row .ysca-field__hint,
+.ys-am-2fa-row .ysca-field__error {
+	margin: 6px 0 0;
+}
+
+.ys-am-2fa-choice,
+.ys-am-2fa-methods {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 24px;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.ys-am-2fa-methods {
+	flex-direction: column;
+	align-items: flex-start;
+}
+
+.ys-am-2fa-choice > legend,
+.ys-am-2fa-methods > legend {
+	margin: 0 0 8px;
+	padding: 0;
+}
+
+.ys-am-2fa-methods .ysca-field__hint {
+	margin-left: 8px;
+}
+
+.ys-am-2fa-methods .ysca-field__error {
+	margin: 0;
+}
+
+.ys-am-2fa-days {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	color: var(--ysca-text-body, #4c505b);
+}
+
+.ys-am-2fa-roles {
+	max-width: 760px;
+}
+
+.ys-am-2fa-roles thead th {
+	white-space: nowrap;
+}
+
+.ys-am-2fa-roles .ysca-field__hint {
+	margin: 6px 0 0;
+}
+
+.ys-am-2fa-roles .ysca-table tbody tr:last-child th {
+	border-bottom: 0;
+}
+
+/* ─── 使用者頁 ─── */
+
+.ysca-filter-bar.ys-am-2fa-filter {
+	grid-template-columns: minmax(0, 320px) minmax(0, 160px) minmax(0, 180px) auto;
+	justify-content: start;
+	margin: 0;
+}
+
+.ys-am-2fa .ys-am-2fa-frame {
+	margin: 0;
+}
+
+.ys-am-2fa-muted,
+.ys-am-2fa-sub {
+	color: var(--ysca-text-body, #4c505b);
+	font-size: 13px;
+	font-weight: 400;
+}
+
+.ys-am-2fa-sub {
+	display: block;
+}
+
+.ys-am-2fa-state {
+	color: var(--ysca-text, #09090a);
+}
+
+.ysca-table.ys-am-2fa-users tbody tr:last-child th {
+	border-bottom: 0;
+}
+
+/* 帳號名稱很長時在自己那一欄換行，不要把旁邊的「還沒設定」「最後通過」擠成兩行 */
+.ysca-table.ys-am-2fa-users tbody th {
+	min-width: 140px;
+	overflow-wrap: anywhere;
+}
+
+.ys-am-2fa-users thead th,
+.ys-am-2fa-users td[data-label] > span > span:first-child {
+	white-space: nowrap;
+}
+
+.ysca-table.ys-am-2fa-users .ys-am-2fa-user__act {
+	width: 1%;
+	text-align: right;
+	white-space: nowrap;
+}
+
+.ys-am-2fa-user__act form {
+	margin: 0;
+}
+
+/* 展開區：淺底，跟上面那一列連在一起 */
+.ysca-table .ys-am-2fa-more > td,
+.ysca-table .ys-am-2fa-more:hover > td {
+	background: var(--ysca-bg, #f5f7fb);
+}
+
+.ys-am-2fa-more form {
+	margin: 0;
+}
+
+.ys-am-2fa-acts {
+	display: grid;
+	gap: 10px;
+	margin: 0;
+}
+
+.ys-am-2fa-acts > div {
+	display: grid;
+	grid-template-columns: 110px minmax(0, 1fr);
+	align-items: center;
+	gap: 12px;
+}
+
+.ys-am-2fa-acts dt {
+	color: var(--ysca-text-body, #4c505b);
+	font-size: 13px;
+	font-weight: 400;
+}
+
+.ys-am-2fa-acts dd {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+}
+
+.ys-am-2fa-pages {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	color: var(--ysca-text-body, #4c505b);
+	font-size: 13px;
+}
+
+/* 手機：一個人一塊，欄名放在前面 */
+@media (max-width: 782px) {
+	.ysca-filter-bar.ys-am-2fa-filter {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+	}
+
+	.ys-am-2fa-filter .ysca-input {
+		grid-column: 1 / -1;
+	}
+
+	.ys-am-2fa-users,
+	.ys-am-2fa-users tbody,
+	.ys-am-2fa-users tr,
+	.ys-am-2fa-users th,
+	.ys-am-2fa-users td {
+		display: block;
+		width: auto;
+	}
+
+	.ys-am-2fa-users thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.ysca-table.ys-am-2fa-users tbody tr {
+		min-height: 0;
+		padding: 10px 0;
+		border-bottom: 1px solid var(--ysca-line, #edf0f6);
+	}
+
+	.ysca-table.ys-am-2fa-users tbody tr:last-child {
+		border-bottom: 0;
+	}
+
+	.ysca-table.ys-am-2fa-users tbody tr.ys-am-2fa-more {
+		padding: 0;
+	}
+
+	.ysca-table.ys-admin-table--compact.ys-am-2fa-users tbody th,
+	.ysca-table.ys-admin-table--compact.ys-am-2fa-users tbody td {
+		padding: 3px 14px;
+		border: 0;
+		text-align: left;
+	}
+
+	.ys-am-2fa-users td[data-label] {
+		display: grid;
+		grid-template-columns: 96px minmax(0, 1fr);
+		gap: 8px;
+	}
+
+	/* 沒有內容的欄不佔一行 */
+	.ys-am-2fa-users td[data-label].is-empty {
+		display: none;
+	}
+
+	.ys-am-2fa-users td[data-label]::before {
+		content: attr(data-label);
+		color: var(--ysca-text-body, #4c505b);
+		font-size: 13px;
+	}
+
+	.ysca-table.ys-admin-table--compact.ys-am-2fa-users tbody td.ys-am-2fa-user__act {
+		width: auto;
+		padding-top: 8px;
+		text-align: left;
+	}
+
+	.ysca-table.ys-admin-table--compact.ys-am-2fa-users .ys-am-2fa-more > td {
+		padding: 12px 14px;
+	}
+
+	.ys-am-2fa-acts > div {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 6px;
+	}
+}
+
+/* ─── 緩衝中：頁面最上方的一行 ─── */
+
+.ys-am-2fa-line {
+	margin: 14px 20px 0 2px;
+	color: #50575e;
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+/* ─── 緩衝中：角落的精靈（每個後台頁都可能出現，不能動到頁面本身的樣式） ─── */
+
+.ys-am-2fa-dialog {
+	position: fixed;
+	right: 20px;
+	bottom: calc(20px + var(--ys-am-2fa-lift, 0px));
+	z-index: 9989;
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	width: min(440px, calc(100vw - 40px));
+	max-height: calc(100vh - 32px - 40px - var(--ys-am-2fa-lift, 0px));
+	margin: 0;
+	border: 1px solid var(--ysca-line-strong, #dbe2ee);
+	border-radius: var(--ysca-radius-card, 12px);
+	background: #fff;
+	box-shadow: var(--ysca-shadow-pop, 0 12px 32px rgba(15, 23, 42, 0.18));
+}
+
+.ys-am-2fa-dialog__head {
+	display: flex;
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 16px 20px;
+}
+
+.ys-am-2fa-dialog__head h2 {
+	margin: 0;
+	padding: 0;
+	color: var(--ysca-text, #09090a);
+	font-size: 16px;
+	line-height: 1.4;
+}
+
+.ys-am-2fa-dialog__head p {
+	margin: 4px 0 0;
+	color: var(--ysca-text-body, #4c505b);
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.ys-am-2fa-dialog__buttons {
+	display: flex;
+	flex: 0 0 auto;
+	gap: 8px;
+}
+
+.ys-am-2fa-dialog__buttons form {
+	margin: 0;
+}
+
+.ys-am-2fa-dialog__body {
+	flex: 1 1 auto;
+	min-height: 0;
+	padding: 16px 20px 20px;
+	overflow: auto;
+	border-top: 1px solid var(--ysca-line, #edf0f6);
+}
+
+.ys-am-2fa-dialog [hidden] {
+	display: none !important;
+}
+
+/* 走到存備援碼時方式已經設好了：不再說還有幾天，也沒有東西可以稍後再設 */
+.ys-am-2fa-dialog:has([data-ys2fa-step="backup"]) #ys-am-2fa-dialog-text,
+.ys-am-2fa-dialog:has([data-ys2fa-step="backup"]) .ys-am-2fa-dialog__buttons {
+	display: none;
+}
+
+/* 別的頁面沒有載入中央樣式，精靈用到的按鈕與欄位寫在這裡，長相跟中央樣式一樣 */
+.ys-am-2fa-dialog .ysca-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-height: 44px;
+	padding: 0 16px;
+	border: 1px solid var(--ysca-border, #e5e7eb);
+	border-radius: 12px;
+	background: #fff;
+	box-shadow: none;
+	color: var(--ysca-text-body, #4c505b);
+	font-family: inherit;
+	font-size: 14px;
+	font-weight: 700;
+	line-height: 1;
+	text-decoration: none;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.ys-am-2fa-dialog .ysca-btn:hover {
+	border-color: var(--ysca-primary, #1f5dcf);
+	background: var(--ysca-primary-soft, #eef5ff);
+	color: var(--ysca-primary, #1f5dcf);
+}
+
+.ys-am-2fa-dialog .ysca-btn--sm {
+	min-height: 32px;
+	padding: 0 12px;
+	font-size: 12px;
+}
+
+.ys-am-2fa-dialog .ysca-btn--primary {
+	border-color: var(--ysca-primary, #1f5dcf);
+	background: var(--ysca-primary, #1f5dcf);
+	color: #fff;
+}
+
+.ys-am-2fa-dialog .ysca-btn--primary:hover {
+	border-color: var(--ysca-primary-hover, #174fc7);
+	background: var(--ysca-primary-hover, #174fc7);
+	color: #fff;
+}
+
+.ys-am-2fa-dialog .ysca-btn:focus-visible,
+.ys-am-2fa-dialog .ysca-input:focus-visible {
+	outline: 0;
+	box-shadow: 0 0 0 3px rgba(31, 93, 207, 0.32);
+}
+
+.ys-am-2fa-dialog .ysca-btn:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.ys-am-2fa-dialog .ysca-input {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 44px;
+	padding: 0 14px;
+	border: 1px solid var(--ysca-border, #e5e7eb);
+	border-radius: 12px;
+	background: #fff;
+	color: var(--ysca-text, #09090a);
+	font-size: 14px;
+}
+
+.ys-am-2fa-dialog .ysca-field__label {
+	color: var(--ysca-text, #09090a);
+	font-size: 14px;
+	font-weight: 700;
+}
+
+.ys-am-2fa-dialog .ysca-field__hint {
+	color: var(--ysca-text-body, #4c505b);
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+@media (max-width: 782px) {
+	.ys-am-2fa-dialog {
+		right: 12px;
+		bottom: calc(12px + var(--ys-am-2fa-lift, 0px));
+		width: calc(100vw - 24px);
+		max-height: calc(100vh - 46px - 24px - var(--ys-am-2fa-lift, 0px));
+	}
+
+	.ys-am-2fa-dialog__head {
+		flex-wrap: wrap;
+		padding: 12px 16px;
+	}
+
+	.ys-am-2fa-dialog__body {
+		padding: 12px 16px 16px;
+	}
+
+	/* 排在「顯示項目設定」的下面；擠在旁邊會變成很窄的四行 */
+	.ys-am-2fa-line {
+		clear: both;
+		margin-right: 12px;
+	}
+
+	/* 手機沒有側欄，內容不到一頁高時底部不要露出灰底 */
+	body.ys-admin-screen:has(.ys-am-2fa) {
+		background: #fff;
+	}
+}

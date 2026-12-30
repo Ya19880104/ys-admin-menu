@@ -13,6 +13,7 @@
  * @since   1.6.0
  */
 
+use YangSheep\AdminMenu\Admin\YSAdminUi;
 use YangSheep\AdminMenu\Admin\YSLoginSecurityAdmin;
 
 defined( 'ABSPATH' ) || exit;
@@ -41,7 +42,7 @@ $lg_ip     = (string) ( $lg['my_ip'] ?? '' );
 				<input type="checkbox" name="lg_enabled" value="yes" <?php checked( ! empty( $lg['enabled'] ) ); ?>>
 				<span class="slider"></span>
 			</span>
-			<span class="ys-admin-switch__text"><strong>啟用登入次數限制</strong>同一個網路位址失敗太多次時，暫時不讓它登入。涵蓋登入頁（含改過的網址）、前台的登入表單、XML-RPC；用應用程式密碼的 REST 請求在鎖定時也擋。已經登入的人不受影響。不涵蓋的登入見下面的「已知限制」。</span>
+			<span class="ys-admin-switch__text"><strong>啟用登入次數限制 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>同一個網路位址失敗太多次時，暫時不讓它登入。涵蓋登入頁（含改過的網址）、前台的登入表單、XML-RPC；用應用程式密碼的 REST 請求在鎖定時也擋。已經登入的人不受影響。不涵蓋的登入見下面的「已知限制」。</span>
 		</label>
 
 		<?php if ( ! empty( $lg['enabled'] ) && ! empty( $lg['disabled_constant'] ) ) : ?>
@@ -75,13 +76,13 @@ $lg_ip     = (string) ( $lg['my_ip'] ?? '' );
 			分鐘
 		</div>
 
-		<label class="ys-admin-switch">
+		<label class="ys-admin-switch ys-am-lg-escalate">
 			<span class="ysca-toggle">
 				<input type="checkbox" name="lg_escalate" value="yes" <?php checked( ! empty( $lg['escalate'] ) ); ?>>
 				<span class="slider"></span>
 			</span>
 			<span class="ys-admin-switch__text ys-am-lg-inline">
-				<strong>逐次加長</strong>
+				<strong>逐次加長 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>
 				<input type="number" name="lg_escalate_period" class="ysca-input ys-admin-w-xs" min="1" max="720" step="1" value="<?php echo esc_attr( (string) (int) ( $lg_num['escalate_period'] ?? 24 ) ); ?>" aria-label="計算期間（小時）">
 				小時內第
 				<input type="number" name="lg_escalate_after" class="ysca-input ys-admin-w-xs" min="2" max="20" step="1" value="<?php echo esc_attr( (string) (int) ( $lg_num['escalate_after'] ?? 3 ) ); ?>" aria-label="第幾次被鎖起加長">
@@ -96,7 +97,7 @@ $lg_ip     = (string) ( $lg['my_ip'] ?? '' );
 				<input type="checkbox" name="lg_ipv6_aggregate" value="yes" <?php checked( ! empty( $lg['ipv6_aggregate'] ) ); ?>>
 				<span class="slider"></span>
 			</span>
-			<span class="ys-admin-switch__text"><strong>IPv6 也以 /48 彙總計算</strong>同一個 /48 網段裡的失敗另外合計，門檻是 5 倍，到了就鎖整個 /48。有些網路業者把一個 /48 分給很多客戶，可能會連累同一家業者的其他人；適合沒有大量 IPv6 正常使用者、或正在被 IPv6 分散攻擊的站。</span>
+			<span class="ys-admin-switch__text"><strong>IPv6 也以 /48 彙總計算 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>同一個 /48 網段裡的失敗另外合計，門檻是 5 倍，到了就鎖整個 /48。有些網路業者把一個 /48 分給很多客戶，可能會連累同一家業者的其他人；適合沒有大量 IPv6 正常使用者、或正在被 IPv6 分散攻擊的站。</span>
 		</label>
 
 		<div class="ysca-field">
@@ -116,7 +117,7 @@ $lg_ip     = (string) ( $lg['my_ip'] ?? '' );
 				<input type="checkbox" name="lg_cross_site_reject" value="yes" <?php checked( ! empty( $lg['cross_site_reject'] ) ); ?>>
 				<span class="slider"></span>
 			</span>
-			<span class="ys-admin-switch__text"><strong>拒絕從其他網站送來的登入（建議）</strong>別的網站可以讓訪客的瀏覽器替它送出錯誤的登入，把訪客的 IP 鎖住。打開登入次數限制時預設勾選；剛打開的頭 24 小時只記錄、不拒絕，讓你先看到有哪些來源。</span>
+			<span class="ys-admin-switch__text"><strong>拒絕從其他網站送來的登入（建議） <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>別的網站可以讓訪客的瀏覽器替它送出錯誤的登入，把訪客的 IP 鎖住。打開登入次數限制時預設勾選；剛打開的頭 24 小時只記錄、不拒絕，讓你先看到有哪些來源。</span>
 		</label>
 		<?php if ( ! empty( $lg['observing'] ) ) : ?>
 			<p class="ysca-field__hint ys-am-lg-observe">
@@ -145,7 +146,7 @@ $lg_ip     = (string) ( $lg['my_ip'] ?? '' );
 					<input type="checkbox" name="lg_notify" value="yes" <?php checked( ! empty( $lg['notify'] ) ); ?>>
 					<span class="slider"></span>
 				</span>
-				<span class="ys-admin-switch__text"><strong>鎖定時寄信通知</strong>同一個位址 24 小時內一封，全站每 24 小時最多十封；信裡只列站上存在的帳號。</span>
+				<span class="ys-admin-switch__text"><strong>鎖定時寄信通知 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>同一個位址 24 小時內一封，全站每 24 小時最多十封；信裡只列站上存在的帳號。</span>
 			</label>
 			<div class="ysca-field">
 				<label for="ys-am-lg-notify-email" class="ysca-field__label">寄到</label>

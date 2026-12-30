@@ -11,6 +11,12 @@
  * （.ys-admin-stack 的子項目 min-width: 0），這裡不另寫。
  */
 
+/* v1.13.0：勾選框跟長文字排在同一行時不縮：窄螢幕上原本被擠成直的長方形。 */
+.ys-admin-page input[type="checkbox"],
+.ys-admin-page input[type="radio"] {
+    flex-shrink: 0;
+}
+
 /* ─── 色彩挑選器（WordPress 的 wp-color-picker；原生選單樣式、白牌設定、選單與權限都用） ─── */
 
 .ys-admin-page .wp-picker-container {
@@ -209,6 +215,11 @@
     gap: 8px;
 }
 
+/* 同一行有輸入框（高 44px）的開關列：開關對齊那一行的字 */
+.ys-am-lg-escalate > .ysca-toggle {
+    margin-top: 10px;
+}
+
 .ys-am-lg-auto {
     margin: 4px 0 0 1.2em;
     list-style: disc;
@@ -264,4 +275,9 @@
 
 .ys-am-declutter .ys-am-declutter__notes li:last-child {
     margin-bottom: 0;
+}
+
+/* 原生選單樣式：同一列兩個欄位的說明長短不一樣時，都從上緣排起。 */
+.ys-ec-admin-theme-page .ys-admin-grid-2 {
+    align-items: start;
 }

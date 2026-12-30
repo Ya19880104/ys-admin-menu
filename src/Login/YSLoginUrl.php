@@ -501,7 +501,7 @@ final class YSLoginUrl {
 	 * @param string $key
 	 * @return mixed
 	 */
-	public static function filter_recovery_begin_url( $url, $token = '', $key = '' ) {
+	public static function filter_recovery_begin_url( $url, #[\SensitiveParameter] $token = '', #[\SensitiveParameter] $key = '' ) {
 		if ( ! self::$active || ! is_string( $token ) || ! is_string( $key ) || '' === $token || '' === $key ) {
 			return $url;
 		}

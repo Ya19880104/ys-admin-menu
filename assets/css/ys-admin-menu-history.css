@@ -1,0 +1,458 @@
+/**
+ * YS Admin Menu — 「操作歷史」頁獨有的樣式（v1.13.0）
+ *
+ * 頁首、分頁、卡片、表格、輸入框、按鈕用 YS 後台中央樣式（assets/ys-admin-ui/）；
+ * 這裡只放：篩選列排成一行、紀錄清單在手機上改成一筆一塊、展開的前後對照、帶狀態的開關、右下角的提示。
+ */
+
+/* ─── 篩選列：放得下就一行，放不下才換行 ─── */
+
+.ys-am-history .ys-am-hf {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 12px;
+}
+
+.ys-am-hf .ysca-input,
+.ys-am-hf .ysca-select {
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    margin: 0;
+}
+
+.ys-am-hf > .ys-am-hf__search {
+    flex: 2 1 180px;
+}
+
+.ys-am-hf > .ysca-select {
+    flex: 1 1 138px;
+    max-width: 170px;
+    padding-right: 28px;
+}
+
+.ys-am-hf__buttons {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 8px;
+}
+
+.ys-am-hf__more {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ysca-line);
+}
+
+.js .ys-am-hf__more:not(.is-open) {
+    display: none;
+}
+
+.ys-am-hf__more label {
+    display: grid;
+    flex: 0 1 180px;
+    gap: 4px;
+    min-width: 0;
+}
+
+.ys-am-hf__more label > span {
+    color: var(--ysca-muted);
+    font-size: 13px;
+}
+
+.ys-am-hf__more .ysca-input,
+.ys-am-hf__more .ysca-select {
+    width: 100%;
+}
+
+/* ─── 紀錄清單 ─── */
+
+.ys-am-history .ys-am-hl > .ysca-card__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    padding: 12px 14px;
+}
+
+.ys-am-hl > .ysca-card__head .ysca-card__title,
+.ys-am-hl > .ysca-card__head .ysca-card__sub {
+    margin: 0;
+}
+
+.ys-am-hl > .ysca-card__head > .ysca-field__error {
+    flex: 1 0 100%;
+    margin: 0;
+}
+
+.ys-am-hl__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.ys-am-hl__actions form {
+    margin: 0;
+}
+
+/* 連結跟按鈕並排時要一樣高 */
+.ys-am-hl__actions .ysca-btn {
+    box-sizing: border-box;
+    height: 44px;
+}
+
+.ys-am-hl__table th,
+.ys-am-hl__time,
+.ys-am-hl__origin {
+    white-space: nowrap;
+}
+
+/* 要蓋過中央表格的 .ysca-table td。操作者用 break-word：這一欄至少跟最長的字一樣寬，帳號名稱不會被拆成兩行 */
+.ysca-table .ys-am-hl__actor {
+    overflow-wrap: break-word;
+}
+
+.ysca-table .ys-am-hl__text {
+    color: var(--ysca-text);
+    overflow-wrap: anywhere;
+}
+
+.ys-am-hl__text a:not(:hover, :focus) {
+    text-decoration: none;
+}
+
+.ys-am-hl__times {
+    margin-left: 6px;
+    color: var(--ysca-muted);
+    font-size: 13px;
+}
+
+.ys-am-hl__text .ysca-badge {
+    margin-left: 6px;
+}
+
+.ysca-table .ys-am-hl__toggle {
+    width: 44px;
+    padding: 0 6px 0 0;
+}
+
+.ys-am-hl__row {
+    cursor: pointer;
+}
+
+.ys-am-hl__open {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    place-items: center;
+    border: 0;
+    border-radius: var(--ysca-radius);
+    background: transparent;
+    color: var(--ysca-muted);
+    cursor: pointer;
+}
+
+.ys-am-hl__open:focus-visible {
+    outline: 2px solid var(--ysca-primary);
+    outline-offset: -4px;
+}
+
+.ys-am-hl__open .dashicons {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+    transition: transform 0.15s;
+}
+
+.ys-am-hl__open[aria-expanded="true"] .dashicons {
+    transform: rotate(180deg);
+}
+
+/* 展開的那一列跟它的細節之間不畫線，看得出是同一筆 */
+.ysca-table .ys-am-hl__row.is-open td {
+    border-bottom-color: transparent;
+}
+
+.js .ys-am-hl__detail:not(.is-open) {
+    display: none;
+}
+
+.ysca-table tbody tr.ys-am-hl__detail:hover {
+    background: transparent;
+}
+
+.ysca-table.ys-admin-table--compact .ys-am-hl__detail > td {
+    padding: 0 14px 14px;
+}
+
+/* ─── 展開的內容 ─── */
+
+.ys-am-hd {
+    display: grid;
+    justify-items: start;
+    gap: 14px;
+    padding: 14px;
+    border: 1px solid var(--ysca-line-strong);
+    border-radius: var(--ysca-radius);
+    background: var(--ysca-bg);
+    cursor: auto;
+}
+
+.ys-am-hd__changes,
+.ys-am-hd__info {
+    width: 100%;
+    margin: 0;
+}
+
+.ys-am-hd__change {
+    display: grid;
+    grid-template-columns: minmax(100px, 180px) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 4px 16px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--ysca-line-strong);
+}
+
+.ys-am-hd__change--head {
+    padding-top: 0;
+}
+
+.ys-am-hd__change--head,
+.ys-am-hd__label,
+.ys-am-hd__side,
+.ys-am-hd__info dt {
+    color: var(--ysca-muted);
+    font-size: 13px;
+    font-weight: 400;
+}
+
+/* 不認得的欄位寫的是代碼，很長又沒有空格 */
+.ys-am-hd__label {
+    overflow-wrap: anywhere;
+}
+
+/* 長內容在框裡捲，不把整頁撐長；換行照原本的 */
+.ys-am-hd__old,
+.ys-am-hd__new {
+    max-height: 240px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.ys-am-hd__new {
+    color: var(--ysca-text);
+}
+
+.ys-am-hd__side {
+    display: none;
+}
+
+.ys-am-hd__info {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: 10px 16px;
+}
+
+.ys-am-hd__info dd {
+    margin: 2px 0 0;
+    overflow-wrap: anywhere;
+}
+
+/* ─── 換頁 ─── */
+
+.ys-am-history .ys-am-pages {
+    flex-wrap: wrap;
+    margin: 0;
+}
+
+.ys-am-pages a,
+.ys-am-pages span {
+    min-width: 40px;
+    height: 40px;
+}
+
+/* ─── 設定 ─── */
+
+.ys-am-history .ys-am-hs {
+    display: grid;
+    gap: 20px;
+}
+
+#ys-am-h-clear {
+    scroll-margin-top: 60px;
+}
+
+.ys-am-hs > * {
+    min-width: 0;
+    margin: 0;
+}
+
+.ys-am-hs__part {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.ys-am-hs__part > legend,
+.ys-am-hs__legend {
+    padding: 0;
+    color: var(--ysca-text);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+.ys-am-hs__part > legend {
+    margin-bottom: 8px;
+}
+
+.ys-am-hs .ysca-field__hint,
+.ys-am-hs .ysca-field__error {
+    margin: 0;
+}
+
+.ys-am-hs__sources {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    gap: 4px 24px;
+    width: 100%;
+}
+
+.ys-am-hs__days,
+.ys-am-hs__clear,
+.ys-am-hs__save {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+.ys-am-hs__days .ysca-input {
+    width: 96px;
+}
+
+.ys-am-hs__clear {
+    flex-wrap: nowrap;
+    max-width: 100%;
+}
+
+.ys-am-hs__clear .ysca-input {
+    flex: 0 1 260px;
+    width: 260px;
+    min-width: 0;
+}
+
+.ys-am-hs__facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 48px;
+}
+
+.ys-am-hs__facts dt {
+    color: var(--ysca-muted);
+    font-size: 13px;
+}
+
+.ys-am-hs__facts dd {
+    margin: 2px 0 0;
+    color: var(--ysca-text);
+    font-size: 16px;
+}
+
+.ys-am-hs__facts small {
+    color: var(--ysca-muted);
+    font-size: 13px;
+}
+
+/* ─── 窄螢幕：一筆一塊，不用左右捲 ─── */
+
+@media (max-width: 782px) {
+    .ys-am-hf > .ys-am-hf__search {
+        flex-basis: 100%;
+    }
+
+    .ys-am-hf > .ysca-select,
+    .ys-am-hf__more label {
+        flex: 1 1 calc(50% - 6px);
+        max-width: none;
+    }
+
+    .ys-am-hf__buttons {
+        flex: 1 0 100%;
+    }
+
+    .ys-am-hf__buttons .ysca-btn {
+        flex: 1 1 0;
+    }
+
+    .ys-am-hl__table,
+    .ys-am-hl__table tbody,
+    .ys-am-hl__detail.is-open,
+    .ys-am-hl__detail > td {
+        display: block;
+    }
+
+    .ys-am-hl__table thead {
+        display: none;
+    }
+
+    .ys-am-hl__table .ys-am-hl__row {
+        display: grid;
+        grid-template-columns: auto minmax(0, max-content) minmax(min-content, 1fr) 44px;
+        gap: 2px 10px;
+        align-items: center;
+        min-height: 0;
+        padding: 10px 4px 10px 14px;
+        border-bottom: 1px solid var(--ysca-line);
+    }
+
+    .ys-am-hl__table .ys-am-hl__row.is-open {
+        border-bottom-color: transparent;
+    }
+
+    .ysca-table.ys-admin-table--compact .ys-am-hl__row > td {
+        padding: 0;
+        border: 0;
+    }
+
+    .ysca-table.ys-admin-table--compact .ys-am-hl__row > :is(.ys-am-hl__time, .ys-am-hl__actor, .ys-am-hl__origin) {
+        color: var(--ysca-muted);
+        font-size: 13px;
+    }
+
+    .ysca-table .ys-am-hl__row > .ys-am-hl__actor {
+        overflow-wrap: anywhere;
+    }
+
+    .ys-am-hl__row > .ys-am-hl__time { grid-area: 1 / 1; }
+    .ys-am-hl__row > .ys-am-hl__actor { grid-area: 1 / 2; }
+    .ys-am-hl__row > .ys-am-hl__origin { grid-area: 1 / 3; }
+    .ys-am-hl__row > .ys-am-hl__toggle { grid-area: 1 / 4 / span 2; }
+    .ys-am-hl__row > .ys-am-hl__text { grid-area: 2 / 1 / auto / span 3; }
+
+    .ys-am-hd__change {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .ys-am-hd__change--head {
+        display: none;
+    }
+
+    .ys-am-hd__label {
+        color: var(--ysca-text);
+        font-weight: 700;
+    }
+
+    .ys-am-hd__side {
+        display: block;
+    }
+}

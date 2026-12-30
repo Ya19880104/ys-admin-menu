@@ -273,13 +273,18 @@ final class YSMenuConfigBridge {
 	 *
 	 * @param array<string, mixed> $config
 	 */
-	public static function save_authoritative( array $config ): void {
+	public static function save_authoritative( array $config ): bool {
 		$config = self::normalize_config( $config );
 
 		update_option( YSMenuRouter::OPTION_KEY, $config, true );
+		// v1.13.0：寫不進資料庫時 update_option() 回 false，跟「值沒變」分不出來；看讀到的是不是這一份。沒寫成就不動鏡像與指紋。
+		if ( get_option( YSMenuRouter::OPTION_KEY ) !== $config ) {
+			return false;
+		}
 		self::mirror_to_core( $config );
 		self::remember_fingerprint( $config );
 		update_option( self::MIGRATION_OPTION, self::BRIDGE_VERSION, false );
+		return true;
 	}
 
 	/**

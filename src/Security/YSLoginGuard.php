@@ -22,6 +22,7 @@ namespace YangSheep\AdminMenu\Security;
 
 use YangSheep\AdminMenu\Login\YSAuthGate;
 use YangSheep\AdminMenu\Login\YSTurnstile;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorGate;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -46,8 +47,11 @@ final class YSLoginGuard {
 	/** 暫時性的查詢失敗：最近一小時有幾分鐘以上才算「一再失敗」、沒有正常作用（只有一分鐘時只是提醒）。 */
 	public const UNSTABLE_MINUTES = 2;
 
-	/** 不算失敗的錯誤代碼（本外掛的鎖定與跨站拒絕、Turnstile、核心本來就不觸發的兩個）。 */
-	private const NOT_COUNTED = [ self::ERROR_LOCKED, self::ERROR_CROSS_SITE, 'empty_username', 'empty_password' ];
+	/**
+	 * 不算失敗的錯誤代碼：本外掛的鎖定與跨站拒絕、Turnstile、密碼正確但還要兩步驟驗證（YSTwoFactorGate::REQUIRED 與 UNAVAILABLE；
+	 * 直接寫字，沒開兩步驟的站才不用多載入那個檔案）、核心本來就不觸發的兩個。
+	 */
+	private const NOT_COUNTED = [ self::ERROR_LOCKED, self::ERROR_CROSS_SITE, 'second_step_required', 'second_step_unavailable', 'empty_username', 'empty_password' ];
 
 	/** 同一個請求只算一次。 */
 	private static bool $counted = false;
@@ -355,7 +359,7 @@ final class YSLoginGuard {
 	 * @param mixed                   $password
 	 * @return null|\WP_User|\WP_Error
 	 */
-	public static function check( $user, $username = '', $password = '' ) {
+	public static function check( $user, $username = '', #[\SensitiveParameter] $password = '' ) {
 		if ( ! is_string( $username ) || '' === trim( $username ) || ! is_string( $password ) || '' === $password ) {
 			return $user;
 		}
@@ -548,6 +552,10 @@ final class YSLoginGuard {
 	 */
 	public static function on_login( $user_login, $user = null ): void {
 		if ( ! $user instanceof \WP_User || ! YSLoginGuardSchema::is_ready() ) {
+			return;
+		}
+		// 有外掛不管登入狀態有沒有送出去就通知「登入成功」；兩步驟還沒通過的不算，之前輸錯的次數留著。
+		if ( class_exists( YSTwoFactorGate::class, false ) && YSTwoFactorGate::owes( (int) $user->ID ) ) {
 			return;
 		}
 		$d = self::decide();

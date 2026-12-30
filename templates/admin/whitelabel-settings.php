@@ -5,14 +5,14 @@
  * 從 YSWhiteLabelAdmin::render_settings() 載入。整頁是一個表單，「儲存白牌設定」一次存全部分頁。
  *
  * 分頁（沒有 JavaScript 時四塊依序全部顯示）：
- *   1. 後台品牌：後台 LOGO（頂層選單圖示＋選單上方 LOGO 區塊）、Footer 文字、後台頁尾、背景色、資料清除
+ *   1. 後台品牌：後台 LOGO（頂層選單圖示＋選單上方 LOGO 區塊）、Footer 文字、後台頁尾、資料清除
  *   2. Admin Bar：隱藏 WordPress 標誌、各節點後台／前台隱藏、前台 Admin Bar 載入方式與角色
  *   3. 登入頁：自訂 wp-login.php 的開關與文字
  *   4. 登入防護：Cloudflare Turnstile；v1.6.0 加「登入次數限制」（login-guard-card.php，放在最上面）、「登入入口」（兩個獨立開關）、
  *      「進階：訪客 IP」（預設收合），以及主表單之外的「鎖定與紀錄」（login-guard-records.php）
  *
  * 變數（render_settings 提供）：
- *   - $logo_url, $footer_text, $hide_footer, $hide_wp_logo, $admin_bg_color, $purge_on_uninstall, $notice
+ *   - $logo_url, $footer_text, $hide_footer, $hide_wp_logo, $purge_on_uninstall, $notice
  *   - v1.4.0：$show_menu_logo, $menu_logo_text, $adminbar, $login_page, $turnstile, $field_errors, $active_tab
  *   - v1.6.0：$entrance_view（登入防護分頁的「登入入口」，YSLoginSecurityAdmin::entrance_view()）、
  *             $ip_view（登入防護分頁的「進階：訪客 IP」，YSLoginSecurityAdmin::ip_view()）、
@@ -22,6 +22,8 @@
  *
  * @package YangSheep\Ecommerce\Templates
  */
+
+use YangSheep\AdminMenu\Admin\YSAdminUi;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -231,7 +233,7 @@ $log_labels = [
 								<input type="checkbox" name="show_menu_logo" value="yes" <?php checked( $show_menu_logo ); ?>>
 								<span class="slider"></span>
 							</span>
-							<span class="ys-admin-switch__text"><strong>在左側選單最上方顯示 LOGO 區塊</strong>第一個選單項之前多一塊品牌區，點了回到控制台；側欄收成圖示列時只留小圖。和上面的頂層選單圖示是兩回事，可以同時使用。</span>
+							<span class="ys-admin-switch__text"><strong>在左側選單最上方顯示 LOGO 區塊 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>第一個選單項之前多一塊品牌區，點了回到控制台；側欄收成圖示列時只留小圖。和上面的頂層選單圖示是兩回事，可以同時使用。</span>
 						</label>
 						<div class="ysca-field">
 							<label for="ys-am-menu-logo-text" class="ysca-field__label">LOGO 旁的站名文字（選填）</label>
@@ -276,7 +278,7 @@ $log_labels = [
 							<input type="checkbox" name="hide_footer" value="yes" <?php checked( $hide_footer ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>完全隱藏後台頁尾</strong>移除「感謝使用 WordPress」與右側版本號。</span>
+						<span class="ys-admin-switch__text"><strong>完全隱藏後台頁尾 <?php echo YSAdminUi::switch_state( '已隱藏', '顯示中' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>移除「感謝使用 WordPress」與右側版本號。</span>
 					</label>
 					<p class="ysca-field__hint">勾選後整個 wp-admin 頁尾列都不顯示；此時上方「Footer 文字」不會出現。</p>
 				</div>
@@ -287,16 +289,7 @@ $log_labels = [
 					<h3 class="ysca-card__title">介面外觀</h3>
 				</div>
 				<div class="ysca-card__body">
-					<div class="ysca-field">
-						<label for="ys-am-admin-bg-color" class="ysca-field__label">整個後台背景色</label>
-						<br>
-						<input type="text" id="ys-am-admin-bg-color" name="admin_bg_color"
-							value="<?php echo esc_attr( $admin_bg_color ); ?>"
-							class="ys-am-color-field" data-default-color=""
-							placeholder="#f0f0f1">
-						<p class="ysca-field__hint">設定後立即套用到整個 wp-admin 背景（不需啟用主題皮膚）。留空則恢復 WordPress 預設色。</p>
-					</div>
-					<p class="ysca-field__hint">「隱藏左上角 WordPress LOGO」移到「Admin Bar」分頁。</p>
+					<p class="ysca-field__hint">後台背景色在「<a href="<?php echo esc_url( admin_url( 'admin.php?page=' . \YangSheep\AdminMenu\Admin\YSAdminThemeAdmin::PAGE_SLUG ) ); ?>">原生選單樣式</a>」頁設定；左上角的 WordPress 標誌在「Admin Bar」分頁。</p>
 				</div>
 			</div>
 
@@ -310,7 +303,7 @@ $log_labels = [
 							<input type="checkbox" name="purge_on_uninstall" value="yes" <?php checked( $purge_on_uninstall ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>刪除外掛時一併清除所有設定</strong>預設不勾＝刪除外掛會保留所有設定、重新安裝即沿用；勾選後刪除外掛才會一併清除。</span>
+						<span class="ys-admin-switch__text"><strong>刪除外掛時一併清除所有設定 <?php echo YSAdminUi::switch_state( '會清除', '會保留' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>預設不勾＝刪除外掛會保留所有設定、重新安裝即沿用；勾選後刪除外掛才會一併清除。</span>
 					</label>
 					<p class="ysca-field__hint">建議保持不勾，避免誤刪外掛時遺失所有選單與樣式設定。</p>
 				</div>
@@ -330,7 +323,7 @@ $log_labels = [
 							<input type="checkbox" name="hide_wp_logo" value="yes" id="ys-am-hide-wp-logo" <?php checked( $hide_wp_logo ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>隱藏左上角 WordPress LOGO</strong>含關於、官網、文件等子選單，前後台皆生效。</span>
+						<span class="ys-admin-switch__text"><strong>隱藏左上角 WordPress LOGO <?php echo YSAdminUi::switch_state( '已隱藏', '顯示中' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>含關於、官網、文件等子選單，前後台皆生效。</span>
 					</label>
 					<p class="ysca-field__hint">勾選後 admin bar 左上角的 WordPress 標誌會完全移除（不論下表怎麼勾）。</p>
 
@@ -521,7 +514,7 @@ $log_labels = [
 							<input type="checkbox" name="login_enabled" value="yes" <?php checked( ! empty( $login_page['enabled'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>啟用自訂登入頁</strong>wp-login.php 改成 YS CRM 登入頁的樣子：接近黑的深藍底、左側品牌區、右側白色大圓角登入卡片（膠囊形欄位與按鈕），手機上改成單欄。只改外觀與文字，登入流程、帳號密碼的驗證都不變；用上面的「登入網址」或其他外掛（例如 WPS Hide Login）換了登入網址也照樣套用。</span>
+						<span class="ys-admin-switch__text"><strong>啟用自訂登入頁 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>wp-login.php 改成 YS CRM 登入頁的樣子：接近黑的深藍底、左側品牌區、右側白色大圓角登入卡片（膠囊形欄位與按鈕），手機上改成單欄。只改外觀與文字，登入流程、帳號密碼的驗證都不變；用上面的「登入網址」或其他外掛（例如 WPS Hide Login）換了登入網址也照樣套用。</span>
 					</label>
 					<p class="ysca-field__hint">
 						檢視方式：用無痕視窗開啟 <a href="<?php echo esc_url( (string) ( $login_page['login_url'] ?? wp_login_url() ) ); ?>" target="_blank" rel="noopener noreferrer">登入頁</a>（已登入時打開登入頁會直接轉到後台）。忘記密碼、註冊、設定新密碼的畫面也套用同一套配色。
@@ -592,7 +585,7 @@ $log_labels = [
 							<input type="checkbox" name="login_back_link" value="yes" <?php checked( ! empty( $login_page['back_link'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>顯示「← 返回首頁」連結</strong>卡片下方回到網站首頁的連結。</span>
+						<span class="ys-admin-switch__text"><strong>顯示「← 返回首頁」連結 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>卡片下方回到網站首頁的連結。</span>
 					</label>
 
 					<label class="ys-admin-switch">
@@ -600,7 +593,7 @@ $log_labels = [
 							<input type="checkbox" name="login_language_switcher" value="yes" <?php checked( ! empty( $login_page['language_switcher'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>顯示語言切換</strong>WordPress 放在登入頁最下方的語言選單。預設不顯示，登入頁用網站的語言；網站裝了其他語言、要讓人在登入前切換時再打開。</span>
+						<span class="ys-admin-switch__text"><strong>顯示語言切換 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>WordPress 放在登入頁最下方的語言選單。預設不顯示，登入頁用網站的語言；網站裝了其他語言、要讓人在登入前切換時再打開。</span>
 					</label>
 				</div>
 			</div>
@@ -682,14 +675,14 @@ $log_labels = [
 							<input type="checkbox" name="disable_xmlrpc_login" value="yes" <?php checked( ! empty( $entrance_view['disable_xmlrpc'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>關閉 XML-RPC 登入</strong>xmlrpc.php 需要登入的功能全部停用：送來的帳號密碼一律回錯誤（405），不檢查密碼。用 XML-RPC 登入的工具都會不能用，例如 WordPress 手機 App 用帳號密碼直接連這個站、離線發文軟體；Jetpack 的部分功能也可能受影響。Pingback 照常，REST API 不受影響。XML-RPC 不在 Turnstile 的範圍裡，又能在一個請求裡試很多組密碼，用不到的站建議打開。</span>
+						<span class="ys-admin-switch__text"><strong>關閉 XML-RPC 登入 <?php echo YSAdminUi::switch_state( '已關閉', '開放中' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>xmlrpc.php 需要登入的功能全部停用：送來的帳號密碼一律回錯誤（405），不檢查密碼。用 XML-RPC 登入的工具都會不能用，例如 WordPress 手機 App 用帳號密碼直接連這個站、離線發文軟體；Jetpack 的部分功能也可能受影響。Pingback 照常，REST API 不受影響。XML-RPC 不在 Turnstile 的範圍裡，又能在一個請求裡試很多組密碼，用不到的站建議打開。</span>
 					</label>
 					<label class="ys-admin-switch">
 						<span class="ysca-toggle">
 							<input type="checkbox" name="disable_app_passwords" value="yes" <?php checked( ! empty( $entrance_view['disable_app_passwords'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>停用應用程式密碼</strong>所有應用程式密碼都不能用（REST API 與 XML-RPC），個人資料頁也不能再建立。已建立的會保留，關掉這個開關就恢復。WooCommerce 手機 App（用網站帳號登入時）與用應用程式密碼連線的整合會斷；WooCommerce 的 REST API 金鑰不受影響。應用程式密碼外洩時，也可以先打開它止血。</span>
+						<span class="ys-admin-switch__text"><strong>停用應用程式密碼 <?php echo YSAdminUi::switch_state( '已停用', '可以使用' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>所有應用程式密碼都不能用（REST API 與 XML-RPC），個人資料頁也不能再建立。已建立的會保留，關掉這個開關就恢復。WooCommerce 手機 App（用網站帳號登入時）與用應用程式密碼連線的整合會斷；WooCommerce 的 REST API 金鑰不受影響。應用程式密碼外洩時，也可以先打開它止血。</span>
 					</label>
 					<?php if ( empty( $entrance_view['app_passwords_supported'] ) ) : ?>
 						<p class="ysca-field__hint">這個站沒有 HTTPS，WordPress 本來就不提供應用程式密碼。</p>
@@ -737,7 +730,7 @@ $log_labels = [
 							<input type="checkbox" name="turnstile_enabled" value="yes" <?php checked( ! empty( $turnstile['enabled'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>啟用 Turnstile</strong>Site Key 與 Secret Key 都填好才會生效；少一個就不顯示、也不擋登入。建議先存好兩把 Key、用下方「測試設定」確認通過，再打開這個開關。</span>
+						<span class="ys-admin-switch__text"><strong>啟用 Turnstile <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>Site Key 與 Secret Key 都填好才會生效；少一個就不顯示、也不擋登入。建議先存好兩把 Key、用下方「測試設定」確認通過，再打開這個開關。</span>
 					</label>
 					<p class="ysca-field__hint"><strong>一個客戶站一個 widget：</strong>在 Cloudflare 為這個站建立自己的 Turnstile widget，並把網域白名單設成這個站的網域；不要多個站共用同一組金鑰。（需要額外比對網域時，可用 <code>ys_admin_menu_turnstile_expected_hostnames</code> filter 回傳網域清單，預設不比對。）</p>
 					<p class="ysca-field__hint">
@@ -1038,7 +1031,7 @@ $log_labels = [
 							<input type="checkbox" name="ip_trust_cloudflare" value="yes" id="ys-am-ip-trust-cf" <?php checked( $ip_trust_cf ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>信任 Cloudflare 的 IP 範圍</strong>（內建清單，<?php echo esc_html( (string) ( $ip_diag['cloudflare_checked'] ?? '' ) ); ?> 核對）放在 Cloudflare 後面的站建議打開。Authenticated Origin Pulls（自有憑證）或 Tunnel 最安全；沒有的話，別的網站的 Cloudflare Worker 送來的請求不會採用 CF-Connecting-IP，但 Cloudflare 沒有保證 Worker 拿不掉它的識別標頭。</span>
+						<span class="ys-admin-switch__text"><strong>信任 Cloudflare 的 IP 範圍 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>（內建清單，<?php echo esc_html( (string) ( $ip_diag['cloudflare_checked'] ?? '' ) ); ?> 核對）放在 Cloudflare 後面的站建議打開。Authenticated Origin Pulls（自有憑證）或 Tunnel 最安全；沒有的話，別的網站的 Cloudflare Worker 送來的請求不會採用 CF-Connecting-IP，但 Cloudflare 沒有保證 Worker 拿不掉它的識別標頭。</span>
 					</label>
 
 					<label class="ys-admin-switch">
@@ -1046,7 +1039,7 @@ $log_labels = [
 							<input type="checkbox" name="ip_turnstile_use" value="yes" <?php checked( ! empty( $ip_view['turnstile_use'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>Turnstile 也使用偵測到的 IP</strong>不勾＝照舊只把 REMOTE_ADDR 送給 Cloudflare 驗證。網站在代理後面、而且上面的偵測方式已經設好時再勾。</span>
+						<span class="ys-admin-switch__text"><strong>Turnstile 也使用偵測到的 IP <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>不勾＝照舊只把 REMOTE_ADDR 送給 Cloudflare 驗證。網站在代理後面、而且上面的偵測方式已經設好時再勾。</span>
 					</label>
 
 					<label class="ys-admin-switch">
@@ -1054,7 +1047,7 @@ $log_labels = [
 							<input type="checkbox" name="lg_lock_private" value="yes" <?php checked( ! empty( $guard_view['lock_private'] ) ); ?>>
 							<span class="slider"></span>
 						</span>
-						<span class="ys-admin-switch__text"><strong>內網位址逐一計數</strong>只在網站只給內網用、前面沒有代理時打開。不勾時，從內部網路位址直接連進來的登入失敗併成一桶計算（門檻 5 倍）。</span>
+						<span class="ys-admin-switch__text"><strong>內網位址逐一計數 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>只在網站只給內網用、前面沒有代理時打開。不勾時，從內部網路位址直接連進來的登入失敗併成一桶計算（門檻 5 倍）。</span>
 					</label>
 				</div>
 			</details>

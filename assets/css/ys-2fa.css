@@ -1,0 +1,955 @@
+/**
+ * 兩步驟登入的畫面（v1.13.0）。
+ *
+ * 四個地方用同一份：WordPress 登入頁、白牌設定的自訂登入頁（body.ys-am-login）、後台、前台與會員中心。
+ * 顏色都從變數來：後台接中央樣式的 --ysca-*，登入頁接 --ys-login-*，前台用中性的預設值；佈景想換色只要蓋 --ys2fa-*。
+ * 對比：說明文字對白底 5.7:1 以上、錯誤 6.5:1、連結與主按鈕 5.8:1、輸入框框線 3.1:1。
+ */
+
+.ys2fa,
+.ys2fa-panel,
+.ys2fa-signin,
+.ys2fa-page,
+.ys2fa-toast {
+	--ys2fa-text: #1d2327;
+	--ys2fa-muted: #5b6470;
+	--ys2fa-line: #dfe3e8;
+	--ys2fa-field: #868e99;
+	--ys2fa-soft: #f6f7f9;
+	--ys2fa-card: #ffffff;
+	--ys2fa-accent: #1f5dcf;
+	--ys2fa-accent-hover: #174aa8;
+	--ys2fa-on-accent: #ffffff;
+	--ys2fa-danger: #b3261e;
+	--ys2fa-radius: 10px;
+}
+
+.ys2fa--admin,
+.ys2fa-panel--admin {
+	--ys2fa-text: var(--ysca-text, #09090a);
+	--ys2fa-muted: var(--ysca-muted, #5f6773);
+	--ys2fa-line: var(--ysca-line-strong, #dfe5ef);
+	--ys2fa-soft: var(--ysca-bg, #f8f9fb);
+	--ys2fa-accent: var(--ysca-primary, #1f5dcf);
+	--ys2fa-accent-hover: var(--ysca-primary-strong, #123f9c);
+	--ys2fa-danger: var(--ysca-danger, #b80b0b);
+}
+
+.ys2fa--login,
+.ys2fa-signin--login {
+	--ys2fa-text: #3c434a;
+	--ys2fa-muted: #50575e;
+	--ys2fa-line: #dcdcde;
+	--ys2fa-accent: var(--wp-admin-theme-color, #2271b1);
+	--ys2fa-accent-hover: var(--wp-admin-theme-color-darker-20, #135e96);
+	--ys2fa-radius: 4px;
+}
+
+/* YS CART 的登入頁外觀：連結與圓角跟著它。 */
+body.ysca-login .ys2fa,
+body.ysca-login .ys2fa-signin {
+	--ys2fa-accent: var(--primary, #4f46e5);
+	--ys2fa-accent-hover: var(--primary, #4f46e5);
+	--ys2fa-radius: 11px;
+}
+
+body.ys-am-login .ys2fa,
+body.ys-am-login .ys2fa-signin {
+	--ys2fa-text: var(--ys-login-heading);
+	--ys2fa-muted: var(--ys-login-muted);
+	--ys2fa-line: var(--ys-login-card-border);
+	--ys2fa-soft: var(--ys-login-surface);
+	--ys2fa-accent: var(--ys-login-accent-text);
+	--ys2fa-accent-hover: var(--ys-login-accent-hover);
+	--ys2fa-radius: 14px;
+}
+
+.ys2fa [hidden],
+.ys2fa-panel [hidden],
+.ys2fa-signin[hidden],
+.ys2fa-signin [hidden] {
+	display: none !important; /* 佈景常把 button、p 設成 display，會讓該藏的露出來 */
+}
+
+/* 間距用 gap：佈景與登入頁各自對 p、ul、input 設 margin，全部歸零才會每個地方都一樣。 */
+
+.ys2fa.ys2fa,
+.ys2fa-mount > form {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+.ys2fa.ys2fa > *,
+.ys2fa.ys2fa > form > *,
+.ys2fa.ys2fa .ys2fa-print > *,
+.ys2fa.ys2fa .ys2fa-secret > * {
+	margin: 0;
+}
+
+/* ── 文字 ── */
+
+.ys2fa,
+.ys2fa-panel {
+	color: var(--ys2fa-text);
+	font-size: 15px;
+	line-height: 1.6;
+	text-align: start;
+}
+
+.ys2fa--login {
+	font-size: 14px;
+}
+
+.ys2fa .ys2fa-lead {
+	color: var(--ys2fa-text);
+	font-size: inherit;
+	line-height: 1.6;
+}
+
+.ys2fa .ys2fa-account,
+.ys2fa .ys2fa-hint,
+.ys2fa-panel .ys2fa-hint {
+	color: var(--ys2fa-muted);
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.ys2fa .ys2fa-account {
+	overflow-wrap: anywhere;
+}
+
+.ys2fa .ys2fa-error,
+.ys2fa-panel > .ys2fa-error,
+.ys2fa-signin .ys2fa-error {
+	display: block;
+	margin: 0;
+	color: var(--ys2fa-danger);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
+.ys2fa .ys2fa-notice,
+.ys2fa-panel > .ys2fa-notice {
+	margin: 0;
+	color: var(--ys2fa-text);
+	font-weight: 600;
+}
+
+/* ── 輸入框 ── */
+
+.ys2fa .ys2fa-field > label {
+	display: block;
+	margin: 0 0 8px;
+	color: var(--ys2fa-text);
+	font-size: 14px;
+	font-weight: 600;
+	line-height: 1.5;
+}
+
+.ys2fa .ys2fa-input {
+	display: block;
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 48px;
+	margin: 0;
+	padding: 8px 14px;
+	border: 1px solid var(--ys2fa-field);
+	border-radius: var(--ys2fa-radius);
+	background: #fff;
+	color: var(--ys2fa-text);
+	font: inherit;
+	font-size: 16px;
+	box-shadow: none;
+}
+
+.ys2fa .ys2fa-input:focus {
+	border-color: var(--ys2fa-accent);
+	outline: 2px solid var(--ys2fa-accent);
+	outline-offset: 1px;
+}
+
+.ys2fa .ys2fa-code[class] {
+	max-width: 100%;
+	padding-right: 12px;
+	padding-left: 12px;
+	font-size: 24px;
+	font-variant-numeric: tabular-nums;
+	letter-spacing: 0.24em;
+	text-align: center;
+}
+
+.ys2fa .ys2fa-code--backup[class] {
+	font-size: 18px;
+	letter-spacing: 0.08em;
+}
+
+.ys2fa .ys2fa-code[aria-invalid="true"] {
+	border-color: var(--ys2fa-danger);
+}
+
+.ys2fa--login .ys2fa-field .input {
+	margin: 0;
+}
+
+.ys2fa--admin .ys2fa-field {
+	max-width: 360px;
+}
+
+.ys2fa--front .ys2fa-field {
+	max-width: 400px;
+}
+
+.ys2fa-mount .ys2fa-field {
+	max-width: none;
+}
+
+.ys2fa--admin .ysca-input {
+	width: 100%;
+}
+
+/* ── 按鈕 ── */
+
+.ys2fa--login .ys2fa-submit .button,
+.ys2fa--front .ys2fa-submit .ys2fa-btn {
+	float: none;
+	width: 100%;
+	min-height: 44px;
+	margin: 0;
+	text-align: center;
+	white-space: normal;
+}
+
+.ys2fa--front .ys2fa-submit .ys2fa-btn {
+	max-width: 400px;
+}
+
+.ys2fa-mount .ys2fa-submit .ys2fa-btn {
+	max-width: none;
+}
+
+.ys2fa-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-height: 48px;
+	margin: 0;
+	padding: 10px 20px;
+	border: 1px solid var(--ys2fa-field);
+	border-radius: var(--ys2fa-radius);
+	background: var(--ys2fa-card);
+	color: var(--ys2fa-text);
+	font: inherit;
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+	text-decoration: none;
+	text-transform: none;
+	box-shadow: none;
+	cursor: pointer;
+}
+
+.ys2fa-btn:hover {
+	border-color: var(--ys2fa-text);
+	background: var(--ys2fa-soft);
+	color: var(--ys2fa-text);
+}
+
+.ys2fa-btn--primary,
+.ys2fa-btn--primary:hover {
+	border-color: var(--ys2fa-accent);
+	background: var(--ys2fa-accent);
+	color: var(--ys2fa-on-accent);
+}
+
+.ys2fa-btn--primary:hover {
+	border-color: var(--ys2fa-accent-hover);
+	background: var(--ys2fa-accent-hover);
+}
+
+.ys2fa-btn--small {
+	min-height: 40px;
+	padding: 6px 14px;
+	font-size: 14px;
+}
+
+.ys2fa-btn--danger,
+.ys2fa-btn--danger:hover {
+	border-color: var(--ys2fa-danger);
+	color: var(--ys2fa-danger);
+}
+
+.ys2fa button:focus-visible,
+.ys2fa a:focus-visible,
+.ys2fa summary:focus-visible,
+.ys2fa-panel button:focus-visible,
+.ys2fa-panel summary:focus-visible,
+.ys2fa-signin button:focus-visible {
+	outline: 2px solid var(--ys2fa-accent);
+	outline-offset: 2px;
+	box-shadow: none;
+}
+
+.ys2fa button:disabled,
+.ys2fa-panel button:disabled,
+.ys2fa-signin button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+/* 長得像連結的按鈕。class 寫兩次：佈景的 button 樣式常常比單一 class 具體。 */
+.ys2fa .ys2fa-link.ys2fa-link {
+	display: inline;
+	width: auto;
+	height: auto;
+	min-width: 0;
+	min-height: 32px;
+	margin: 0;
+	padding: 4px 0;
+	border: 0;
+	border-radius: 2px;
+	background: none;
+	color: var(--ys2fa-accent);
+	font: inherit;
+	font-size: 14px;
+	font-weight: 400;
+	line-height: 1.6;
+	letter-spacing: normal;
+	text-align: start;
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-transform: none;
+	text-underline-offset: 3px;
+	box-shadow: none;
+	cursor: pointer;
+}
+
+.ys2fa .ys2fa-link.ys2fa-link:hover {
+	background: none;
+	color: var(--ys2fa-accent-hover);
+}
+
+.ys2fa .ys2fa-link.ys2fa-link:disabled {
+	color: var(--ys2fa-muted);
+	text-decoration: none;
+	opacity: 1;
+	cursor: default;
+}
+
+.ys2fa .ys2fa-resend {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 12px;
+}
+
+.ys2fa .ys2fa-others,
+.ys2fa .ys2fa-choices,
+.ys2fa .ys2fa-codes,
+.ys2fa-panel .ys2fa-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ys2fa .ys2fa-others li {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ys2fa .ys2fa-cancel {
+	padding: 12px 0 0;
+	border-top: 1px solid var(--ys2fa-line);
+}
+
+/* ── 勾選 ── */
+
+.ys2fa .ys2fa-check label {
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	margin: 0;
+	color: var(--ys2fa-text);
+	font-size: 14px;
+	font-weight: 400;
+	line-height: 1.6;
+	cursor: pointer;
+}
+
+.ys2fa .ys2fa-check input[type="checkbox"] {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	min-width: 18px;
+	margin: 2px 0 0;
+}
+
+.ys2fa .ys2fa-check input[type="checkbox"]::before {
+	/* 核心的勾是照 16px 畫的 */
+	width: 21px;
+	height: 21px;
+}
+
+/* ── 精靈 ── */
+
+.ys2fa .ys2fa-steps {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 20px;
+	padding: 0;
+	color: var(--ys2fa-muted);
+	font-size: 13px;
+	line-height: 1.6;
+	list-style: none;
+	counter-reset: ys2fa-step;
+}
+
+.ys2fa .ys2fa-steps li {
+	margin: 0;
+	padding: 0 0 4px;
+	border-bottom: 2px solid transparent;
+	list-style: none;
+	counter-increment: ys2fa-step;
+}
+
+.ys2fa .ys2fa-steps li::before {
+	content: counter(ys2fa-step) ". ";
+}
+
+.ys2fa .ys2fa-steps li[aria-current] {
+	border-bottom-color: var(--ys2fa-accent);
+	color: var(--ys2fa-text);
+	font-weight: 600;
+}
+
+.ys2fa .ys2fa-choices {
+	display: grid;
+	gap: 12px;
+}
+
+.ys2fa--admin .ys2fa-choices {
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.ys2fa .ys2fa-choices li {
+	display: flex;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ys2fa .ys2fa-choice.ys2fa-choice {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: flex-start;
+	justify-content: flex-start;
+	gap: 4px;
+	box-sizing: border-box;
+	width: 100%;
+	height: auto;
+	min-height: 0;
+	margin: 0;
+	padding: 16px;
+	border: 1px solid var(--ys2fa-line);
+	border-radius: var(--ys2fa-radius);
+	background: var(--ys2fa-card);
+	color: var(--ys2fa-text);
+	font: inherit;
+	line-height: 1.6;
+	letter-spacing: normal;
+	text-align: start;
+	text-transform: none;
+	white-space: normal;
+	box-shadow: none;
+	cursor: pointer;
+}
+
+.ys2fa .ys2fa-choice.ys2fa-choice:hover:not(:disabled) {
+	border-color: var(--ys2fa-accent);
+	background: var(--ys2fa-soft);
+	color: var(--ys2fa-text);
+}
+
+.ys2fa .ys2fa-choice strong {
+	color: var(--ys2fa-text);
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.ys2fa .ys2fa-choice span {
+	color: var(--ys2fa-muted);
+	font-size: 13px;
+	font-weight: 400;
+}
+
+.ys2fa .ys2fa-qr {
+	width: 200px;
+	max-width: 100%;
+	border: 1px solid var(--ys2fa-line);
+	border-radius: var(--ys2fa-radius);
+	background: #fff; /* 深色佈景底下也要是白底黑點，手機才掃得到 */
+	overflow: hidden;
+}
+
+.ys2fa .ys2fa-qr svg {
+	display: block;
+	width: 100%;
+	height: auto;
+	fill: #000;
+}
+
+.ys2fa .ys2fa-qr--failed {
+	width: auto;
+	padding: 12px;
+	color: #1d2327;
+	font-size: 14px;
+}
+
+@media (hover: hover) and (pointer: fine) and (min-width: 783px) {
+	/* 電腦上點了沒有反應，只在手機與平板顯示 */
+	.ys2fa .ys2fa-open {
+		display: none;
+	}
+}
+
+.ys2fa .ys2fa-secret {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 12px;
+}
+
+.ys2fa .ys2fa-secret .ys2fa-hint {
+	flex: 1 0 100%;
+}
+
+.ys2fa .ys2fa-secret code {
+	padding: 6px 10px;
+	border-radius: 6px;
+	background: var(--ys2fa-soft);
+	color: var(--ys2fa-text);
+	font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+	font-size: 14px;
+	line-height: 1.7;
+	overflow-wrap: anywhere;
+	user-select: all;
+}
+
+.ys2fa .ys2fa-codes {
+	display: grid;
+	grid-template-columns: repeat(2, max-content);
+	justify-content: space-evenly;
+	gap: 8px 24px;
+	box-sizing: border-box;
+	max-width: 400px;
+	padding: 16px;
+	border-radius: var(--ys2fa-radius);
+	background: var(--ys2fa-soft);
+}
+
+.ys2fa .ys2fa-codes li {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ys2fa .ys2fa-codes code {
+	padding: 0;
+	background: none;
+	color: var(--ys2fa-text);
+	font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+	font-size: 16px;
+	white-space: nowrap;
+}
+
+.ys2fa .ys2fa-print {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+}
+
+.ys2fa .ys2fa-print__title {
+	color: var(--ys2fa-muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.ys2fa .ys2fa-tools,
+.ys2fa-panel .ys2fa-tools {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ys2fa .ys2fa-tools .button {
+	float: none;
+	margin: 0;
+}
+
+/* ── 自己的設定 ── */
+
+.ys2fa-panel {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 16px;
+	scroll-margin-top: 48px;
+}
+
+.ys2fa-panel:focus {
+	outline: none;
+}
+
+.ys2fa-panel > .ys2fa-error,
+.ys2fa-panel > .ys2fa-notice {
+	margin: 0;
+}
+
+.ys2fa-panel form {
+	margin: 0;
+}
+
+.ys2fa-box {
+	padding: 20px;
+	border: 1px solid var(--ys2fa-line);
+	border-radius: 12px;
+	background: var(--ys2fa-card);
+}
+
+.ys2fa-panel .ys2fa-box__title {
+	margin: 0 0 12px;
+	color: var(--ys2fa-text);
+	font-family: inherit;
+	font-size: 18px;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: normal;
+}
+
+.ys2fa-panel .ys2fa-row,
+.ys2fa-panel .ys2fa-sub {
+	margin: 0;
+	list-style: none;
+}
+
+.ys2fa-panel .ys2fa-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 16px;
+	padding: 12px 0;
+	border-top: 1px solid var(--ys2fa-line);
+}
+
+.ys2fa-panel .ys2fa-list > .ys2fa-row:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+
+.ys2fa-panel .ys2fa-list > .ys2fa-row:last-child {
+	padding-bottom: 0;
+}
+
+.ys2fa-panel .ys2fa-row__main {
+	flex: 1 1 260px;
+	min-width: 0;
+}
+
+.ys2fa-panel .ys2fa-row__main strong {
+	display: block;
+	color: var(--ys2fa-text);
+	font-size: 15px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.ys2fa-panel .ys2fa-row__main span {
+	color: var(--ys2fa-muted);
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.ys2fa-panel .ys2fa-row__side {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ys2fa-panel .ys2fa-row__side:empty {
+	display: none;
+}
+
+.ys2fa-panel .ys2fa-sub {
+	padding: 0 0 12px 24px;
+}
+
+.ys2fa-panel .ys2fa-sub .ys2fa-row {
+	padding: 8px 0;
+}
+
+.ys2fa-panel .ys2fa-sub .ys2fa-row__main strong {
+	font-size: 14px;
+}
+
+.ys2fa-panel .ys2fa-list + .ys2fa-tools {
+	margin: 16px 0 0;
+}
+
+.ys2fa-panel .ys2fa-list + p:not(.ys2fa-tools) {
+	margin: 12px 0 0;
+}
+
+.ys2fa-panel .ys2fa-ask summary {
+	display: inline-block;
+	padding: 6px 0;
+	color: var(--ys2fa-muted);
+	font-size: 14px;
+	line-height: 1.6;
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+	list-style: none;
+	cursor: pointer;
+}
+
+.ys2fa-panel .ys2fa-ask summary::-webkit-details-marker {
+	display: none;
+}
+
+.ys2fa-panel .ys2fa-ask summary:hover,
+.ys2fa-panel .ys2fa-ask[open] summary {
+	color: var(--ys2fa-text);
+}
+
+.ys2fa-panel .ys2fa-ask[open] {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+.ys2fa-panel .ys2fa-ask__body {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	color: var(--ys2fa-text);
+	font-size: 14px;
+}
+
+/* ── 完成的提示：右下角 ── */
+
+.ys2fa-toast {
+	position: fixed;
+	right: 24px;
+	bottom: 24px;
+	z-index: 100100;
+	box-sizing: border-box;
+	max-width: min(360px, calc(100vw - 48px));
+	padding: 12px 18px;
+	border-radius: 10px;
+	background: #1d2939;
+	color: #fff;
+	font-size: 14px;
+	line-height: 1.5;
+	box-shadow: 0 12px 32px rgba(16, 24, 40, 0.24);
+	opacity: 0;
+	transform: translateY(8px);
+	transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.ys2fa-toast.is-shown {
+	opacity: 1;
+	transform: none;
+}
+
+/* ── WordPress 登入頁 ── */
+
+.login .ys2fa-login-title {
+	margin: 0 0 16px;
+	padding: 0;
+	color: #1d2327;
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 1.4;
+	text-align: center;
+}
+
+/* 那裡的站名、欄位都靠左。 */
+body.ysca-login .ys2fa-login-title {
+	text-align: start;
+}
+
+.login form.ys2fa {
+	overflow: visible;
+}
+
+.login form.ys2fa .ys2fa-code[class] {
+	height: auto;
+	min-height: 48px;
+}
+
+.ys2fa-signin {
+	box-sizing: border-box;
+	clear: both;
+	display: flex;
+	flex-shrink: 0;
+	grid-column: 1 / -1;
+	width: 100%; /* 表單排成橫向或格子的佈景：自己占一整列，不擠在「登入」旁邊 */
+	flex-direction: column;
+	align-items: stretch;
+	gap: 12px;
+	margin: 0;
+	padding: 16px 0 0;
+}
+
+.ys2fa-signin__or {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	color: var(--ys2fa-muted);
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.ys2fa-signin__or::before,
+.ys2fa-signin__or::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--ys2fa-line);
+}
+
+.ys2fa-signin .ys2fa-signin__button {
+	float: none;
+	width: 100%;
+	min-height: 40px;
+	margin: 0;
+	text-align: center;
+}
+
+.ys2fa-signin .ys2fa-error {
+	margin: 0;
+}
+
+/* 自訂登入頁：按鈕與輸入框沿用它的膠囊形，這裡只補它沒有的 */
+
+body.ys-am-login #login form.ys2fa > * {
+	margin: 0;
+}
+
+body.ys-am-login #login form.ys2fa {
+	gap: 18px;
+}
+
+/* ── 獨立的前台頁 ── */
+
+body.ys2fa-page {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-height: 100vh;
+	margin: 0;
+	padding: 24px 16px;
+	background: #f1f3f6;
+	color: var(--ys2fa-text);
+	font-family: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+	font-size: 15px;
+	line-height: 1.6;
+}
+
+.ys2fa-page__card {
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 440px;
+	padding: 32px;
+	border: 1px solid var(--ys2fa-line);
+	border-radius: 16px;
+	background: var(--ys2fa-card);
+}
+
+.ys2fa-page .ys2fa-page__site {
+	margin: 0 0 4px;
+	color: var(--ys2fa-muted);
+	font-size: 14px;
+	overflow-wrap: anywhere;
+}
+
+.ys2fa-page .ys2fa-page__title {
+	margin: 0 0 20px;
+	color: var(--ys2fa-text);
+	font-size: 24px;
+	font-weight: 700;
+	line-height: 1.35;
+}
+
+.ys2fa-page .ys2fa-submit .ys2fa-btn {
+	max-width: none;
+}
+
+@media (max-width: 480px) {
+	.ys2fa-page__card {
+		padding: 24px 20px;
+	}
+
+	.ys2fa-box {
+		padding: 16px;
+	}
+
+	.ys2fa-toast {
+		right: 16px;
+		bottom: 16px;
+		left: 16px;
+		max-width: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ys2fa-toast {
+		transition: none;
+	}
+}
+
+.ys2fa-offscreen {
+	position: fixed;
+	top: 0;
+	left: -9999px;
+}
+
+/* ── 列印備援碼：只印那一張 ── */
+
+.ys2fa-sheet {
+	display: none;
+}
+
+@media print {
+	.ys2fa-printing body > * {
+		display: none !important;
+	}
+
+	.ys2fa-printing body > .ys2fa-sheet {
+		display: block !important;
+		color: #000;
+		font-size: 14pt;
+	}
+
+	.ys2fa-sheet ul {
+		padding: 0;
+		list-style: none;
+	}
+
+	.ys2fa-sheet code {
+		color: #000;
+		font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+		font-size: 16pt;
+		line-height: 2;
+	}
+}

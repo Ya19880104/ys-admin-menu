@@ -8,7 +8,9 @@
  *   │  ├─ 原生選單樣式（YSAdminThemeAdmin）
  *   │  ├─ 白牌設定（YSWhiteLabelAdmin）
  *   │  ├─ 登入安全（YSLoginSecurityAdmin，v1.6.0）
- *   │  └─ 後台精簡（YSDeclutterAdmin，v1.7.0：關閉留言、控制台小工具）
+ *   │  ├─ 後台精簡（YSDeclutterAdmin，v1.7.0：關閉留言、控制台小工具）
+ *   │  ├─ 操作歷史（YSHistoryAdmin，v1.13.0）
+ *   │  └─ 兩步驟登入（YSTwoFactorAdmin，v1.13.0）
  *
  * v1.7.0：整組選單只給能使用本外掛的帳號（YSAccess::can_manage()）。
  *
@@ -44,6 +46,7 @@ class YSMenuPage {
 
 	public static function register(): void {
 		add_action( 'admin_menu', [ self::class, 'add_menu' ] );
+		add_action( 'admin_init', [ YSAdminThemeAdmin::class, 'handle' ] );
 		add_action( 'admin_head', [ self::class, 'print_menu_icon_guard' ] );
 		add_action( 'admin_enqueue_scripts', [ self::class, 'enqueue_shared' ] );
 		add_filter( 'admin_body_class', [ self::class, 'add_body_class' ] );
@@ -121,6 +124,24 @@ class YSMenuPage {
 			$cap,
 			YSDeclutterAdmin::PAGE_SLUG,
 			[ YSDeclutterAdmin::class, 'render' ]
+		);
+
+		// v1.13.0
+		add_submenu_page(
+			self::PARENT_SLUG,
+			__( '操作歷史', 'ys-admin-menu' ),
+			__( '操作歷史', 'ys-admin-menu' ),
+			$cap,
+			YSHistoryAdmin::PAGE_SLUG,
+			[ YSHistoryAdmin::class, 'render' ]
+		);
+		add_submenu_page(
+			self::PARENT_SLUG,
+			__( '兩步驟登入', 'ys-admin-menu' ),
+			__( '兩步驟登入', 'ys-admin-menu' ),
+			$cap,
+			YSTwoFactorAdmin::PAGE_SLUG,
+			[ YSTwoFactorAdmin::class, 'render' ]
 		);
 	}
 

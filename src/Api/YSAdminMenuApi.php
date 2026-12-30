@@ -6,7 +6,7 @@
  * 請用這裡的方法，不要直接叫內部類別，也不要讀寫本外掛的 option。使用前先確認：
  *   class_exists( '\YangSheep\AdminMenu\Api\YSAdminMenuApi' )，再看 API_VERSION。
  *
- * 承諾（API_VERSION 1 起；2 是 v1.12.0，加了 activation_log()、config_sha256()、merge_import()）：
+ * 承諾（API_VERSION 1 起；2 是 v1.12.0，加了 activation_log()、config_sha256()、merge_import()；3 是 v1.13.0，加了 top_order_saved()）：
  *   - 方法名稱、參數、回傳型別與意思不改；要改就加新方法、升 API_VERSION，舊方法留著。
  *   - 每個方法自己接住例外，出錯時回比較嚴的答案（false：進不去、看不到、不能管、沒開），不讓呼叫端 fatal。
  *     參數型別不對（例如傳 null 給 string）時 PHP 在進方法之前就拋 TypeError，方法接不到。
@@ -37,8 +37,8 @@ defined( 'ABSPATH' ) || exit;
 
 final class YSAdminMenuApi {
 
-	/** 介面版本：1（1.11.0）；2（1.12.0，加 activation_log()、config_sha256()、merge_import()）。 */
-	public const API_VERSION = 2;
+	/** 介面版本：1（1.11.0）；2（1.12.0，加 activation_log()、config_sha256()、merge_import()）；3（1.13.0，加 top_order_saved()）。 */
+	public const API_VERSION = 3;
 
 	/** 列上 access 欄位的格式版本（＝YSMenuRouter::ACCESS_FORMAT_VERSION，YSMenuRouter::sanitize_access() 寫的 v）。 */
 	public const ACCESS_FORMAT_VERSION = YSMenuRouter::ACCESS_FORMAT_VERSION;
@@ -244,6 +244,23 @@ final class YSAdminMenuApi {
 	public static function login_page_enabled(): bool {
 		try {
 			return YSLoginPage::is_enabled();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * v1.13.0：店家有沒有存過頂層選單的先後。給會用 menu_order 自己排一組選單的外掛（例如 YS CART）決定要不要排：
+	 *   - true：側欄照存下的先後，不要再排。沒存過位置的選單（例如存過順序之後才裝的外掛）照 WordPress 原本的相對位置插進去。
+	 *   - false：本外掛不重排頂層選單，照自己的預設排就好；店家指定接在某個選單後面的項目（複製、移到主選單的）會跟著那個選單走。
+	 *     只有分組標籤、只有這種項目的也是 false。
+	 * 照目前已存的設定，每個帳號的答案一樣。
+	 *
+	 * @return bool 出錯時回 false（側欄在讀不到設定時也不重排）。
+	 */
+	public static function top_order_saved(): bool {
+		try {
+			return YSMenuRouter::has_saved_top_order( YSMenuRouter::get_config() );
 		} catch ( \Throwable $e ) {
 			return false;
 		}

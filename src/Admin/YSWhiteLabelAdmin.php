@@ -78,7 +78,7 @@ class YSWhiteLabelAdmin {
 	/** wp_options key — 是否隱藏 admin bar 左上角 WordPress LOGO */
 	public const OPTION_HIDE_WP_LOGO = 'ys_admin_menu_hide_wp_logo';
 
-	/** wp_options key — 整個後台背景色（空字串＝不套用、維持 WP 預設） */
+	/** wp_options key — 沒有套用選單樣式的後台頁也用的背景色（空字串＝沒有）。v1.13.0 起在「原生選單樣式」頁設定，這一頁不再有欄位。 */
 	public const OPTION_ADMIN_BG_COLOR = 'ys_admin_menu_admin_bg_color';
 
 	/** wp_options key — 刪除外掛時是否一併清除所有設定（預設否＝保留設定） */
@@ -331,7 +331,7 @@ class YSWhiteLabelAdmin {
 		// 為 logo upload 載入 WP media library（v2.45.20：在 shell 內 modal 仍正常）
 		wp_enqueue_media();
 
-		// 後台背景色用 WP 內建 color picker（屬 WP core，不違反白牌頁純 native UI 原則）。
+		// 登入頁的顏色欄位用 WP 內建 color picker。
 		wp_enqueue_style( 'wp-color-picker' );
 		wp_enqueue_script( 'wp-color-picker' );
 
@@ -339,7 +339,6 @@ class YSWhiteLabelAdmin {
 		$footer_text  = self::get_footer_text();
 		$hide_footer  = self::get_hide_footer();
 		$hide_wp_logo = self::get_hide_wp_logo();
-		$admin_bg_color = self::get_admin_bg_color();
 		$purge_on_uninstall = self::get_purge_on_uninstall();
 		$notice      = '';
 		if ( ! empty( $_GET['ys_ec_wl_saved'] ) ) {
@@ -412,11 +411,6 @@ class YSWhiteLabelAdmin {
 		// 隱藏 admin bar 左上角 WP LOGO 開關。
 		$hide_wp_logo = isset( $_POST['hide_wp_logo'] ) ? 'yes' : 'no';
 		update_option( self::OPTION_HIDE_WP_LOGO, $hide_wp_logo, true );
-
-		// 整個後台背景色（空字串＝清除、恢復 WP 預設）。
-		$raw_bg    = (string) ( $_POST['admin_bg_color'] ?? '' );
-		$bg_color  = '' !== trim( $raw_bg ) ? sanitize_hex_color( trim( $raw_bg ) ) : '';
-		update_option( self::OPTION_ADMIN_BG_COLOR, is_string( $bg_color ) ? $bg_color : '', true );
 
 		// 刪除外掛時是否一併清除所有設定（預設否＝保留）。
 		$purge = isset( $_POST['purge_on_uninstall'] ) ? 'yes' : 'no';

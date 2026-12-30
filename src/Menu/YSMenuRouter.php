@@ -38,6 +38,9 @@ class YSMenuRouter {
 	/** wp_options key — 選單設定（JSON / array） */
 	public const OPTION_KEY = 'ys_admin_menu_config';
 
+	/** v1.13.0：每個後台帳號自己的兩步驟登入頁（YSTwoFactorProfile::PAGE_SLUG），直接開網址一律放行。 */
+	private const OWN_TWO_FACTOR_PAGE = 'ys-admin-menu-my-two-factor';
+
 	/**
 	 * 註冊 hook
 	 */
@@ -391,7 +394,7 @@ class YSMenuRouter {
 		// ─────────────────────────────────────────────
 		$visible_slugs = self::resolve_visible_slugs_for_user( $config, $current_user_id );
 		if ( null !== $visible_slugs && ! is_super_admin( $current_user_id ) ) {
-			self::apply_user_override_whitelist( $visible_slugs );
+			self::apply_user_override_whitelist( self::with_moved_links( $visible_slugs, $config ) );
 		}
 
 		// ─────────────────────────────────────────────
@@ -408,6 +411,9 @@ class YSMenuRouter {
 
 		// 5.2 v1.7.0：逐項目權限（列上的 access）。每個帳號都套；管理員只在列上選了「也套用到管理員」或帳號被指定時才會被擋。
 		self::apply_access_rules( $config, $current_user_id, $user_roles );
+
+		// 5.25 v1.13.0：WordPress 換過代稱的頂層選單，原本那個選單設的規則照樣管它。
+		self::apply_rules_to_replaced_tops( $config, $current_user_id, $user_roles );
 
 		// 5.3 v1.7.0：新出現的頂層選單只給能使用本外掛的帳號看（defaults.new_items_visibility＝managers_only；預設關）。
 		self::hide_new_top_items( $config );
@@ -525,8 +531,7 @@ class YSMenuRouter {
 			return;
 		}
 		$plain = static function ( $title ): string {
-			$text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( (string) $title ) : strip_tags( (string) $title );
-			return trim( (string) preg_replace( '/\s+/u', ' ', $text ) );
+			return trim( (string) preg_replace( '/\s+/u', ' ', self::plain_title( $title ) ) );
 		};
 		$tops = [];
 		foreach ( is_array( $menu ) ? $menu : [] as $item ) {
@@ -724,15 +729,34 @@ class YSMenuRouter {
 	 */
 	private static function title_with_badges( string $title, string $override ): string {
 		$name = esc_html( wp_strip_all_tags( $override ) );
-		if ( ! preg_match_all( '#<span\b([^>]*)>(?:[^<]++|<span\b[^>]*>[^<]*</span>)*+</span>#i', $title, $spans, PREG_SET_ORDER ) ) {
+		if ( ! preg_match_all( self::TITLE_SPAN, $title, $spans, PREG_SET_ORDER ) ) {
 			return $name;
 		}
 		foreach ( $spans as $span ) {
-			if ( 1 === preg_match( '/\bclass\s*=\s*(["\'])(?:[^"\']*\s)?(?:update-plugins|awaiting-mod)(?:\s[^"\']*)?\1/i', $span[1] ) ) {
+			if ( self::is_badge( $span[1] ) ) {
 				$name .= ' ' . $span[0];
 			}
 		}
 		return $name;
+	}
+
+	/** 選單標題裡的 span，內層最多再一層。第一組是它的屬性。 */
+	private const TITLE_SPAN = '#<span\b([^>]*)>(?:[^<]++|<span\b[^>]*>[^<]*</span>)*+</span>#i';
+
+	private static function is_badge( string $attributes ): bool {
+		return 1 === preg_match( '/\bclass\s*=\s*(["\'])(?:[^"\']*\s)?(?:update-plugins|awaiting-mod)(?:\s[^"\']*)?\1/i', $attributes );
+	}
+
+	/**
+	 * 選單名稱的純文字：先拿掉 WordPress 的數字泡泡，再拆標籤。不然設定頁上的「留言」會寫成「留言 00 則待審閱留言」。
+	 *
+	 * @since 1.13.0
+	 * @param mixed $title 選單標題（可能帶 HTML）。
+	 */
+	public static function plain_title( $title ): string {
+		$title = (string) $title;
+		$plain = preg_replace_callback( self::TITLE_SPAN, static fn( array $span ): string => self::is_badge( $span[1] ) ? '' : $span[0], $title );
+		return trim( wp_strip_all_tags( $plain ?? $title ) );
 	}
 
 	/**
@@ -747,6 +771,7 @@ class YSMenuRouter {
 	 */
 	private static function apply_ys_cart_title_overrides( array $ys_cart_items ): void {
 		global $menu, $submenu;
+		$now = self::looks_for_swapped_tops( $ys_cart_items );
 
 		foreach ( $ys_cart_items as $item ) {
 			if ( ! is_array( $item ) || empty( $item['title_override'] ) ) {
@@ -769,7 +794,7 @@ class YSMenuRouter {
 					$submenu[ $parent ][ $hit[0] ][0] = self::title_with_badges( (string) ( $submenu[ $parent ][ $hit[0] ][0] ?? '' ), (string) $item['title_override'] );
 				}
 			} elseif ( is_array( $menu ) ) {
-				$hit = self::matching_rows( $menu, $slug );
+				$hit = self::matching_rows( $menu, $now[ $slug ] ?? $slug );
 				if ( [] !== $hit ) {
 					$menu[ $hit[0] ][0] = self::title_with_badges( (string) ( $menu[ $hit[0] ][0] ?? '' ), (string) $item['title_override'] );
 				}
@@ -797,6 +822,8 @@ class YSMenuRouter {
 		if ( ! is_array( $menu ) ) {
 			return;
 		}
+		$user_id    = get_current_user_id();
+		$user_roles = self::user_roles_of( $user_id );
 
 		$promoted = []; // v1.5.1：已經移上去的列（上層 + 實際 slug）。用鍵對到的列只移一次。
 		foreach ( $ys_cart_items as $item ) {
@@ -828,6 +855,12 @@ class YSMenuRouter {
 			if ( $raw !== $slug && isset( $promoted[ $parent . "\0" . $raw ] ) ) {
 				continue; // 同一列存了兩份字串不同的設定（例如「自訂」從不同網址存過）：只移一次。
 			}
+			$replaced = $parent !== $stored_parent && self::replaced_parent( $stored_parent ) === $parent;
+			// v1.13.0：上層被 WordPress 換過代稱時，不移：這一頁就是換成的那一項（已經在主選單上）；或子選單這一列自己擋這個帳號
+			// （留在原位，跟 1.12.6 以前一樣由後面的規則拿掉）。
+			if ( $replaced && ( $raw === $parent || self::promote_row_denies( $item, $user_id, $user_roles, is_super_admin( $user_id ) ) ) ) {
+				continue;
+			}
 			$promoted[ $parent . "\0" . $raw ] = true;
 			// 這一列先留在原父層：WordPress 要靠它找回這個頁面註冊時的父層（權限檢查與 page hook
 			// 都從父層推導）。父層是外掛頂層（admin.php?page=…）時，提早拿掉會讓該頁對所有人 403。
@@ -846,12 +879,12 @@ class YSMenuRouter {
 			$title   = (string) ( $row[0] ?? $slug );
 			$id_base = sanitize_html_class( str_replace( [ '.php', '?', '=', '&' ], '-', $slug ) );
 			// v1.5.1：連結用側欄上那一列實際的 slug 與上層（存下的字串少了 %xx，組出來的網址打不開）。
-			$link = self::promoted_menu_url( $raw, $parent );
+			// WordPress 換過代稱的上層用原本的：網址跟其他帳號一樣，才對得到「主選單（頂層）」分頁存的那一列。
+			$link = self::promoted_menu_url( $raw, $replaced ? $stored_parent : $parent );
 			self::$promoted_links[ $slug . "\0" . $stored_parent ] = $link;
 
-			// PHP 自動 max-int-key+1 append；之後 reorder_and_insert_separators 可依
-			// 「主選單（頂層）」tab 設定的 order 重排此項。
-			$menu[] = [
+			// 先加在最後面；之後 reorder_and_insert_separators 可依「主選單（頂層）」tab 設定的 order 重排此項。
+			self::append_menu_entry( [
 				$title,
 				(string) ( $row[1] ?? 'read' ),
 				$link,
@@ -859,7 +892,7 @@ class YSMenuRouter {
 				'menu-top ys-am-promoted menu-top-' . $id_base,
 				'ys-am-promoted-' . $id_base,
 				$icon,
-			];
+			] );
 		}
 	}
 
@@ -893,43 +926,34 @@ class YSMenuRouter {
 	 * WordPress 以 $parent_file 與 $menu[2] 比對決定哪個頂層項高亮；已提升頁的
 	 * 請求父層仍是原生父層（original-parent URL 策略），WP 會誤高亮原父層選單。
 	 * 此 filter 偵測目前請求對應某個 promoted slug 時，回傳提升項的選單 URL。
+	 * v1.13.0：網址對不到時，看 WordPress 把哪一個子選單標成目前所在（is_marked_submenu()）：分類頁以前一直亮原本的上層。
 	 *
 	 * @param string $parent_file WP 推導的父層檔案。
 	 */
 	public static function fix_promoted_highlight( $parent_file ) {
 		$config = self::get_config();
-		$items  = (array) ( $config['ys_cart']['items'] ?? [] );
-		if ( empty( $items ) ) {
+		$moved  = [];
+		foreach ( (array) ( $config['ys_cart']['items'] ?? [] ) as $item ) {
+			if ( is_array( $item ) && ! empty( $item['promote_to_top'] ) && 'sub' === (string) ( $item['level'] ?? 'top' ) && '' !== (string) ( $item['slug'] ?? '' ) ) {
+				$moved[] = $item;
+			}
+		}
+		$current = [] === $moved ? '' : self::current_admin_request_slug();
+		$here    = array_filter( $moved, static fn( array $item ): bool => '' !== $current && self::slug_key( (string) $item['slug'] ) === $current )
+			?: array_filter( $moved, static fn( array $item ): bool => self::is_marked_submenu( (string) $item['slug'] ) );
+		if ( [] === $here ) {
 			return $parent_file;
 		}
 
-		$current = self::current_admin_request_slug();
-		if ( '' === $current ) {
-			return $parent_file;
-		}
+		global $submenu_file;
+		$submenu_file = null; // 提升項無子選單，不高亮任何子項。
 
-		foreach ( $items as $item ) {
-			if ( ! is_array( $item ) || empty( $item['promote_to_top'] ) ) {
-				continue;
-			}
-			if ( 'sub' !== (string) ( $item['level'] ?? 'top' ) ) {
-				continue;
-			}
-			$slug = (string) ( $item['slug'] ?? '' );
-			if ( '' === $slug || self::slug_key( $slug ) !== $current ) {
-				continue;
-			}
+		self::$current_is_promoted = true;
 
-			global $submenu_file;
-			$submenu_file = null; // 提升項無子選單，不高亮任何子項。
-
-			self::$current_is_promoted = true;
-
-			$parent = (string) ( $item['parent_slug'] ?? '' );
-			return self::$promoted_links[ $slug . "\0" . $parent ] ?? self::promoted_menu_url( $slug, $parent );
-		}
-
-		return $parent_file;
+		$item   = reset( $here );
+		$slug   = (string) $item['slug'];
+		$parent = (string) ( $item['parent_slug'] ?? '' );
+		return self::$promoted_links[ $slug . "\0" . $parent ] ?? self::promoted_menu_url( $slug, $parent );
 	}
 
 	/**
@@ -967,14 +991,32 @@ class YSMenuRouter {
 					break;
 				}
 			}
-			$submenu[ $parent ] = array_values( $submenu[ $parent ] );
-
-			// 只剩「父選單自己」那一列時不必再展開成子選單（與 WordPress 自己的處理一致）。
-			if ( 1 === count( $submenu[ $parent ] ) && (string) ( $submenu[ $parent ][0][2] ?? '' ) === $parent ) {
-				unset( $submenu[ $parent ] );
-			}
+			self::settle_parent( $parent );
 		}
 		self::$promoted_rows = [];
+	}
+
+	/**
+	 * v1.13.0：輸出側欄前從上層 $parent 拿掉幾列之後的整理。空了、或只剩上層自己那一列時不再展開成子選單（與 WordPress 自己的處理一致）。
+	 *
+	 * 這個帳號沒有上層本身的權限時，WordPress 靠子選單才印得出上層的連結；子選單沒了，側欄會多一塊空白：
+	 *   - 空了：連上層一起拿掉（WordPress 收尾時也是這樣）。
+	 *   - 只剩上層自己那一列（WordPress 換過代稱的上層，那一頁他進得去）：留著那一列。
+	 */
+	private static function settle_parent( string $parent ): void {
+		global $menu, $submenu, $_wp_menu_nopriv;
+		$rows = array_values( (array) ( $submenu[ $parent ] ?? [] ) );
+		$shut = ! empty( $_wp_menu_nopriv[ $parent ] ); // WordPress 收尾時記的：這個帳號沒有上層本身的權限。
+		if ( [] !== $rows && ( $shut || count( $rows ) > 1 || (string) ( $rows[0][2] ?? '' ) !== $parent ) ) {
+			$submenu[ $parent ] = $rows; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 選單管理外掛本來就在調整側欄。
+			return;
+		}
+		unset( $submenu[ $parent ] );
+		foreach ( $shut && is_array( $menu ) ? $menu : [] as $key => $item ) {
+			if ( is_array( $item ) && (string) ( $item[2] ?? '' ) === $parent ) {
+				unset( $menu[ $key ] );
+			}
+		}
 	}
 
 	private static function prune_empty_section_labels(): void {
@@ -1207,7 +1249,7 @@ class YSMenuRouter {
 				'' !== $name ? self::title_with_badges( $title, (string) $own['title_override'] ) : $title,
 				(string) ( $row[1] ?? 'read' ),
 				$key,
-				(string) ( $row[3] ?? wp_strip_all_tags( $title ) ),
+				(string) ( $row[3] ?? self::plain_title( $title ) ),
 				'menu-top ys-am-copy menu-top-ys-am-copy-' . $id_base,
 				'ys-am-copy-' . $id_base,
 				'' !== $icon ? $icon : $parent_icon,
@@ -1230,7 +1272,7 @@ class YSMenuRouter {
 				'slug'         => $slug,
 				'source'       => $source_slug,
 				'parent'       => $parent,
-				'title'        => trim( wp_strip_all_tags( $title ) ),
+				'title'        => self::plain_title( $title ),
 				'parent_title' => $parent_meta['title'],
 				'parent_icon'  => $parent_icon,
 			];
@@ -1249,7 +1291,7 @@ class YSMenuRouter {
 		}
 		foreach ( $menu as $k => $m ) {
 			if ( is_array( $m ) && ! empty( $m[2] ) ) {
-				$title = trim( wp_strip_all_tags( (string) ( $m[0] ?? '' ) ) );
+				$title = self::plain_title( $m[0] ?? '' );
 				self::$parent_meta[ (string) $m[2] ] = [
 					'key'   => $k,
 					'icon'  => (string) ( $m[6] ?? '' ),
@@ -1353,9 +1395,7 @@ class YSMenuRouter {
 		global $menu;
 
 		if ( null === $base_key ) {
-			$menu[] = $entry;
-			end( $menu );
-			return key( $menu );
+			return self::append_menu_entry( $entry );
 		}
 
 		$n = 1;
@@ -1477,39 +1517,18 @@ class YSMenuRouter {
 	 * 沒有使用者清單權限的帳號，「使用者」的位置是「個人資料」profile.php），記在 $_wp_real_parent_file（原代稱 => 換成的）。設定頁上只有
 	 * 原本那個選單的列；跟換成的代稱同名的列是舊版設定留下的子選單列，它的數字是子選單的順序，不拿來排頂層。
 	 *
-	 * 只用位置：原本那個選單的改名、顏色、規則都不套過去；同名的舊列有改過名稱的照舊套用。不處理：
-	 *   - 能使用本外掛的帳號：設定頁上看到的就是換過代稱的那一項，照它自己的列（拖得動）。
-	 *   - 那個子選單已移到主選單：設定頁上有它自己的列。
-	 *   - WordPress 固定記的舊網址對照（post-new.php => edit.php；看得到使用者清單的帳號還有 profile.php => users.php）：不是換代稱。
-	 *     會換代稱的只有 WordPress 自己在 admin_menu 之前登記的頂層選單（CORE_TOP_SLUGS 與自訂文章類型）。
+	 * v1.13.0：名稱也照原本那個選單（圖示、顏色、開新分頁另外套，looks_for_swapped_tops()）；「個人資料」除外。同名的舊列有改過名稱的照舊套用。
 	 *
 	 * @param array<int, mixed> $rows          wp_native.items[]
 	 * @param array<int, mixed> $ys_cart_items ys_cart.items[]
 	 * @return array<int, mixed>
 	 */
 	private static function rows_for_swapped_tops( array $rows, array $ys_cart_items ): array {
-		global $menu, $_wp_real_parent_file;
-		$tops = [];
-		foreach ( is_array( $menu ) ? $menu : [] as $item ) {
-			$tops[ is_array( $item ) ? (string) ( $item[2] ?? '' ) : '' ] = true;
-		}
-		$swapped = []; // 原代稱 => 換成的
-		$taken   = []; // 換成的：鍵 => 代稱
-		foreach ( is_array( $_wp_real_parent_file ?? null ) ? $_wp_real_parent_file : [] as $was => $now ) {
-			$is_top = isset( self::CORE_TOP_SLUGS[ $was ] ) ? 'profile.php' !== $was : str_starts_with( (string) $was, 'edit.php?post_type=' );
-			if ( $is_top && is_string( $now ) && isset( $tops[ $now ] ) && ! isset( $tops[ $was ] ) ) {
-				$swapped[ (string) $was ]        = $now;
-				$taken[ self::slug_key( $now ) ] = $now;
-			}
-		}
-		if ( [] === $swapped || \YangSheep\AdminMenu\Access\YSAccess::can_manage() ) {
+		[ $swapped, $taken ] = self::swapped_tops( $ys_cart_items );
+		if ( [] === $swapped ) {
 			return $rows;
 		}
-		foreach ( $ys_cart_items as $item ) {
-			if ( is_array( $item ) && ! empty( $item['promote_to_top'] ) && is_string( $item['slug'] ?? null ) ) {
-				unset( $taken[ self::slug_key( $item['slug'] ) ] );
-			}
-		}
+		$looks = self::looks_for_swapped_tops( $ys_cart_items );
 
 		$out = [];
 		foreach ( $rows as $row ) {
@@ -1521,8 +1540,10 @@ class YSMenuRouter {
 				}
 				$now = $swapped[ $row['slug'] ] ?? '';
 				if ( '' !== $now && isset( $taken[ self::slug_key( $now ) ] ) ) {
-					$row['slug']           = $now;
-					$row['title_override'] = null;
+					if ( ! isset( $looks[ $row['slug'] ] ) ) {
+						$row['title_override'] = null;
+					}
+					$row['slug'] = $now;
 				}
 				if ( is_string( $row['after'] ?? null ) ) {
 					$row['after'] = $swapped[ $row['after'] ] ?? $row['after'];
@@ -1531,6 +1552,56 @@ class YSMenuRouter {
 			$out[] = $row;
 		}
 		return $out;
+	}
+
+	/**
+	 * v1.13.0：WordPress 換過代稱的頂層選單，存下的名稱、圖示、顏色、開新分頁要套在側欄的哪一項：原代稱 => 換成的。側欄上還是同一個選單
+	 * （WordPress 沿用原本的名稱與圖示），只是點了開的是底下第一個進得去的頁。
+	 *
+	 * 「使用者」不算：換成的「個人資料」名稱、圖示都是 WordPress 另外給的，是每個帳號自己的頁，照它自己的列。
+	 *
+	 * @param array<int, mixed> $ys_cart_items ys_cart.items[]
+	 * @return array<string, string>
+	 */
+	private static function looks_for_swapped_tops( array $ys_cart_items ): array {
+		[ $swapped, $taken ] = self::swapped_tops( $ys_cart_items );
+		unset( $swapped['users.php'] );
+		return array_filter( $swapped, static fn( string $now ): bool => isset( $taken[ self::slug_key( $now ) ] ) );
+	}
+
+	/**
+	 * 這個帳號的側欄上，WordPress 換過代稱的頂層選單。不處理：
+	 *   - 能使用本外掛的帳號：設定頁上看到的就是換過代稱的那一項，照它自己的列（拖得動）。
+	 *   - 那個子選單已移到主選單：設定頁上有它自己的列（不在第二個陣列裡）。
+	 *   - WordPress 固定記的舊網址對照：不是換代稱（replaced_parent()）。
+	 *
+	 * @param array<int, mixed> $ys_cart_items ys_cart.items[]
+	 * @return array{0:array<string,string>,1:array<string,string>} [ 原代稱 => 換成的, 換成的（slug_key()）=> 換成的 ]
+	 */
+	private static function swapped_tops( array $ys_cart_items ): array {
+		global $menu, $_wp_real_parent_file;
+		$tops = [];
+		foreach ( is_array( $menu ) ? $menu : [] as $item ) {
+			$tops[ is_array( $item ) ? (string) ( $item[2] ?? '' ) : '' ] = true;
+		}
+		$swapped = []; // 原代稱 => 換成的
+		$taken   = []; // 換成的：鍵 => 代稱
+		foreach ( array_keys( is_array( $_wp_real_parent_file ?? null ) ? $_wp_real_parent_file : [] ) as $was ) {
+			$now = self::replaced_parent( (string) $was );
+			if ( '' !== $now && isset( $tops[ $now ] ) && ! isset( $tops[ $was ] ) ) {
+				$swapped[ (string) $was ]        = $now;
+				$taken[ self::slug_key( $now ) ] = $now;
+			}
+		}
+		if ( [] === $swapped || \YangSheep\AdminMenu\Access\YSAccess::can_manage() ) {
+			return [ [], [] ];
+		}
+		foreach ( $ys_cart_items as $item ) {
+			if ( is_array( $item ) && ! empty( $item['promote_to_top'] ) && is_string( $item['slug'] ?? null ) ) {
+				unset( $taken[ self::slug_key( $item['slug'] ) ] );
+			}
+		}
+		return [ $swapped, $taken ];
 	}
 
 	/**
@@ -1658,6 +1729,16 @@ class YSMenuRouter {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * v1.13.0：存下的設定有沒有頂層選單的先後（跟 apply_config() 決定要不要重排同一個判斷）。對外介面是 YSAdminMenuApi::top_order_saved()。
+	 *
+	 * @param array<string, mixed> $config
+	 */
+	public static function has_saved_top_order( array $config ): bool {
+		$items = $config['wp_native']['items'] ?? [];
+		return self::has_top_level_rows( self::split_anchored_rows( is_array( $items ) ? $items : [] )[0] );
 	}
 
 	/**
@@ -1820,14 +1901,26 @@ class YSMenuRouter {
 	}
 
 	/**
+	 * v1.13.0：WordPress（或外掛自己）在這一頁把 $slug 這個子選單標成目前所在（$submenu_file，跟 menu-header.php 用的一樣）。
+	 * 網址跟選單的代稱不一樣的頁要靠它：分類列表、編輯單一分類、編輯單一內容、外掛自己的隱藏頁。
+	 */
+	private static function is_marked_submenu( string $slug ): bool {
+		global $submenu_file;
+		return is_string( $submenu_file ?? null ) && '' !== $submenu_file && self::slug_key( $submenu_file ) === self::slug_key( $slug );
+	}
+
+	/**
 	 * v1.3.0：目前請求是不是複製來源的那一頁（只在原位置看不到、要改標複製項時用）。
 	 *
 	 * 外掛頁比 page 參數；.php 頁比檔名，代稱帶的查詢參數也要相同（edit.php／post-new.php 沒帶
-	 * post_type 時視為 post，與 WordPress 一致）。
+	 * post_type 時視為 post，與 WordPress 一致）。v1.13.0：WordPress 標成目前所在的也算（is_marked_submenu()）。
 	 */
 	private static function copy_matches_request( string $slug ): bool {
 		global $pagenow, $plugin_page;
 
+		if ( self::is_marked_submenu( $slug ) ) {
+			return true;
+		}
 		$slug = trim( wp_specialchars_decode( $slug ) );
 		if ( '' === $slug ) {
 			return false;
@@ -2000,6 +2093,25 @@ class YSMenuRouter {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * v1.13.0：可見清單加上「已移到主選單」的連結。清單裡勾的是那一頁（代稱 X），主選單上的連結是 {上層}?page=X，是同一頁；
+	 * 以前只比字串，外掛的頁移到主選單之後，勾了它的帳號在左側選單上就看不到。
+	 *
+	 * @param array<int, string>  $visible
+	 * @param array<string,mixed> $config
+	 * @return array<int, string>
+	 */
+	private static function with_moved_links( array $visible, array $config ): array {
+		$listed = null;
+		foreach ( self::promoted_page_keys( $config ) as $link => $page ) {
+			$listed ??= self::key_set( $visible );
+			if ( isset( $listed[ $page ] ) && ! isset( $listed[ $link ] ) ) {
+				$visible[] = (string) $link;
+			}
+		}
+		return $visible;
 	}
 
 	/**
@@ -2349,7 +2461,7 @@ class YSMenuRouter {
 				return false;
 			}
 			$visible = self::resolve_visible_slugs_for_user( $config, $user_id );
-			if ( ! empty( $visible ) && ! isset( self::key_set( $visible )[ self::nav_target( $slug ) ] ) ) {
+			if ( ! empty( $visible ) && ! isset( self::key_set( self::with_moved_links( $visible, $config ) )[ self::nav_target( $slug ) ] ) ) {
 				return false;
 			}
 		}
@@ -2508,7 +2620,7 @@ class YSMenuRouter {
 			}
 
 			$visible_slugs = self::normalize_slug_list_for_match( (array) ( $uo['visible_slugs'] ?? [] ) );
-			if ( ! empty( $visible_slugs ) && ! self::whitelist_contains( $visible_slugs, $slug ) ) {
+			if ( ! empty( $visible_slugs ) && ! self::whitelist_contains( self::with_moved_links( $visible_slugs, $config ), $slug ) ) {
 				return false;
 			}
 			break;
@@ -2518,7 +2630,7 @@ class YSMenuRouter {
 		$key    = (string) $user_id;
 		if ( isset( $legacy[ $key ] ) && is_array( $legacy[ $key ] ) ) {
 			$visible_slugs = self::normalize_slug_list_for_match( (array) ( $legacy[ $key ]['visible_slugs'] ?? [] ) );
-			if ( ! empty( $visible_slugs ) && ! self::whitelist_contains( $visible_slugs, $slug ) ) {
+			if ( ! empty( $visible_slugs ) && ! self::whitelist_contains( self::with_moved_links( $visible_slugs, $config ), $slug ) ) {
 				return false;
 			}
 		}
@@ -2923,6 +3035,9 @@ class YSMenuRouter {
 
 	/**
 	 * v1.5.1：存下的上層 slug 對到的實際 $submenu 鍵：原字串有就用它，沒有才找鍵相同、存檔時會被改掉的上層。
+	 *
+	 * v1.13.0：這個帳號進不了上層本身、WordPress 換過代稱的（replaced_parent()），用換成的那一個：子選單的名稱、順序、移到主選單、
+	 * 分組標題都跟設定頁一樣。
 	 */
 	private static function submenu_parent( string $parent ): ?string {
 		global $submenu;
@@ -2931,6 +3046,10 @@ class YSMenuRouter {
 		}
 		if ( isset( $submenu[ $parent ] ) ) {
 			return $parent;
+		}
+		$now = self::replaced_parent( $parent );
+		if ( '' !== $now && isset( $submenu[ $now ] ) ) {
+			return $now;
 		}
 		$want = self::slug_key( $parent );
 		if ( '' === $want ) {
@@ -2943,6 +3062,54 @@ class YSMenuRouter {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * v1.13.0：這個帳號進不了某個頂層選單本身時，WordPress 把那個選單換成底下第一個進得去的子選單（沒有使用者清單權限的帳號，
+	 * 「使用者」users.php 換成「個人資料」profile.php），記在 $_wp_real_parent_file。回傳換成的那一個；沒有換過回空字串。
+	 *
+	 * 同一個變數也有 WordPress 固定記的舊網址對照（post-new.php => edit.php；看得到使用者清單的帳號還有 profile.php => users.php），
+	 * 那不是換代稱：會換代稱的只有 WordPress 自己在 admin_menu 之前登記的頂層選單（CORE_TOP_SLUGS 與自訂文章類型）。
+	 */
+	private static function replaced_parent( string $parent ): string {
+		global $_wp_real_parent_file;
+		$now    = is_array( $_wp_real_parent_file ?? null ) ? ( $_wp_real_parent_file[ $parent ] ?? '' ) : '';
+		$is_top = isset( self::CORE_TOP_SLUGS[ $parent ] ) ? 'profile.php' !== $parent : str_starts_with( $parent, 'edit.php?post_type=' );
+		return $is_top && is_string( $now ) && $now !== $parent ? $now : '';
+	}
+
+	/** v1.13.0：側欄上換過代稱的頂層選單，原本是哪一個（replaced_parent() 反過來查）；沒有換過回空字串。 */
+	public static function original_parent( string $now ): string {
+		global $_wp_real_parent_file;
+		foreach ( '' !== $now && is_array( $_wp_real_parent_file ?? null ) ? array_keys( $_wp_real_parent_file ) : [] as $was ) {
+			if ( self::replaced_parent( (string) $was ) === $now ) {
+				return (string) $was;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * v1.13.0：加在側欄最後面，回傳用的鍵。
+	 *
+	 * 別的外掛把選單登記在最大的位置（PHP_INT_MAX）時，PHP 排不出下一個鍵，$menu[] 會丟例外、整個後台打不開；改用排在它後面的字串鍵。
+	 *
+	 * @param array<int, mixed> $entry 頂層選單項。
+	 * @return int|string
+	 */
+	private static function append_menu_entry( array $entry ) {
+		global $menu;
+		try {
+			$menu[] = $entry; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 選單管理外掛本來就在調整側欄。
+			return array_key_last( $menu );
+		} catch ( \Error $e ) {
+			$n = 1;
+			while ( isset( $menu[ PHP_INT_MAX . '.' . $n ] ) ) {
+				++$n;
+			}
+			$menu[ PHP_INT_MAX . '.' . $n ] = $entry; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 同上。
+			return PHP_INT_MAX . '.' . $n;
+		}
 	}
 
 	/** v1.5.1：copy_row_keys() 的結果（同一份 top_copies 只算一次）。 */
@@ -3247,7 +3414,7 @@ class YSMenuRouter {
 	/**
 	 * v1.11.0：guard_hidden_pages() 判斷用的頁面：current_admin_request_slug()，只有分類列表頁（edit-tags.php）帶上分類與文章類型
 	 * （taxonomy_page_key()；不帶 taxonomy 時跟 WordPress 一樣是標籤 post_tag），那個分類選單的列才擋得到網址。參數跟 1.5.1 起
-	 * 可見清單對應分類頁（request_owner_slugs()）讀的一樣。其他頁不變；current_admin_request_slug() 本身不變（高亮、頁面標題照舊用它）。
+	 * 可見清單對應分類頁（request_owner_slugs()）讀的一樣。其他頁不變；current_admin_request_slug() 本身不變（高亮照舊用它）。
 	 */
 	private static function current_guard_page(): string {
 		$page = self::current_admin_request_slug();
@@ -3396,6 +3563,10 @@ class YSMenuRouter {
 	 */
 	private static function page_access_decision( string $page, array $config, int $user_id, bool $is_super, array $request = [] ): bool {
 		if ( '' === $page ) {
+			return true;
+		}
+		// v1.13.0：自己的兩步驟登入頁不受任何選單規則影響：被要求設定的人打不開這一頁，就沒有地方可以設定。
+		if ( self::OWN_TWO_FACTOR_PAGE === $page || self::OWN_TWO_FACTOR_PAGE === self::admin_page_of( $page ) ) {
 			return true;
 		}
 
@@ -3895,12 +4066,14 @@ class YSMenuRouter {
 			}
 		}
 
+		$now   = self::looks_for_swapped_tops( (array) ( $config['ys_cart']['items'] ?? [] ) );
 		$rules = [];
 		foreach ( $items as $item ) {
 			if ( ! is_array( $item ) || ! empty( $item['separator'] ) ) {
 				continue;
 			}
 			$slug  = isset( $item['slug'] ) ? (string) $item['slug'] : '';
+			$slug  = $now[ $slug ] ?? $slug;
 			$color = isset( $item['color'] ) ? (string) $item['color'] : '';
 			if ( '' === $slug || '' === $color ) {
 				continue;
@@ -4356,14 +4529,25 @@ class YSMenuRouter {
 			}
 		}
 		foreach ( is_array( $submenu ) ? $submenu : [] as $parent => $rows ) {
-			$p = self::slug_key( (string) $parent );
+			$p   = self::slug_key( (string) $parent );
+			$was = self::original_parent( (string) $parent ); // v1.13.0：WordPress 換過代稱的上層，原本那一個也是它的上層。
 			foreach ( is_array( $rows ) ? $rows : [] as $sub ) {
 				$key = is_array( $sub ) ? self::slug_key( (string) ( $sub[2] ?? '' ) ) : '';
-				if ( '' !== $key && '' !== $p && $key !== $p && ! in_array( $p, self::$page_parents[ $key ] ?? [], true ) ) {
-					self::$page_parents[ $key ][] = $p;
+				if ( '' === $key ) {
+					continue;
+				}
+				foreach ( [ $p, self::original_parent_key( $was, $p, $key ) ] as $up ) {
+					if ( '' !== $up && $key !== $up && ! in_array( $up, self::$page_parents[ $key ] ?? [], true ) ) {
+						self::$page_parents[ $key ][] = $up;
+					}
 				}
 			}
 		}
+	}
+
+	/** v1.13.0：上層 $p 原本是 $was 時，這一頁（$key）另外算在 $was 底下；「使用者」換成的「個人資料」自己不算：那是每個帳號自己的頁。 */
+	private static function original_parent_key( string $was, string $p, string $key ): string {
+		return 'users.php' === $was && $key === $p ? '' : self::slug_key( $was );
 	}
 
 	/**
@@ -4391,7 +4575,9 @@ class YSMenuRouter {
 			foreach ( is_array( $submenu ) ? $submenu : [] as $p => $rows ) {
 				foreach ( is_array( $rows ) ? $rows : [] as $sub ) {
 					if ( is_array( $sub ) && self::slug_key( (string) ( $sub[2] ?? '' ) ) === $key ) {
-						$out[ self::slug_key( (string) $p ) ] = true;
+						$up         = self::slug_key( (string) $p );
+						$out[ $up ] = true;
+						$out[ self::original_parent_key( self::original_parent( (string) $p ), $up, $key ) ] = true;
 					}
 				}
 			}
@@ -4846,6 +5032,40 @@ class YSMenuRouter {
 	}
 
 	/**
+	 * v1.13.0：WordPress 換過代稱的頂層選單（replaced_parent()；例：只能管分類的帳號，「文章」是「分類」那一頁）：原本那個選單設的隱藏、
+	 * 角色、僅限本人、「誰看得到」照樣管它。以前只比代稱，對不到，設定頁上藏起來的選單這些帳號還是看得到。
+	 *
+	 * 不管：「使用者」換成的「個人資料」（每個帳號自己的頁，設定頁上有它自己的列）；換成的那一頁已移到主選單（設定頁上有它自己的列）。
+	 * 使用者的可見清單照它自己的網址看，跟以前一樣。
+	 *
+	 * @param array<string,mixed> $config
+	 * @param array<int,string>   $user_roles
+	 */
+	private static function apply_rules_to_replaced_tops( array $config, int $user_id, array $user_roles ): void {
+		global $menu;
+		$moved = null;
+		foreach ( is_array( $menu ) ? $menu : [] as $position => $item ) {
+			$now = is_array( $item ) ? (string) ( $item[2] ?? '' ) : '';
+			$was = self::original_parent( $now );
+			if ( '' === $was || 'users.php' === $was ) {
+				continue;
+			}
+			$moved ??= self::promoted_page_keys( $config );
+			if ( isset( $moved[ self::slug_key( $now ) ] ) ) {
+				continue;
+			}
+			$owner = self::self_only_uid_for_slug( $was, $config );
+			if ( self::access_denies( $was, $config, $user_id, false ) ) {
+				self::$access_hidden['top'][] = $item;
+				unset( $menu[ $position ] );
+			} elseif ( $owner > 0 ? $owner !== $user_id
+				: ( ! self::is_super_user( $user_id ) && ! self::passes_item_rules( self::normalize_admin_slug( $was ), $config, $user_roles ) ) ) {
+				unset( $menu[ $position ] );
+			}
+		}
+	}
+
+	/**
 	 * v1.7.0：只藏選單、留到輸出前才拿掉的子選單列：[ 上層, slug ]（apply_access_rules() 記、detach_deferred_rows() 拿掉）。
 	 *
 	 * @var array<int, array{0:string,1:string}>
@@ -4997,7 +5217,8 @@ class YSMenuRouter {
 				continue;
 			}
 			$key = self::slug_key( $slug );
-			if ( isset( $known[ $key ] ) || array_key_exists( $key, self::CORE_TOP_SLUGS ) || self::is_own_page( $key ) ) {
+			$was = self::slug_key( self::original_parent( $slug ) ); // v1.13.0：WordPress 換過代稱的，原本那個選單不是新的就不算新的。
+			if ( isset( $known[ $key ] ) || isset( $known[ $was ] ) || array_key_exists( $key, self::CORE_TOP_SLUGS ) || array_key_exists( $was, self::CORE_TOP_SLUGS ) || self::is_own_page( $key ) ) {
 				continue;
 			}
 			unset( $menu[ $position ] );
@@ -5099,7 +5320,7 @@ class YSMenuRouter {
 			}
 			$present[ $key ] = true;
 			$id              = 'ys-am-custom-' . substr( md5( $url ), 0, 10 );
-			$menu[]          = [ $title, 'read', $slug, $title, 'menu-top ys-am-custom menu-top-' . $id, $id, 'dashicons-admin-links' ]; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 選單管理外掛本來就在調整側欄。
+			self::append_menu_entry( [ $title, 'read', $slug, $title, 'menu-top ys-am-custom menu-top-' . $id, $id, 'dashicons-admin-links' ] );
 		}
 	}
 
@@ -5118,6 +5339,7 @@ class YSMenuRouter {
 		if ( ! is_array( $menu ) ) {
 			return;
 		}
+		$now = self::looks_for_swapped_tops( (array) ( $config['ys_cart']['items'] ?? [] ) );
 		foreach ( self::rule_rows( $config, 'wp_native' ) as $row ) {
 			if ( ! is_array( $row ) || ! empty( $row['separator'] ) || ! is_string( $row['slug'] ?? null ) || ! isset( $row['icon'] ) ) {
 				continue;
@@ -5126,7 +5348,7 @@ class YSMenuRouter {
 			if ( '' === $icon ) {
 				continue;
 			}
-			foreach ( self::matching_rows( $menu, $row['slug'] ) as $k ) {
+			foreach ( self::matching_rows( $menu, $now[ $row['slug'] ] ?? $row['slug'] ) as $k ) {
 				$menu[ $k ][6] = $icon; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 選單管理外掛本來就在調整側欄。
 			}
 		}
@@ -5144,6 +5366,7 @@ class YSMenuRouter {
 	private static function mark_new_tab_items( array $config ): void {
 		global $menu, $submenu;
 		self::$has_new_tab = false;
+		$now = self::looks_for_swapped_tops( (array) ( $config['ys_cart']['items'] ?? [] ) );
 		$top = [];
 		$sub = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
@@ -5154,7 +5377,7 @@ class YSMenuRouter {
 				if ( 'ys_cart' === $tab && 'sub' === (string) ( $row['level'] ?? 'top' ) ) {
 					$sub[ self::slug_key( $row['slug'] ) ] = true;
 				} else {
-					$top[ self::slug_key( $row['slug'] ) ] = true;
+					$top[ self::slug_key( $now[ $row['slug'] ] ?? $row['slug'] ) ] = true;
 				}
 			}
 		}
@@ -5260,7 +5483,7 @@ class YSMenuRouter {
 	 * @param array<string,mixed> $config
 	 */
 	private static function current_page_title_override( array $config ): string {
-		$page = self::current_admin_request_slug();
+		$page = self::current_guard_page(); // v1.13.0：分類列表頁帶上分類，以前對不到。
 		if ( '' === $page ) {
 			return '';
 		}
@@ -5463,6 +5686,10 @@ class YSMenuRouter {
 		foreach ( self::$display_moves as $i => $move ) {
 			$to_hit = self::matching_rows( $menu, $move['to'] );
 			if ( [] === $to_hit ) {
+				$now    = self::replaced_parent( $move['to'] ); // v1.13.0：WordPress 換過代稱的上層（「使用者」是「個人資料」）。
+				$to_hit = '' !== $now ? self::matching_rows( $menu, $now ) : [];
+			}
+			if ( [] === $to_hit ) {
 				unset( self::$display_moves[ $i ] ); // 這個帳號看不到新上層：留在原處。
 				continue;
 			}
@@ -5496,20 +5723,36 @@ class YSMenuRouter {
 				$row    = $submenu[ $from ][ $found ];
 				$row[2] = self::native_link( $move['slug'], $from );
 				unset( $submenu[ $from ][ $found ] );
-				$submenu[ $from ] = array_values( $submenu[ $from ] ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
-				if ( [] === $submenu[ $from ] || ( 1 === count( $submenu[ $from ] ) && (string) ( $submenu[ $from ][0][2] ?? '' ) === $from ) ) {
-					unset( $submenu[ $from ] );
-				}
+				self::settle_parent( $from );
 			}
 			if ( empty( $submenu[ $to ] ) || ! is_array( $submenu[ $to ] ) ) {
 				// 新上層原本沒有子選單：第一列放它自己（WordPress 拿第一個子選單當頂層的連結）。
 				$t              = $menu[ $to_key ];
 				$submenu[ $to ] = [ [ (string) ( $t[0] ?? '' ), (string) ( $t[1] ?? 'read' ), $to, (string) ( $t[3] ?? ( $t[0] ?? '' ) ) ] ]; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 			}
+			if ( isset( $submenu[ $to ][ PHP_INT_MAX ] ) ) { // 別的外掛用了最大的位置，往後加會出錯：重新編號。
+				$submenu[ $to ] = array_values( $submenu[ $to ] ); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			}
 			$submenu[ $to ][] = $row; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
 			self::$display_moves[ $i ]['link']    = (string) $row[2];
 			self::$display_moves[ $i ]['to_live'] = $to;
 		}
+	}
+
+	/**
+	 * v1.13.0：這次側欄上換到別的上層顯示的項目：slug（原本的代稱）、from（原本的上層）、to（現在的上層）、link（現在的連結）、
+	 * top（原本是頂層）。設定頁的「全部選單」分頁照它們原本的身分列。
+	 *
+	 * @return array<int, array{slug:string,from:string,to:string,link:string,top:bool}>
+	 */
+	public static function shown_elsewhere(): array {
+		$out = [];
+		foreach ( self::$display_moves as $move ) {
+			if ( isset( $move['link'], $move['to_live'] ) ) {
+				$out[] = [ 'slug' => $move['slug'], 'from' => $move['from'], 'to' => $move['to_live'], 'link' => $move['link'], 'top' => $move['top'] ];
+			}
+		}
+		return $out;
 	}
 
 	/**

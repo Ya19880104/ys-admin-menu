@@ -60,23 +60,50 @@ if ( is_multisite() ) {
 	delete_option( 'ys_admin_menu_turnstile_secret_key' );
 }
 
-// v1.6.0：登入次數限制的三張資料表（計數、「鍵＋帳號」、紀錄）、內部用的鍵與每天的清理排程，不論有沒有勾
-// 「刪除外掛時一併清除所有設定」都刪——表裡有 IP 與嘗試的帳號名稱，不該留在已移除外掛的資料庫裡。多站網路逐站刪。
+// v1.6.0：登入次數限制的三張資料表（計數、「鍵＋帳號」、紀錄）、內部用的鍵與每天的清理排程；v1.13.0：操作歷史（紀錄、上傳紀錄）、
+// 遠端備份的密碼與權杖、兩步驟登入（通行密鑰、進行中的第二步、信任的裝置）。不論有沒有勾「刪除外掛時一併清除所有設定」都刪——
+// 裡面有 IP、帳號與登入用的秘密，不該留在已移除外掛的資料庫裡。已經上傳到遠端的檔案不動。多站網路逐站刪。
 // 這裡不載入外掛的類別（解除安裝時主檔不會載入），表名與鍵名直接寫。
-$ys_admin_menu_drop_login_guard = static function () {
+$ys_admin_menu_drop_records = static function () {
 	global $wpdb;
-	foreach ( array( 'ys_admin_menu_login_guard', 'ys_admin_menu_login_guard_acct', 'ys_admin_menu_login_log' ) as $ys_admin_menu_table ) {
-		$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . $ys_admin_menu_table ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名是固定的
+	foreach ( array( 'login_guard', 'login_guard_acct', 'login_log', 'history', 'history_uploads', '2fa_passkeys', '2fa_challenges', '2fa_devices' ) as $ys_admin_menu_table ) {
+		$wpdb->query( 'DROP TABLE IF EXISTS ' . $wpdb->prefix . 'ys_admin_menu_' . $ys_admin_menu_table ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名是固定的
 	}
-	foreach ( array( 'ys_admin_menu_login_guard_db_version', 'ys_admin_menu_login_guard_last_cleanup', 'ys_admin_menu_login_guard_health', 'ys_admin_menu_login_guard_notify_state', 'ys_admin_menu_login_guard_cross_site_since' ) as $ys_admin_menu_internal ) {
+	foreach ( array( 'ys_admin_menu_login_guard_db_version', 'ys_admin_menu_login_guard_last_cleanup', 'ys_admin_menu_login_guard_health', 'ys_admin_menu_login_guard_notify_state', 'ys_admin_menu_login_guard_cross_site_since', 'ys_admin_menu_history_db_version', 'ys_admin_menu_history_health', 'ys_admin_menu_history_remote_secret', 'ys_admin_menu_history_remote_state', 'ys_admin_menu_2fa_db_version' ) as $ys_admin_menu_internal ) {
 		delete_option( $ys_admin_menu_internal );
 	}
-	wp_clear_scheduled_hook( 'ys_admin_menu_login_guard_cleanup' );
+	delete_metadata( 'post', 0, '_ys_admin_menu_from_visitor', '', true ); // 操作歷史在訪客送出的文章與檔案上留的記號
+	delete_transient( 'ys_admin_menu_2fa_ensure_failed' );
+	// 暫存與備用鎖的名稱後面帶編號，用前綴找：自動儲存前的文章內容、清空紀錄時輸錯密碼的次數、遠端備份剛才的結果、進行中的第二步、
+	// 驗證碼寄信時間、兩步驟設定等著確認的與沒有存成的、兩步驟的備用鎖。
+	$ys_admin_menu_prefixes = array( 'ys_admin_menu_2fa_mutex_' );
+	foreach ( array( 'ys_admin_menu_autosaved_', 'ys_admin_menu_history_tries_', 'ys_am_remote_flash_', 'ys_am_2fa_c_', 'ys_admin_menu_2fa_mail_', 'ys_admin_menu_2fa_pending_', 'ys_admin_menu_2fa_draft_' ) as $ys_admin_menu_transient ) {
+		array_push( $ys_admin_menu_prefixes, '_transient_' . $ys_admin_menu_transient, '_transient_timeout_' . $ys_admin_menu_transient );
+	}
+	foreach ( $ys_admin_menu_prefixes as $ys_admin_menu_prefix ) {
+		$ys_admin_menu_rows = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s", $wpdb->esc_like( $ys_admin_menu_prefix ) . '%' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- 名稱帶編號，要用前綴找。
+		foreach ( (array) $ys_admin_menu_rows as $ys_admin_menu_row ) {
+			delete_option( (string) $ys_admin_menu_row );
+		}
+	}
+	// 補傳與提醒信的單次排程帶參數，要整個 hook 一起拿掉（wp_clear_scheduled_hook() 只拿得掉參數相同的）。
+	foreach ( array( 'ys_admin_menu_login_guard_cleanup', 'ys_admin_menu_history_cleanup', 'ys_admin_menu_history_upload', 'ys_admin_menu_2fa_remind', 'ys_admin_menu_2fa_cleanup' ) as $ys_admin_menu_cron ) {
+		wp_unschedule_hook( $ys_admin_menu_cron );
+	}
+	// 遠端備份中途當掉時留下的暫存檔（裡面是操作歷史）。檔名開頭 8 碼是網站代號，跟 YSRemoteDayFile 的算法一樣，只刪這個站的。
+	$ys_admin_menu_temp = function_exists( 'get_temp_dir' ) ? glob( rtrim( get_temp_dir(), '/\\' ) . '/ys-am-' . substr( hash( 'sha256', ABSPATH . '|' . $wpdb->prefix ), 0, 8 ) . '*.tmp' ) : array();
+	foreach ( is_array( $ys_admin_menu_temp ) ? $ys_admin_menu_temp : array() as $ys_admin_menu_file ) {
+		@unlink( $ys_admin_menu_file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.unlink_unlink -- 刪不掉就留著，不要警告
+	}
 };
 if ( is_multisite() ) {
-	$ys_admin_menu_each_site( $ys_admin_menu_drop_login_guard );
+	$ys_admin_menu_each_site( $ys_admin_menu_drop_records );
 } else {
-	$ys_admin_menu_drop_login_guard();
+	$ys_admin_menu_drop_records();
+}
+// v1.13.0：每個人的兩步驟登入資料（秘鑰、備援碼、緩衝與鎖定）。使用者資料整個網路共用，刪一次就好。
+foreach ( array( '', '_totp', '_backup', '_grace', '_since', '_lock', '_allow', '_setup', '_handle', '_reminded', '_last' ) as $ys_admin_menu_suffix ) {
+	delete_metadata( 'user', 0, '_ys_admin_menu_2fa' . $ys_admin_menu_suffix, '', true );
 }
 
 // v1.5.0：YS CART 選單搬家的遷移標記、遷移紀錄、遷移鎖、遷移前備份（ys_admin_menu_config_pre_moves_<版本>），以及啟用時
@@ -178,6 +205,10 @@ $ys_admin_menu_options = [
 	// v1.10.0：隨機文章網址的設定與上次重建網址規則時的結果（後者停用外掛時已經刪掉，這裡再保險一次）。
 	'ys_admin_menu_random_content',
 	'ys_admin_menu_random_rules_state',
+	// v1.13.0：操作歷史、遠端備份、兩步驟登入的設定（紀錄、密碼、秘鑰在上面一律刪）。
+	'ys_admin_menu_history',
+	'ys_admin_menu_history_remote',
+	'ys_admin_menu_2fa',
 ];
 
 // ys_ec_menu_config 是給 YS CART 接手用的設定副本。站上沒有 YS CART 時它只是本外掛留下的複本，一起刪；

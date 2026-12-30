@@ -24,40 +24,66 @@ class YSAdminThemeAdmin {
 	/** v1.11.0：YS CART「原生選單樣式」頁的頁面代稱（YS CART 2.69 起都是 ys-cart-admin-theme；讀不到就不放連結）。 */
 	private const YS_CART_THEME_PAGE_CONST = 'YangSheep\\Ecommerce\\Admin\\YSAdminThemeAdmin::PAGE_SLUG';
 
-	public static function render(): void {
-		if ( ! YSAccess::can_manage() ) {
-			wp_die( esc_html__( '權限不足', 'ys-admin-menu' ) );
-		}
+	/** 這次送出的結果，畫頁面時說明；null＝還沒處理。 @var null|array{0:string,1:string,2:string} */
+	private static ?array $said = null;
 
+	/** v1.13.0：頁首印出之前就存好，當下這一頁的選單才會照新的設定畫（以前改「套用範圍」要重新開頁才看得到）。 */
+	public static function handle(): void {
+		if ( self::PAGE_SLUG === ( $GLOBALS['plugin_page'] ?? '' ) && YSAccess::can_manage() ) {
+			self::$said = self::process();
+		}
+	}
+
+	/** @return array{0:string,1:string,2:string} 存好了、重設了、沒有成功各要說什麼。 */
+	private static function process(): array {
 		$saved_notice = '';
 		$reset_notice = '';
 		// 沒有真的套用就不說「已儲存」：由 YS CART 畫、它讀的那一份沒寫成時，下次打開後台會照它那一份換回去。
 		$failed_notice = '';
 
-		if ( isset( $_POST['ys_ec_admin_theme_reset'] ) && isset( $_POST[ self::NONCE_FIELD ] ) ) {
+		if ( isset( $_POST[ self::NONCE_FIELD ] ) ) {
 			$nonce = sanitize_text_field( wp_unslash( $_POST[ self::NONCE_FIELD ] ) );
-			if ( wp_verify_nonce( $nonce, self::NONCE_ACTION ) ) {
+			if ( ! wp_verify_nonce( $nonce, self::NONCE_ACTION ) ) {
+				$failed_notice = '安全驗證失敗，請重新整理頁面後再試一次。';
+			} elseif ( isset( $_POST['ys_ec_admin_theme_reset'] ) ) {
 				self::reset();
 				if ( YSThemeConfigBridge::is_applied() ) {
 					$reset_notice = '原生選單樣式已重設為預設值。';
 				} else {
 					$failed_notice = '沒有重設成功，後台還是原本的樣子。請再按一次「重設」。';
 				}
-			}
-		} elseif ( isset( $_POST[ self::NONCE_FIELD ] ) ) {
-			$nonce = sanitize_text_field( wp_unslash( $_POST[ self::NONCE_FIELD ] ) );
-			if ( wp_verify_nonce( $nonce, self::NONCE_ACTION ) ) {
-				if ( self::save() && YSThemeConfigBridge::is_applied() ) {
-					$saved_notice = '原生選單樣式已儲存。';
+			} elseif ( isset( $_POST['ys_am_theme_swap'] ) ) {
+				if ( YSThemeConfigBridge::swap_with_backup() ) {
+					$saved_notice = '選單樣式已換回。';
 				} else {
-					$failed_notice = '沒有存成功，後台還是原本的樣子。請再按一次「儲存設定」。';
+					$failed_notice = '沒有換成功，後台還是原本的樣子。請再按一次。';
 				}
+			} elseif ( self::save() && YSThemeConfigBridge::is_applied() ) {
+				$saved_notice = '原生選單樣式已儲存。';
 			} else {
-				$saved_notice = '安全驗證失敗，請重新整理頁面後再試一次。';
+				$failed_notice = '沒有存成功，後台還是原本的樣子。請再按一次「儲存設定」。';
 			}
 		}
+		return [ $saved_notice, $reset_notice, $failed_notice ];
+	}
+
+	public static function render(): void {
+		if ( ! YSAccess::can_manage() ) {
+			wp_die( esc_html__( '權限不足', 'ys-admin-menu' ) );
+		}
+		[ $saved_notice, $reset_notice, $failed_notice ] = self::$said ?? self::process();
+		self::$said                                      = null;
 
 		$cfg = YSAdminThemeRenderer::effective_config();
+
+		// v1.13.0：後台背景色只在這一頁設。以前白牌設定也有一個，兩個都設時畫面用的是那一個，所以有設過就顯示它。
+		$bg_everywhere = YSWhiteLabelAdmin::get_admin_bg_color();
+		if ( '' !== $bg_everywhere ) {
+			$cfg['admin_main_bg'] = $bg_everywhere;
+		}
+
+		// v1.13.0：第一次跟 YS CART 一起使用時換掉的那一份（'own'／'previous'／''）。
+		$restorable = YSThemeConfigBridge::restorable();
 
 		// v1.11.0：站上有 YS CART 時，本頁的皮膚設定不會套用（YSAdminThemeRenderer 讓位）；頁首下方提示，表單照樣能存。
 		$ys_cart_notice = self::ys_cart_notice();
@@ -123,6 +149,15 @@ class YSAdminThemeAdmin {
 			delete_option( YSAdminThemeRenderer::OPTION_KEY );
 		}
 		delete_option( self::LEGACY_NATIVE_MENU_WIDTH_OPTION );
+		self::store_bg_everywhere( '' );
+	}
+
+	/** v1.13.0：「沒有套用選單樣式的後台頁也用這個顏色」（YSWhiteLabelAdmin::print_admin_bg_style() 畫）。沒變就不寫，沒用過的站不會多一筆空設定。 */
+	private static function store_bg_everywhere( string $color ): bool {
+		if ( YSWhiteLabelAdmin::get_admin_bg_color() !== $color ) {
+			update_option( YSWhiteLabelAdmin::OPTION_ADMIN_BG_COLOR, $color, true );
+		}
+		return YSWhiteLabelAdmin::get_admin_bg_color() === $color;
 	}
 
 	/** @return bool 有沒有寫成（跟原本存的一樣、不用寫，也算）。 */
@@ -206,7 +241,8 @@ class YSAdminThemeAdmin {
 		// longer configurable because it affects submenu geometry site-wide.
 		delete_option( self::LEGACY_NATIVE_MENU_WIDTH_OPTION );
 
-		return $written || $cfg == $stored; // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- 14 與 14.0 要當成一樣。
+		return self::store_bg_everywhere( isset( $_POST['admin_bg_everywhere'] ) ? (string) $cfg['admin_main_bg'] : '' )
+			&& ( $written || $cfg == $stored ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- 14 與 14.0 要當成一樣。
 	}
 
 	private static function post_float( string $key, float $fallback, float $min, float $max ): float {

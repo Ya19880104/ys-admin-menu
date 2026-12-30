@@ -7,6 +7,7 @@
  * @package YangSheep\Ecommerce\Templates
  */
 
+use YangSheep\AdminMenu\Admin\YSAdminUi;
 use YangSheep\AdminMenu\Admin\YSAdminThemeAdmin;
 use YangSheep\AdminMenu\Admin\YSMenuPage;
 
@@ -18,6 +19,8 @@ defined( 'ABSPATH' ) || exit;
 /** @var array  $cfg */
 /** @var array{url:string}|null $ys_cart_notice v1.11.0：站上有 YS CART 時的提示（YSAdminThemeAdmin::ys_cart_notice()）。 */
 /** @var bool $ys_cart_paints 這裡的設定由站上的 YS CART 畫（YSAdminThemeRenderer::sets_look_for_ys_cart()）。 */
+/** @var string $bg_everywhere v1.13.0：沒有套用選單樣式的後台頁也用的背景色（空字串＝沒有）。 */
+/** @var string $restorable v1.13.0：另外留著的那一份樣式（YSThemeConfigBridge::restorable()）。 */
 
 // 由 YS CART 畫而且所有後台頁都套用時，分組標籤一律跟子選單的字色、字級與行高（YSMenuRouter::section_label_yield_css()），那一區的欄位沒有作用，不顯示。
 $ys_am_scope       = (string) ( $cfg['scope'] ?? 'global' );
@@ -33,7 +36,7 @@ $color_fields = [
 	[
 		'key'         => 'admin_main_bg',
 		'label'       => '整個後台主背景色',
-		'description' => 'wp-admin 整體工作區（內容區）背景色，套用到所有後台頁面。',
+		'description' => '後台內容區的背景色。',
 	],
 	[
 		'key'         => 'menu_bg',
@@ -99,8 +102,8 @@ $number_fields = [
 		'min'         => '10',
 		'max'         => '20',
 		'step'        => '1',
-		'suffix'      => 'px',
-		'description' => '建議 13-15px。',
+		'suffix'      => '',
+		'description' => 'px，建議 13-15。',
 	],
 	[
 		'key'         => 'menu_line_height',
@@ -114,7 +117,7 @@ $number_fields = [
 ];
 
 /** 色彩欄位：標籤、WordPress 色彩挑選器、說明。 */
-$ys_am_color = static function ( string $key, string $label, string $value, string $default_color, string $hint ): void {
+$ys_am_color = static function ( string $key, string $label, string $value, string $default_color, string $hint, string $extra = '' ): void {
 	?>
 	<div class="ysca-field">
 		<label class="ysca-field__label" for="<?php echo esc_attr( $key ); ?>"><?php echo esc_html( $label ); ?></label>
@@ -125,9 +128,13 @@ $ys_am_color = static function ( string $key, string $label, string $value, stri
 				data-default-color="<?php echo esc_attr( $default_color ); ?>">
 		</div>
 		<p class="ysca-field__hint"><?php echo esc_html( $hint ); ?></p>
+		<?php echo $extra; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 只有下面那一個固定的勾選框 ?>
 	</div>
 	<?php
 };
+
+// v1.13.0：背景色下面的勾選框（以前是白牌設定的「整個後台背景色」）。
+$ys_am_bg_check = '<label class="ys-admin-check"><input type="checkbox" name="admin_bg_everywhere" value="1"' . checked( '' !== $bg_everywhere, true, false ) . '><span>沒有套用選單樣式的後台頁也用這個顏色</span></label>';
 
 /** 數字欄位（字級、粗細、留白…），放在 .ys-admin-fields 裡一排排列。 */
 $ys_am_number = static function ( string $key, string $label, string $value, string $min, string $max, string $step, string $hint ): void {
@@ -180,15 +187,6 @@ echo YSMenuPage::page_open( '原生選單樣式', $ys_am_intro, 'ys-ec-admin-the
 		</div>
 	<?php endif; ?>
 
-	<?php if ( ! $ys_cart_paints ) : // 這一段寫的是本外掛自己畫的樣子；由 YS CART 畫時，說明在頁首標題下面。 ?>
-	<div class="ys-admin-note ys-admin-note--info">
-		<p>
-			<strong>說明：</strong>
-			本頁設定會套用到 WordPress 原生後台選單。啟用後側欄改成自訂配色，桌機寬版的側欄寬度是 300px，子選單改成點右側箭頭收放；側欄收成圖示列時（按了「收合選單」或視窗較窄）維持 WordPress 原生的飛出子選單。停用就完全回到 WordPress 原生外觀與操作。
-		</p>
-	</div>
-	<?php endif; ?>
-
 	<form method="post" action="">
 		<?php wp_nonce_field( YSAdminThemeAdmin::NONCE_ACTION, YSAdminThemeAdmin::NONCE_FIELD ); ?>
 
@@ -201,9 +199,9 @@ echo YSMenuPage::page_open( '原生選單樣式', $ys_am_intro, 'ys-ec-admin-the
 						<span class="slider"></span>
 					</span>
 					<?php if ( $ys_cart_paints ) : ?>
-						<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式</strong>預設啟用。關閉後 WordPress 選單回到原生外觀。YS CART「進階介面」的後台選單模式會改到同一個開關。</span>
+						<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>預設啟用。關閉後 WordPress 選單回到原生外觀。YS CART「進階介面」的後台選單模式會改到同一個開關。</span>
 					<?php else : ?>
-						<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式</strong>預設啟用。關閉後會回到 WordPress 原生外觀；開啟時會套用到所有 wp-admin 頁面。</span>
+						<span class="ys-admin-switch__text"><strong>啟用自訂原生選單樣式 <?php echo YSAdminUi::switch_state(); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>預設啟用，套用到所有後台頁。桌機寬版的側欄寬度是 300px，子選單點右側箭頭收放；側欄收成圖示列時維持 WordPress 原生的飛出子選單。關閉後完全回到 WordPress 原生外觀與操作。</span>
 					<?php endif; ?>
 				</label>
 				<?php if ( $ys_cart_paints ) : ?>
@@ -226,7 +224,7 @@ echo YSMenuPage::page_open( '原生選單樣式', $ys_am_intro, 'ys-ec-admin-the
 				foreach ( $color_fields as $field ) {
 					$key   = (string) $field['key'];
 					$value = isset( $cfg[ $key ] ) ? (string) $cfg[ $key ] : '';
-					$ys_am_color( $key, (string) $field['label'], $value, $value, (string) $field['description'] );
+					$ys_am_color( $key, (string) $field['label'], $value, $value, (string) $field['description'], 'admin_main_bg' === $key ? $ys_am_bg_check : '' );
 				}
 				?>
 			</div>
@@ -300,7 +298,7 @@ echo YSMenuPage::page_open( '原生選單樣式', $ys_am_intro, 'ys-ec-admin-the
 		<section class="ysca-card">
 			<div class="ysca-card__head"><div><h3 class="ysca-card__title">子選單項（展開後的選項）</h3><p class="ysca-card__sub">調整展開子選單內各選項的文字大小、粗細、行高、留白與 hover 背景色；子選單整體「背景色」與「文字顏色」請用上方「顏色」區。</p></div></div>
 			<div class="ysca-card__body">
-				<?php $ys_am_color( 'submenu_hover_bg', '子選項 hover 背景色', $ys_am_value( 'submenu_hover_bg', '' ), '', $ys_cart_paints ? '滑鼠移到子選項時的背景色；留空＝使用上方 Hover 背景色。' : '滑鼠移到子選項時的背景色；留空＝無 hover 效果。' ); ?>
+				<?php $ys_am_color( 'submenu_hover_bg', '子選項 hover 背景色', $ys_am_value( 'submenu_hover_bg', '' ), '', $ys_cart_paints ? '滑鼠移到子選項時的背景色；留空＝使用上方 Hover 背景色。' : '滑鼠移到子選項時的背景色；留空＝用淡一點的 Hover 背景色。' ); ?>
 				<div class="ys-admin-fields">
 					<?php
 					$ys_am_number( 'submenu_font_size', '字級', $ys_am_value( 'submenu_font_size', 14 ), '10', '18', '1', 'px，建議 12-14。' );
@@ -319,6 +317,19 @@ echo YSMenuPage::page_open( '原生選單樣式', $ys_am_intro, 'ys-ec-admin-the
 				</div>
 			</div>
 		</section>
+
+		<?php if ( '' !== $restorable ) : ?>
+			<section class="ysca-card">
+				<div class="ysca-card__head">
+					<div>
+						<h3 class="ysca-card__title"><?php echo 'own' === $restorable ? '這一頁原本的樣式' : '換回之前的樣式'; ?></h3>
+						<p class="ysca-card__sub"><?php echo 'own' === $restorable ? '第一次和 YS CART 一起使用時，顏色、字級與留白換成了 YS CART 的，這一頁原本的還留著。' : '現在用的是這一頁原本的樣式，換回之前的那一份還留著。'; ?></p>
+					</div>
+					<button type="submit" name="ys_am_theme_swap" value="1" class="ysca-btn"
+						data-ys-confirm="要換掉現在的顏色、字級與留白嗎？這一頁還沒儲存的修改不會保留。"><?php echo 'own' === $restorable ? '換回原本的' : '換成之前的'; ?></button>
+				</div>
+			</section>
+		<?php endif; ?>
 
 		<div class="ys-admin-savebar">
 			<button type="submit" class="ysca-btn ysca-btn--primary">儲存設定</button>

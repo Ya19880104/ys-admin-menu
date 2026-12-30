@@ -172,7 +172,7 @@ class YSAdminThemeRenderer {
     --ys-theme-submenu-item-pr: <?php echo esc_attr( (string) $smp_r ); ?>px;
     --ys-theme-submenu-item-pb: <?php echo esc_attr( (string) $smp_b ); ?>px;
     --ys-theme-submenu-item-pl: <?php echo esc_attr( (string) $smp_l ); ?>px;
-    --ys-theme-submenu-hover-bg: <?php echo esc_attr( '' !== $sub_hover ? $sub_hover : 'transparent' ); ?>;
+    --ys-theme-submenu-hover-bg: <?php echo esc_attr( '' !== $sub_hover ? $sub_hover : 'color-mix(in srgb, var( --ys-theme-hover-bg ) 28%, transparent)' ); ?>;
     --ys-theme-submenu-indent: <?php echo esc_attr( (string) $s_ind ); ?>px;
 }
 </style>

@@ -16,6 +16,8 @@
  *  10. v1.9.0 自訂登入網址 YSLoginUrl（外掛主檔載入時啟動）＋ WP-CLI `wp ys-admin-menu login-url`
  *  11. v1.10.0 關閉 WordPress 7.2 的隨機文章網址 YSRandomContent（外掛主檔載入時啟動；設定在「後台精簡」頁）
  *  12. v1.11.0 給其他外掛用的對外介面 YangSheep\AdminMenu\Api\YSAdminMenuApi（只讀、不掛 hook；用到時才由 autoloader 載入）
+ *  13. v1.13.0 操作歷史 YSHistory（預設開）與遠端備份 YSRemoteBackup＋ WP-CLI `wp ys-admin-menu history`
+ *  14. v1.13.0 兩步驟登入 YSTwoFactor（外掛主檔載入時啟動；預設關）＋ WP-CLI `wp ys-admin-menu two-factor`
  *
  * @package YangSheep\AdminMenu
  * @since   1.0.0
@@ -27,6 +29,10 @@ use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Admin\YSAccessAdmin;
 use YangSheep\AdminMenu\Admin\YSAdminUi;
 use YangSheep\AdminMenu\Admin\YSDeclutterAdmin;
+use YangSheep\AdminMenu\Admin\YSHistoryAdmin;
+use YangSheep\AdminMenu\Admin\YSRemoteAdmin;
+use YangSheep\AdminMenu\Admin\YSTwoFactorAdmin;
+use YangSheep\AdminMenu\Admin\YSTwoFactorProfile;
 use YangSheep\AdminMenu\Cli\YSAccessCommand;
 use YangSheep\AdminMenu\Comments\YSCommentsDisabler;
 use YangSheep\AdminMenu\Dashboard\YSDashboardWidgets;
@@ -39,7 +45,14 @@ use YangSheep\AdminMenu\Cli\YSMenuMovesCommand;
 use YangSheep\AdminMenu\Cli\YSLoginGuardCommand;
 use YangSheep\AdminMenu\Cli\YSClientIpCommand;
 use YangSheep\AdminMenu\Cli\YSLoginUrlCommand;
+use YangSheep\AdminMenu\Cli\YSHistoryCommand;
 use YangSheep\AdminMenu\Cli\YSImportCommand;
+use YangSheep\AdminMenu\Cli\YSTwoFactorCommand;
+use YangSheep\AdminMenu\History\YSHistory;
+use YangSheep\AdminMenu\History\YSHistoryPrivacy;
+use YangSheep\AdminMenu\History\YSHistoryRetention;
+use YangSheep\AdminMenu\Remote\YSRemoteBackup;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactor;
 use YangSheep\AdminMenu\Theme\YSAdminThemeRenderer;
 use YangSheep\AdminMenu\Theme\YSThemeConfigBridge;
 use YangSheep\AdminMenu\Rest\YSRouteRegistrar;
@@ -94,6 +107,9 @@ final class YSAdminMenuPlugin {
 			\WP_CLI::add_command( 'ys-admin-menu login-url', YSLoginUrlCommand::class );
 			// v1.12.0：其他外掛的規則合併匯入（merge／sha256／backups／restore；只作用在目前這個站，多站網路用 --url 選站）。
 			\WP_CLI::add_command( 'ys-admin-menu import', YSImportCommand::class );
+			// v1.13.0：操作歷史（查詢、匯出、清理、上傳）與兩步驟登入的救援。
+			\WP_CLI::add_command( 'ys-admin-menu history', YSHistoryCommand::class );
+			\WP_CLI::add_command( 'ys-admin-menu two-factor', YSTwoFactorCommand::class );
 		}
 		// 輸出側欄前的最後整理：拿掉已提升子選單在原父層的那一列、沒有內容的分組標籤。
 		add_filter( 'parent_file', [ YSMenuRouter::class, 'prepare_menu_for_render' ], 9 );
@@ -107,6 +123,9 @@ final class YSAdminMenuPlugin {
 
 		// 3. REST 路由 — ys-admin-menu/v1（選單列舉 / 設定讀寫）
 		add_action( 'rest_api_init', [ YSRouteRegistrar::class, 'register_routes' ] );
+
+		// v1.13.0：後台帳號自己的兩步驟頁；到期提醒信由排程寄，排程不是 is_admin()，所以放在這裡。
+		YSTwoFactorProfile::register();
 
 		// 白牌「隱藏 WordPress LOGO」前台與後台的工具列都要生效，所以不放在 is_admin() 裡。
 		if ( YSWhiteLabelAdmin::get_hide_wp_logo() ) {
@@ -124,6 +143,14 @@ final class YSAdminMenuPlugin {
 		// 真的有人要停用本外掛時才讀設定。
 		YSAccess::register_deactivation_guard();
 
+		// v1.13.0：操作歷史（預設開）、保留天數、個人資料的匯出與抹除、遠端備份。前台、REST、排程、命令列的操作都要記，不放在後台區塊裡。
+		YSHistory::register();
+		YSHistoryRetention::register();
+		YSHistoryPrivacy::register();
+		YSRemoteBackup::register();
+		// v1.13.0：兩步驟登入接上會員登入與會員中心（登入檢查在主檔載入時就掛了）。
+		YSTwoFactor::register();
+
 		// 4. 後台設定頁 + 白牌 admin-post handler（僅後台）
 		if ( is_admin() ) {
 			// v1.8.0：YS 後台中央樣式（設計系統＋共用版面，和其他 YS 外掛共用同一組代稱，取版本最高的一份）。
@@ -136,6 +163,10 @@ final class YSAdminMenuPlugin {
 			// v1.7.0：控制台小工具（只在控制台動作）與「後台精簡」頁的存檔。
 			YSDashboardWidgets::register();
 			YSDeclutterAdmin::register();
+			// v1.13.0：操作歷史、遠端備份、兩步驟登入的設定頁，以及每個後台帳號自己的兩步驟頁。
+			YSHistoryAdmin::register();
+			YSRemoteAdmin::register();
+			YSTwoFactorAdmin::register();
 		}
 	}
 }

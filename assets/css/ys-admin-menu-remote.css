@@ -1,0 +1,278 @@
+/**
+ * 「操作歷史 › 遠端備份」分頁獨有的樣式（v1.13.0）。其他都用中央樣式的元件。
+ */
+
+/* 標題與開關：緊貼在一起、垂直置中 */
+/* 存到哪裡：三個並排，手機上下排 */
+.ys-am-remote__targets {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+}
+
+.ys-am-remote__targets legend {
+	margin-bottom: var(--ysca-space-2, 8px);
+	padding: 0;
+}
+
+.ys-am-remote__target {
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-height: var(--ysca-control-h, 44px);
+	padding: 0 16px;
+	border: 1px solid var(--ysca-border, #d1d5db);
+	border-radius: var(--ysca-radius-input, 8px);
+	background: var(--ysca-card, #fff);
+	color: var(--ysca-text, #09090a);
+	cursor: pointer;
+}
+
+.ys-am-remote__target input {
+	margin: 0;
+}
+
+.ys-am-remote__target:has(input:checked) {
+	border-color: var(--ysca-primary, #1f5dcf);
+	background: var(--ysca-primary-soft, #eef5ff);
+}
+
+.ys-am-remote__target:has(input:focus-visible) {
+	outline: 2px solid var(--ysca-primary, #1f5dcf);
+	outline-offset: 1px;
+}
+
+.ys-am-remote__target:has(input:disabled) {
+	color: var(--ysca-muted, #5f6773);
+	cursor: not-allowed;
+}
+
+/* 只顯示選到的那一種。不支援 :has() 的舊瀏覽器整段略過，欄位全部看得到，照樣能用 */
+@supports selector(:has(a)) {
+	.ys-am-remote__form:not(:has(input[name="target"][value="ftp"]:checked)) [data-target="ftp"],
+	.ys-am-remote__form:not(:has(input[name="target"][value="s3"]:checked)) [data-target="s3"],
+	.ys-am-remote__form:not(:has(input[name="target"][value="google"]:checked)) [data-target="google"],
+	.ys-am-remote__form:has(#ys-am-s3-service option[value="aws"]:checked) [data-service]:not([data-service~="aws"]),
+	.ys-am-remote__form:has(#ys-am-s3-service option[value="r2"]:checked) [data-service]:not([data-service~="r2"]),
+	.ys-am-remote__form:has(#ys-am-s3-service option[value="wasabi"]:checked) [data-service]:not([data-service~="wasabi"]),
+	.ys-am-remote__form:not(:has(#ys-am-ftp-protocol option[value="ftp"]:checked)) .ys-am-remote__plain,
+	.ys-am-remote__form:not(:has(#ys-am-ftp-protocol option[value="ftps"]:checked)) .ys-am-remote__ftps,
+	.ys-am-remote__form:not(:has(#ys-am-remote-keep option[value="custom"]:checked)) .ys-am-remote__days {
+		display: none;
+	}
+}
+
+.ys-am-remote__panel {
+	max-width: 880px;
+}
+
+/* 同一列有一格多一行說明時，另一格的標題不要跟著往下移 */
+.ys-am-remote__panel .ys-admin-grid-2 {
+	align-items: start;
+}
+
+.ys-am-remote__panel .ysca-select,
+.ys-am-remote__panel .ysca-input:not(.ys-admin-w-sm) {
+	width: 100%;
+	max-width: none;
+}
+
+.ys-am-remote__keep {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+}
+
+.ys-am-remote__keep .ysca-select {
+	width: auto;
+	min-width: 160px;
+}
+
+.ys-am-remote__days .ysca-input {
+	display: inline-block;
+	width: 96px;
+}
+
+.ys-am-remote__result:empty {
+	display: none;
+}
+
+.ys-am-remote__actions {
+	margin-top: 0;
+}
+
+/* 出錯時留在原位的一行紅字 */
+.ys-am-error {
+	margin: 0;
+	color: var(--ysca-danger, #dc2626);
+	font-size: 14px;
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+/* 測試連線：每一步一行 */
+.ys-am-steps {
+	box-sizing: border-box;
+	display: grid;
+	gap: 6px;
+	max-width: 880px;
+	margin: 0;
+	padding: 12px 16px;
+	border: 1px solid var(--ysca-line, #edf0f6);
+	border-radius: var(--ysca-radius-input, 8px);
+	background: var(--ysca-card-soft, #fbfcff);
+	list-style: none;
+}
+
+.ys-am-step {
+	display: grid;
+	grid-template-columns: 7em 4.5em minmax(0, 1fr);
+	gap: 0 12px;
+	margin: 0;
+	color: var(--ysca-text-body, #4c505b);
+	font-size: 14px;
+	line-height: 1.6;
+}
+
+.ys-am-step.is-ok .ys-am-step__state {
+	color: var(--ysca-success, #16a34a);
+}
+
+.ys-am-step.is-failed .ys-am-step__state {
+	color: var(--ysca-danger, #dc2626);
+}
+
+.ys-am-step.is-skipped {
+	color: var(--ysca-muted, #5f6773);
+}
+
+/* Google */
+.ys-am-google-help {
+	margin: 12px 0 16px;
+	font-size: 14px;
+	line-height: 1.8;
+}
+
+.ys-am-google-help summary {
+	width: fit-content;
+	cursor: pointer;
+}
+
+.ys-am-google-help ol {
+	margin: 8px 0 0;
+	padding-left: 1.6em;
+}
+
+.ys-am-google-help li {
+	margin: 0 0 4px;
+}
+
+.ys-am-google {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 16px;
+	font-size: 14px;
+}
+
+.ys-am-google ~ .ys-am-error,
+.ys-am-google ~ .ysca-field__hint {
+	margin-top: 8px;
+}
+
+.ys-am-code__steps {
+	display: grid;
+	gap: 12px;
+	margin: 0 0 12px;
+	padding-left: 1.4em;
+	font-size: 14px;
+	line-height: 1.8;
+}
+
+.ys-am-code__steps li {
+	margin: 0;
+}
+
+.ys-am-code__steps .ysca-btn {
+	margin-left: 4px;
+	text-decoration: none;
+}
+
+.ys-am-code__line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 4px;
+}
+
+/* 代碼要照 Google 給的樣子：大小寫、連字號都不改；最寬可能是 15 個 W */
+.ys-am-code__value {
+	padding: 8px 16px;
+	border: 1px solid var(--ysca-line, #edf0f6);
+	border-radius: var(--ysca-radius-input, 8px);
+	background: var(--ysca-card-soft, #fbfcff);
+	color: var(--ysca-text, #09090a);
+	font-size: 24px;
+	font-weight: 700;
+	letter-spacing: 1px;
+	line-height: 1.4;
+	user-select: all;
+}
+
+/* 備份紀錄 */
+.ys-am-remote__loghead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ys-am-remote__run {
+	margin: 0;
+}
+
+.ys-am-remote [data-part="log"] .ys-admin-table-frame {
+	margin: 0;
+}
+
+.ys-am-remote__table td {
+	white-space: nowrap;
+}
+
+.ys-am-remote__pages {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.ys-am-remote__pages .ysca-btn {
+	text-decoration: none;
+}
+
+.ys-am-remote__pages .ysca-field__hint {
+	margin: 0;
+}
+
+@media (max-width: 782px) {
+	.ys-am-wide {
+		display: none;
+	}
+
+	.ys-am-remote__target {
+		flex: 1 1 100%;
+	}
+
+	.ys-am-step {
+		grid-template-columns: 7em minmax(0, 1fr);
+	}
+
+	.ys-am-step .ys-am-error {
+		grid-column: 1 / -1;
+	}
+}

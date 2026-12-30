@@ -7,7 +7,10 @@
  * 放到「WooCommerce」下面，在設定頁把「商品」排到最前面、存檔成功，左側選單卻不動。
  *
  * 規則：店家存過順序的照存下的順序；指定了位置的（複製、移到主選單的項目）緊接在指定的選單後面；從沒存過的（例如存過順序之後才裝的
- * 外掛加的），其他外掛有搬動它才照那個外掛排的位置。設定頁的表格照最後的左側選單列。主選單分頁沒存過順序的站完全不介入。
+ * 外掛加的），其他外掛有搬動它才照那個外掛排的位置。設定頁的表格照最後的左側選單列。
+ *
+ * 主選單分頁沒存過順序的站，其他外掛怎麼排就怎麼排。v1.13.0：只有指定了位置的項目跟著它接的選單走（follow()）；沒有這種項目的站
+ * 完全不介入。
  *
  * @package YangSheep\AdminMenu\Menu
  * @since   1.12.6
@@ -33,13 +36,14 @@ final class YSMenuOrder {
 	}
 
 	/**
-	 * 記下照設定排好的順序。這次沒有照設定重排的不記（沒有設定、主選單分頁沒存過順序）。
+	 * 記下照設定排好的順序。這次沒有要顧的不記（沒有設定；主選單分頁沒存過順序、也沒有指定位置的項目）。
 	 *
 	 * @param mixed $order
 	 * @return mixed
 	 */
 	public static function remember( $order ) {
-		self::$own = ( null !== YSMenuRouter::saved_top_slugs() && is_array( $order ) ) ? array_map( 'strval', array_values( $order ) ) : null;
+		$used      = null !== YSMenuRouter::saved_top_slugs() || [] !== YSMenuRouter::anchored_tops();
+		self::$own = ( $used && is_array( $order ) ) ? array_map( 'strval', array_values( $order ) ) : null;
 		return $order;
 	}
 
@@ -51,6 +55,8 @@ final class YSMenuOrder {
 	 *   其他外掛只是把存過的選單從它旁邊拉走時（例如 WooCommerce 拉走「商品」），不算搬動它。
 	 * - 指定了位置的項目（YSMenuRouter::anchored_tops()）：緊接在指定的選單後面，那個選單被搬走就一起過去。
 	 * - 外掛自己的分隔線（例如 WooCommerce 上面的空白）：留在它下面那個選單的上面。
+	 *
+	 * 主選單分頁沒存過順序的站見 follow()。
 	 *
 	 * @param mixed $order 其他外掛改過的順序。
 	 * @return mixed
@@ -65,7 +71,7 @@ final class YSMenuOrder {
 		$asked = array_map( 'strval', array_values( array_filter( is_array( $order ) ? $order : [], 'is_scalar' ) ) );
 		$asked = array_merge( $asked, array_values( array_diff( $own, $asked ) ) );
 		if ( $asked === $own ) {
-			return $own;
+			return null === YSMenuRouter::saved_top_slugs() ? $order : $own;
 		}
 
 		// 指定了位置的項目先拿開，其他的排好再放回去。接在複製項後面、那個複製項這個帳號看不到時，照複製項的位置排（多列出來的
@@ -81,6 +87,10 @@ final class YSMenuOrder {
 		$place  = array_flip( $menus );
 		$saved  = (array) YSMenuRouter::saved_top_slugs();
 		$fixed  = static fn( string $slug ): bool => isset( $saved[ $slug ] ) || str_starts_with( $slug, 'ys-ec-sep-' );
+
+		if ( null === YSMenuRouter::saved_top_slugs() ) {
+			return self::follow( $order, $asked, $own, $pinned );
+		}
 
 		// 其他外掛排的順序，不含分隔線。同一個選單列了兩次時 WordPress 以後面那次為準；存過的兩次都留著，看哪一次是原本的位置。
 		$final   = array_flip( $asked );
@@ -118,24 +128,54 @@ final class YSMenuOrder {
 			$after = $slug;
 		}
 
-		$behind = []; // 選單（''＝最前面）=> 指定接在它後面的項目。
-		foreach ( $pinned as $slug => $anchor ) {
-			$behind[ $anchor ][] = (string) $slug;
-		}
-		$with_pinned = static function ( string $slug ) use ( &$with_pinned, $behind ): array {
-			$out = '' === $slug ? [] : [ $slug ];
-			foreach ( $behind[ $slug ] ?? [] as $next ) {
-				array_push( $out, ...$with_pinned( $next ) );
-			}
-			return $out;
-		};
-
 		$result = []; // 下面沒有選單的分隔線不用列：沒列到的 WordPress 照原本的先後放最後。
-		foreach ( array_merge( $with_pinned( '' ), ...array_map( $with_pinned, $menus ) ) as $slug ) {
+		foreach ( self::with_pinned( $menus, $pinned ) as $slug ) {
 			array_push( $result, ...( $above[ $slug ] ?? [] ) );
 			$result[] = $slug;
 		}
 		return $result;
+	}
+
+	/**
+	 * v1.13.0：主選單分頁沒存過順序的站：其他外掛怎麼排就怎麼排，只把指定了位置的項目放回它接的選單後面。
+	 *
+	 * 這種站只記「接在哪個選單後面」。其他外掛搬走那個選單時（WooCommerce 把「商品」拉到「WooCommerce」下面），項目以前會留在原來的地方，
+	 * 在設定頁把它拖到「商品」後面、存檔，又跑回去。每一個都已經在對的位置時，其他外掛交回什麼就是什麼。
+	 *
+	 * @param mixed                $order  其他外掛改過的順序。
+	 * @param array<int,string>    $asked  $order 加上沒列到的，由上到下。
+	 * @param array<int,string>    $own    其他外掛改順序之前的先後。
+	 * @param array<string,string> $pinned 指定了位置的項目 => 接在哪個選單後面（''＝最前面）。
+	 * @return mixed
+	 */
+	private static function follow( $order, array $asked, array $own, array $pinned ) {
+		$last  = array_flip( $asked ); // 同一個選單列了兩次時 WordPress 以後面那次為準。
+		$there = array_flip( $own );
+		$final = array_values( array_filter( $asked, static fn( string $slug, int $i ): bool => $i === $last[ $slug ] && isset( $there[ $slug ] ), ARRAY_FILTER_USE_BOTH ) );
+		$new   = self::with_pinned( array_values( array_diff( $final, array_map( 'strval', array_keys( $pinned ) ) ) ), $pinned );
+		return array_values( array_intersect( $new, $final ) ) === $final ? $order : $new;
+	}
+
+	/**
+	 * $menus 的每個選單後面，接上指定接在它後面的項目（接成一串的照順序跟著）；指定在最前面的放最前面。
+	 *
+	 * @param array<int,string>    $menus  由上到下，不含 $pinned 的項目。
+	 * @param array<string,string> $pinned 指定了位置的項目 => 接在哪個選單後面（''＝最前面）。
+	 * @return array<int,string>
+	 */
+	private static function with_pinned( array $menus, array $pinned ): array {
+		$behind = [];
+		foreach ( $pinned as $slug => $anchor ) {
+			$behind[ $anchor ][] = (string) $slug;
+		}
+		$chain = static function ( string $slug ) use ( &$chain, $behind ): array {
+			$out = '' === $slug ? [] : [ $slug ];
+			foreach ( $behind[ $slug ] ?? [] as $next ) {
+				array_push( $out, ...$chain( $next ) );
+			}
+			return $out;
+		};
+		return array_merge( $chain( '' ), ...array_map( $chain, $menus ) );
 	}
 
 	/**

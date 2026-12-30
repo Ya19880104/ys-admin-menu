@@ -23,8 +23,11 @@ final class YSThemeConfigBridge {
 	/** YS CART 畫選單樣式時讀的設定。 */
 	public const CORE_OPTION_KEY = 'ys_ec_admin_theme_config';
 
-	/** 本外掛原本的樣式設定，第一次被 YS CART 那一份換掉之前的原樣（autoload no，只寫一次）。 */
+	/** 本外掛原本的樣式設定，第一次被 YS CART 那一份換掉之前的原樣（autoload no；之後只有 swap_with_backup() 會換）。 */
 	public const BACKUP_OPTION = 'ys_admin_menu_theme_config_before_ys_cart';
+
+	/** v1.13.0：備份裡的記號：按過「換回原本的」，備份裡放的是換回之前的那一份。 */
+	private const SWAPPED_KEY = '_swapped';
 
 	/** 兩邊都有的顏色。 */
 	private const COLORS = [
@@ -120,6 +123,56 @@ final class YSThemeConfigBridge {
 	/** 剛存的樣式有沒有套用：由 YS CART 畫的時候，它讀的那一份也要寫成了，不然下次打開後台會照它那一份換回去。 */
 	public static function is_applied(): bool {
 		return ! YSAdminThemeRenderer::sets_look_for_ys_cart() || self::in_sync();
+	}
+
+	/**
+	 * v1.13.0：另外留著的那一份（BACKUP_OPTION）跟現在的不一樣時，設定頁給「換回」的按鈕。
+	 *
+	 * @return string 'own'＝這一頁原本的；'previous'＝按過「換回原本的」之後留下的前一份；''＝沒有留，或換了也一樣。
+	 */
+	public static function restorable(): string {
+		$backup = self::stored( self::BACKUP_OPTION );
+		$now    = self::stored( YSAdminThemeRenderer::OPTION_KEY ) ?? [];
+		if ( null === $backup || self::looks_same( self::with_look_of( $backup, $now ), $now ) ) {
+			return '';
+		}
+		return empty( $backup[ self::SWAPPED_KEY ] ) ? 'own' : 'previous';
+	}
+
+	/**
+	 * v1.13.0：換成另外留著的那一份；現在的這一份改放進備份，再按一次就換回來。
+	 *
+	 * @return bool 有沒有換成。
+	 */
+	public static function swap_with_backup(): bool {
+		$backup = self::stored( self::BACKUP_OPTION );
+		if ( null === $backup ) {
+			return false;
+		}
+		$now  = self::stored( YSAdminThemeRenderer::OPTION_KEY ) ?? [];
+		$next = self::with_look_of( $backup, $now );
+		update_option( YSAdminThemeRenderer::OPTION_KEY, $next, true );
+		if ( ! self::looks_same( self::stored( YSAdminThemeRenderer::OPTION_KEY ) ?? [], $next ) || ! self::is_applied() ) {
+			return false; // 沒換成就不動備份，原本的那一份才不會不見。
+		}
+		update_option( self::BACKUP_OPTION, [ self::SWAPPED_KEY => empty( $backup[ self::SWAPPED_KEY ] ) ] + $now, false );
+		return true;
+	}
+
+	/**
+	 * $look 的顏色、字級與留白；啟用、套用範圍、分組標籤照 $rest（YS CART 那一份換掉的不是它們）。
+	 *
+	 * @param array<string, mixed> $look
+	 * @param array<string, mixed> $rest
+	 * @return array<string, mixed>
+	 */
+	private static function with_look_of( array $look, array $rest ): array {
+		$keep = array_filter(
+			$rest,
+			static fn( $key ): bool => in_array( $key, [ 'enabled', 'scope' ], true ) || 0 === strpos( (string) $key, 'section_label_' ),
+			ARRAY_FILTER_USE_KEY
+		);
+		return $keep + array_diff_key( self::known( $look ), [ 'enabled' => true, 'scope' => true ] );
 	}
 
 	/**

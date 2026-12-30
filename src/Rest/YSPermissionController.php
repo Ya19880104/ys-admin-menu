@@ -29,6 +29,7 @@ namespace YangSheep\AdminMenu\Rest;
 
 defined( 'ABSPATH' ) || exit;
 
+use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Menu\YSMenuConfigBridge;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
@@ -196,6 +197,7 @@ class YSPermissionController {
 
 		// 1. menu（選單+權限）
 		$warnings = [];
+		$done     = []; // v1.13.0：已經寫進去的部分，寫到一半失敗時照實說。
 		if ( isset( $payload['menu'] ) && is_array( $payload['menu'] ) ) {
 			$menu     = $payload['menu'];
 			$existing = [];
@@ -232,21 +234,26 @@ class YSPermissionController {
 
 			// v1.7.0：設定裡指到這個站上沒有的帳號（僅限本人、指定帳號、使用者覆寫）：照樣匯入，回傳提示讓管理員檢查。
 			$warnings = self::unknown_user_warnings( $existing );
-			YSMenuConfigBridge::save_authoritative( self::stamp_schema( YSMenuRouter::strip_invalid_url_match( YSMenuRouter::strip_invalid_cascade( $existing ) ) ) );
+			if ( ! YSMenuConfigBridge::save_authoritative( self::stamp_schema( YSMenuRouter::strip_invalid_url_match( YSMenuRouter::strip_invalid_cascade( $existing ) ) ) ) ) {
+				return self::import_failed( $done, '選單與權限' );
+			}
+			$done[] = '選單與權限';
 		}
 
 		// 2. theme（原生選單樣式）
 		if ( isset( $payload['theme'] ) && is_array( $payload['theme'] ) ) {
-			update_option(
-				\YangSheep\AdminMenu\Theme\YSAdminThemeRenderer::OPTION_KEY,
-				self::sanitize_theme_config( $payload['theme'] ),
-				true
-			);
+			if ( ! self::store_option( \YangSheep\AdminMenu\Theme\YSAdminThemeRenderer::OPTION_KEY, self::sanitize_theme_config( $payload['theme'] ) )
+				|| ! \YangSheep\AdminMenu\Theme\YSThemeConfigBridge::is_applied() ) {
+				return self::import_failed( $done, '原生選單樣式' );
+			}
+			$done[] = '原生選單樣式';
 		}
 
 		// 3. whitelabel（白牌）
 		if ( isset( $payload['whitelabel'] ) && is_array( $payload['whitelabel'] ) ) {
-			self::import_whitelabel_options( $payload['whitelabel'] );
+			if ( ! self::import_whitelabel_options( $payload['whitelabel'] ) ) {
+				return self::import_failed( $done, '白牌設定' );
+			}
 		}
 
 		$out = [ 'success' => true, 'imported_at' => time() ];
@@ -254,6 +261,29 @@ class YSPermissionController {
 			$out['warnings'] = $warnings;
 		}
 		return new \WP_REST_Response( $out, 200 );
+	}
+
+	/**
+	 * v1.13.0：匯入時資料庫寫不進去。已經換掉一部分時請畫面重新載入（reload），不然接著按「儲存設定」會用舊的表格蓋回去。
+	 *
+	 * @param array<int,string> $done 已經寫進去的部分。
+	 * @param string            $part 沒寫成的部分。
+	 */
+	private static function import_failed( array $done, string $part ): \WP_REST_Response {
+		$error = [] === $done
+			? '資料庫寫不進去，設定沒有改變。請再匯入一次；一直這樣時請主機商檢查資料庫。'
+			: implode( '、', $done ) . '已匯入，' . $part . '沒有存進資料庫。請再匯入一次；一直這樣時請主機商檢查資料庫。';
+		return new \WP_REST_Response( [ 'success' => false, 'error' => $error, 'reload' => [] !== $done ], 500 );
+	}
+
+	/**
+	 * v1.13.0：寫入一個 option 並確認寫成（update_option() 回 false 可能只是值沒變）。
+	 *
+	 * @param array<string,mixed>|string $value
+	 */
+	private static function store_option( string $name, $value ): bool {
+		update_option( $name, $value, true );
+		return get_option( $name ) === $value;
 	}
 
 	/**
@@ -654,7 +684,9 @@ class YSPermissionController {
 			if ( '' === $slug ) {
 				continue;
 			}
-			$can = '' === $cap || user_can( $uid, $cap );
+			$page = YSMenuRouter::is_external_url( $slug ) ? '' : self::preview_page_of( $slug );
+			// v1.13.0：本外掛自己的頁還要看「外掛使用權限」：沒被指定的管理員側欄沒有，網址也進不去。
+			$can = ( '' === $cap || user_can( $uid, $cap ) ) && YSAccess::own_page_allows( $page, $uid );
 			if ( 'page' === $kind ) {
 				$sidebar = null;
 			} elseif ( 'copy' === $kind ) {
@@ -664,7 +696,6 @@ class YSPermissionController {
 			} else {
 				$sidebar = YSMenuRouter::sidebar_allows( $slug, true, $config, $uid );
 			}
-			$page   = YSMenuRouter::is_external_url( $slug ) ? '' : self::preview_page_of( $slug );
 			$params = '' === $page ? [] : self::preview_params_of( $slug );
 			$out[]  = [
 				'i'       => isset( $row['i'] ) && is_numeric( $row['i'] ) ? (int) $row['i'] : null,
@@ -797,27 +828,30 @@ class YSPermissionController {
 	 * v1.2.0：sanitize + 儲存匯入的白牌 options。
 	 *
 	 * @param array<string, mixed> $raw
+	 * @return bool 有沒有全部寫成。
 	 */
-	private static function import_whitelabel_options( array $raw ): void {
+	private static function import_whitelabel_options( array $raw ): bool {
 		$wl = '\YangSheep\AdminMenu\Admin\YSWhiteLabelAdmin';
+		$ok = true;
 
 		if ( isset( $raw[ $wl::OPTION_LOGO_URL ] ) ) {
-			update_option( $wl::OPTION_LOGO_URL, esc_url_raw( (string) $raw[ $wl::OPTION_LOGO_URL ] ), true );
+			$ok = self::store_option( $wl::OPTION_LOGO_URL, esc_url_raw( (string) $raw[ $wl::OPTION_LOGO_URL ] ) ) && $ok;
 		}
 		if ( isset( $raw[ $wl::OPTION_FOOTER_TEXT ] ) ) {
-			update_option( $wl::OPTION_FOOTER_TEXT, wp_kses_post( (string) $raw[ $wl::OPTION_FOOTER_TEXT ] ), true );
+			$ok = self::store_option( $wl::OPTION_FOOTER_TEXT, wp_kses_post( (string) $raw[ $wl::OPTION_FOOTER_TEXT ] ) ) && $ok;
 		}
 		if ( isset( $raw[ $wl::OPTION_ADMIN_BG_COLOR ] ) ) {
 			$clean = sanitize_hex_color( (string) $raw[ $wl::OPTION_ADMIN_BG_COLOR ] );
-			update_option( $wl::OPTION_ADMIN_BG_COLOR, is_string( $clean ) ? $clean : '', true );
+			$ok    = self::store_option( $wl::OPTION_ADMIN_BG_COLOR, is_string( $clean ) ? $clean : '' ) && $ok;
 		}
 		foreach ( [ $wl::OPTION_HIDE_FOOTER, $wl::OPTION_HIDE_WP_LOGO, $wl::OPTION_PURGE_ON_UNINSTALL ] as $bool_key ) {
 			if ( isset( $raw[ $bool_key ] ) ) {
 				$val = $raw[ $bool_key ];
 				$on  = ( 'yes' === $val ) || ( true === $val ) || ( 1 === $val ) || ( '1' === $val );
-				update_option( $bool_key, $on ? 'yes' : 'no', true );
+				$ok  = self::store_option( $bool_key, $on ? 'yes' : 'no' ) && $ok;
 			}
 		}
+		return $ok;
 	}
 
 	/**
@@ -909,6 +943,9 @@ class YSPermissionController {
 		$existing['wp_native'] = (array) ( $existing['wp_native'] ?? [] );
 		$existing['ys_cart']   = (array) ( $existing['ys_cart'] ?? [] );
 		$before                = $existing; // v1.11.2：存檔前的設定（「僅限本人」判斷這次改了沒有，sync_self_only()）。
+		// v1.13.0：頁面帶著開頁當下與現在的頂層先後（YSTopOrder）；開頁之後別的分頁先存過順序的，不蓋掉它。
+		$top_order = is_array( $payload['top_order'] ?? null ) ? $payload['top_order'] : null;
+		$elsewhere = null !== $top_order && YSTopOrder::is_stale( (array) ( $before['wp_native']['items'] ?? [] ), $top_order );
 
 		// wp_native slice
 		// v1.7.0：每一列先跟已存的同一列合併不認得的欄位（keep_unknown_fields()），例如 YS CART V3 寫的 visibility。
@@ -922,10 +959,13 @@ class YSPermissionController {
 				$synced[]  = [ 'tab' => 'wp_native', 'rows' => $submitted, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
 				// v1.12.0：access_also 以伺服器已存的為準（keep_unknown_fields() 帶過去），按了「移除」的頁才拿掉。
 				// v1.11.2：複製／已移到主選單的列順序沒改時，保留它在「全部選單」分頁拖好的位置（keep_unmoved_anchors()）。
+				$rows = self::keep_unknown_fields( $submitted, $stored, 'wp_native' );
 				[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
 					self::keep_anchored_order(
 						self::merge_unrendered_items(
-							self::keep_unmoved_anchors( self::keep_unknown_fields( $submitted, $stored, 'wp_native' ), $stored, $slice['items'] ),
+							$elsewhere || ( null !== $top_order && YSTopOrder::leaves_out( $stored, $top_order ) )
+								? YSTopOrder::settle( $rows, $stored, $top_order, $slice['rendered_slugs'] ?? null, $elsewhere )
+								: self::keep_unmoved_anchors( $rows, $stored, $slice['items'] ),
 							$stored,
 							$slice['rendered_slugs'] ?? null
 						),
@@ -970,12 +1010,16 @@ class YSPermissionController {
 				$stored    = (array) ( $existing['ys_cart']['items'] ?? [] );
 				$submitted = self::sanitize_ys_cart_items( $slice['items'], true );
 				$synced[]  = [ 'tab' => 'ys_cart', 'rows' => $submitted, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
+				$rows      = self::merge_unrendered_items(
+					self::keep_unknown_fields( $submitted, $stored, 'ys_cart' ),
+					$stored,
+					$slice['rendered_slugs'] ?? null
+				);
+				if ( null !== $top_order ) { // v1.13.0 起的頁面才標了動過哪一個；其他程式、更新前就打開的頁面，照送來的數字存。
+					$rows = YSSubOrder::settle( $rows, $submitted, $stored, $slice['items'] );
+				}
 				[ $existing['ys_cart']['items'], $over ] = self::settle_access_also(
-					self::merge_unrendered_items(
-						self::keep_unknown_fields( $submitted, $stored, 'ys_cart' ),
-						$stored,
-						$slice['rendered_slugs'] ?? null
-					),
+					$rows,
 					$stored,
 					self::access_also_removals( $slice['items'] )
 				);
@@ -1048,6 +1092,12 @@ class YSPermissionController {
 			$too_many_also = '' !== $too_many_also ? $too_many_also : $over;
 		}
 
+		// v1.13.0：「全部選單（含子選單）」分頁拖過頂層、改過分組標籤時，寫進主選單的順序（以前只有主選單分頁會寫，在這裡拖了沒有作用）。
+		if ( null !== $top_order && isset( $payload['ys_cart'] ) ) {
+			$stored                         = (array) ( $existing['wp_native']['items'] ?? [] );
+			$existing['wp_native']['items'] = self::keep_anchored_order( YSTopOrder::save( $stored, $top_order, $elsewhere ), $stored );
+		}
+
 		// v1.12.0：同一頁的移轉來的限制合起來超過一列的上限（例如合併匯入新增的列跟表格上那一列併在一起）：整批不存，請先移除。
 		if ( '' !== $too_many_also ) {
 			return new \WP_REST_Response(
@@ -1099,12 +1149,17 @@ class YSPermissionController {
 		// 「也擋帶這些參數的網址」只留在符合寫法、「誰看得到」是 block 的列（YSMenuRouter::strip_invalid_url_match()）。
 		$existing = YSMenuRouter::strip_invalid_url_match( YSMenuRouter::strip_invalid_cascade( $existing ) );
 
-		YSMenuConfigBridge::save_authoritative( self::stamp_schema( $existing ) );
+		if ( ! YSMenuConfigBridge::save_authoritative( self::stamp_schema( $existing ) ) ) {
+			return new \WP_REST_Response( [ 'success' => false, 'error' => '設定沒有存進資料庫，沒有任何變更。請再按一次「儲存設定」；一直這樣時請主機商檢查資料庫。' ], 500 );
+		}
 
-		return new \WP_REST_Response(
-			[ 'success' => true, 'saved_at' => time() ],
-			200
-		);
+		$done = [ 'success' => true, 'saved_at' => time() ];
+		if ( null !== $top_order ) {
+			// v1.13.0：存好之後的順序指紋，同一頁下一次存檔帶回來。別的分頁先存過的，這一頁的表格跟存下的不一樣了：給空的，之後每次都當成別處改過。
+			$done['top_order_state']     = $elsewhere ? '' : YSTopOrder::state( (array) ( $existing['wp_native']['items'] ?? [] ) );
+			$done['top_order_elsewhere'] = $elsewhere;
+		}
+		return new \WP_REST_Response( $done, 200 );
 	}
 
 	/**
@@ -2401,7 +2456,7 @@ class YSPermissionController {
 	 */
 	private static function listing_menus(): array {
 		global $menu, $submenu;
-		$m      = is_array( $menu ) ? $menu : [];
+		$m      = is_array( $menu ) ? array_values( $menu ) : []; // v1.13.0：重新編號，別的外掛登記在最大的位置時才加得進去。
 		$s      = is_array( $submenu ) ? $submenu : [];
 		$hidden = YSMenuRouter::access_hidden_items();
 		foreach ( $hidden['top'] as $item ) {
@@ -2409,6 +2464,7 @@ class YSPermissionController {
 			$m[]                      = $item;
 		}
 		foreach ( $hidden['sub'] as $parent => $rows ) {
+			$s[ $parent ] = array_values( (array) ( $s[ $parent ] ?? [] ) );
 			foreach ( $rows as $row ) {
 				$row['ys_access_hidden'] = true;
 				$s[ $parent ][]          = $row;
@@ -2453,7 +2509,7 @@ class YSPermissionController {
 
 			$out[] = [
 				'slug'     => $slug,
-				'title'    => wp_strip_all_tags( (string) ( $item[0] ?? '' ) ),
+				'title'    => YSMenuRouter::plain_title( $item[0] ?? '' ),
 				'icon'     => (string) ( $item[6] ?? '' ),
 				'position' => $item[5] ?? '',
 				'cap'      => (string) ( $item[1] ?? '' ), // v1.7.0：以某位使用者試算時一起看 WordPress 權限。
@@ -2472,7 +2528,7 @@ class YSPermissionController {
 	 * 再用 $submenu[ slug ] 把每個 top-level 對應的 sub-page 接在後面，
 	 * level 標記 'top' / 'sub'，parent_slug 標出層級關係。
 	 *
-	 * @return array<int, array{slug:string,title:string,level:string,parent_slug:?string}>
+	 * @return array<int, array{slug:string,title:string,level:string,parent_slug:?string,shown_under?:string}>
 	 */
 	public static function get_all_ys_cart_endpoints(): array {
 		[ $menu, $submenu ] = self::listing_menus(); // v1.7.0：含這次被「誰看得到」拿掉的項目。
@@ -2480,6 +2536,10 @@ class YSPermissionController {
 		$out = [];
 		if ( empty( $menu ) ) {
 			return $out;
+		}
+		$moved = [];
+		foreach ( YSMenuRouter::shown_elsewhere() as $move ) {
+			$moved[ $move['to'] ][ $move['link'] ] = $move;
 		}
 
 		foreach ( $menu as $item ) {
@@ -2520,7 +2580,7 @@ class YSPermissionController {
 
 			$out[] = [
 				'slug'        => $slug,
-				'title'       => wp_strip_all_tags( (string) ( $item[0] ?? '' ) ),
+				'title'       => YSMenuRouter::plain_title( $item[0] ?? '' ),
 				'level'       => 'top',
 				'parent_slug' => null,
 				'cap'         => (string) ( $item[1] ?? '' ),
@@ -2537,9 +2597,27 @@ class YSPermissionController {
 					if ( '' === $sub_slug || $sub_slug === $slug ) {
 						continue;
 					}
+					// v1.13.0：本外掛加的子選單標題不是選單（設定頁另外照設定畫標題列）；以前多列一次，存檔時當成一個子選單存進設定。
+					if ( false !== strpos( (string) ( $sub[4] ?? '' ), 'ys-am-subhead' ) ) {
+						continue;
+					}
+					// v1.13.0：換到這個上層顯示的項目（顯示在）照它原本的身分列：代稱、上層是設定裡的那一個，改的才是它自己的列。
+					// 以前列成這個上層的子選單，存檔時「顯示在」就不見了。shown_under＝現在顯示在哪裡。
+					$home = $moved[ $slug ][ $sub_slug ] ?? null;
+					if ( null !== $home ) {
+						$out[] = [
+							'slug'        => $home['slug'],
+							'title'       => YSMenuRouter::plain_title( $sub[0] ?? '' ),
+							'level'       => $home['top'] ? 'top' : 'sub',
+							'parent_slug' => $home['top'] ? null : $home['from'],
+							'cap'         => (string) ( $sub[1] ?? '' ),
+							'shown_under' => $slug,
+						];
+						continue;
+					}
 					$out[] = [
 						'slug'        => $sub_slug,
-						'title'       => wp_strip_all_tags( (string) ( $sub[0] ?? '' ) ),
+						'title'       => YSMenuRouter::plain_title( $sub[0] ?? '' ),
 						'level'       => 'sub',
 						'parent_slug' => $slug,
 						'cap'         => (string) ( $sub[1] ?? '' ),
@@ -2595,7 +2673,7 @@ class YSPermissionController {
 				if ( is_array( $m )
 					&& false !== strpos( (string) ( $m[4] ?? '' ), 'ys-am-promoted' )
 					&& YSMenuRouter::slug_key( (string) ( $m[2] ?? '' ) ) === $promoted_key ) {
-					$title = wp_strip_all_tags( (string) ( $m[0] ?? $slug ) );
+					$title = YSMenuRouter::plain_title( $m[0] ?? $slug );
 					break;
 				}
 			}
@@ -2871,7 +2949,9 @@ class YSPermissionController {
 
 			if ( $is_separator ) {
 				$title = isset( $row['title'] ) ? wp_strip_all_tags( (string) $row['title'] ) : '';
-				if ( '' === $title ) {
+				// v1.13.0：以前在全部選單分頁加的一般分隔列（沒有 subhead）從來沒有作用，存這個分頁時拿掉。
+				// 在這個分頁加的分組標籤現在存在主選單的順序裡（YSTopOrder）。
+				if ( '' === $title || ( $from_page && empty( $row['subhead'] ) ) ) {
 					continue;
 				}
 				$sep = [

@@ -7,6 +7,7 @@
  * @package YangSheep\AdminMenu
  */
 
+use YangSheep\AdminMenu\Admin\YSAdminUi;
 use YangSheep\AdminMenu\Admin\YSDeclutterAdmin;
 use YangSheep\AdminMenu\Admin\YSMenuPage;
 
@@ -76,7 +77,7 @@ echo YSMenuPage::page_open( '後台精簡', '關閉留言與隨機文章網址�
 						<input type="checkbox" name="random[disable]" value="1" <?php checked( $ys_am_random_on ); ?>>
 						<span class="slider"></span>
 					</span>
-					<span class="ys-admin-switch__text"><strong>關閉隨機文章網址（預設開啟）</strong>不產生 <code>/random/</code> 的網址規則，網址上的 <code>random</code> 參數不再轉址，「設定 › 永久連結」也不再顯示隨機網址前綴。關掉這個開關＝照 WordPress 預設開放。</span>
+					<span class="ys-admin-switch__text"><strong>關閉隨機文章網址 <?php echo YSAdminUi::switch_state( '已關閉', '開放中' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- switch_state 內已 escape ?></strong>預設不開放：不產生 <code>/random/</code> 的網址規則，網址上的 <code>random</code> 參數不再轉址，「設定 › 永久連結」也不再顯示隨機網址前綴。關掉這個開關＝照 WordPress 預設開放。</span>
 				</label>
 
 				<?php if ( ! $random['supported'] ) : ?>

@@ -85,6 +85,7 @@ namespace YangSheep\AdminMenu\Admin;
 
 use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Rest\YSPermissionController;
+use YangSheep\AdminMenu\Rest\YSTopOrder;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
 
@@ -217,10 +218,18 @@ class YSPermissionAdmin {
 			YS_ADMIN_MENU_VERSION,
 			true
 		);
+		// v1.13.0：頂層順序與分組標籤（主選單、全部選單兩個分頁共用）。
+		wp_enqueue_script(
+			'ys-admin-menu-top-order',
+			YS_ADMIN_MENU_PLUGIN_URL . 'assets/js/ys-admin-menu-top-order.js',
+			[],
+			YS_ADMIN_MENU_VERSION,
+			true
+		);
 		wp_enqueue_script(
 			'ys-admin-menu-permission',
 			YS_ADMIN_MENU_PLUGIN_URL . 'assets/js/ys-admin-menu-permission.js',
-			[ 'sortablejs', 'wp-color-picker', 'jquery', 'ys-admin-menu-save-state' ],
+			[ 'sortablejs', 'wp-color-picker', 'jquery', 'ys-admin-menu-save-state', 'ys-admin-menu-top-order' ],
 			YS_ADMIN_MENU_VERSION,
 			true
 		);
@@ -237,7 +246,8 @@ class YSPermissionAdmin {
 			// 自訂連結與複製項（代稱是 ./ 開頭或站外網址）不當上層：它們只是連結，底下不該掛別的選單。
 			'tops'       => array_values(
 				array_map(
-					static fn( array $it ): array => [ (string) $it['slug'], '' !== (string) $it['title'] ? (string) $it['title'] : (string) $it['slug'] ],
+					// v1.13.0：WordPress 換過代稱的上層送原本的代稱，其他帳號才對得到。
+					static fn( array $it ): array => [ YSMenuRouter::original_parent( (string) $it['slug'] ) ?: (string) $it['slug'], '' !== (string) $it['title'] ? (string) $it['title'] : (string) $it['slug'] ],
 					array_filter(
 						YSPermissionController::get_all_admin_menu_items(),
 						static fn( array $it ): bool => empty( $it['custom'] ) && ! str_starts_with( (string) $it['slug'], './' ) && ! YSMenuRouter::is_external_url( (string) $it['slug'] )
@@ -254,8 +264,18 @@ class YSPermissionAdmin {
 		);
 	}
 
-	public static function add_sortablejs_sri( string $tag, string $handle, string $src ): string {
-		if ( 'sortablejs' !== $handle || self::SORTABLEJS_CDN !== $src || false !== strpos( $tag, ' integrity=' ) ) {
+	/**
+	 * 替拖拉元件的 script 標籤加上驗證碼。
+	 *
+	 * 前一個外掛的篩選器可能沒有回傳值（$tag 是 null），參數不寫死型別，不是我們的就原樣還回去。
+	 *
+	 * @param mixed $tag    script 標籤。
+	 * @param mixed $handle 程式檔代稱。
+	 * @param mixed $src    程式檔網址。
+	 * @return mixed
+	 */
+	public static function add_sortablejs_sri( $tag, $handle, $src ) {
+		if ( ! is_string( $tag ) || 'sortablejs' !== $handle || self::SORTABLEJS_CDN !== $src || false !== strpos( $tag, ' integrity=' ) ) {
 			return $tag;
 		}
 
@@ -292,7 +312,7 @@ class YSPermissionAdmin {
 		$tab_title  = $tabs[ $tab ] ?? '選單';
 		$tab_desc   = ( 'wp_native' === $tab )
 			? '管理 wp-admin 左側 sidebar 上 <strong>所有</strong>頂層選單（含 WordPress 核心與第三方外掛）：拖拉調整順序、限制角色可見、套色、勾選「隱藏」完全藏起來，或插入「空白標題」分隔列。還沒存進這裡的選單（例如存過之後才裝的外掛加的）照 WordPress 原本的相對位置，接在原本排在它前面的選單後面；前面沒有已存的選單時接在最後。從子選單複製來的項目標示「複製」，可在這裡排序、改名、換圖示、隱藏或刪除。'
-			: '管理 <strong>所有</strong>選單端點 — 不只頂層，包含每個頂層底下的子選單（sub-page）。可拖拉調整順序、限制角色可見、勾選「隱藏」、插入分隔列；每個子選單列右側的「移到主選單」「複製到主選單」可把它提升或複製成 wp-admin 頂層選單。';
+			: '管理 <strong>所有</strong>選單端點 — 不只頂層，包含每個頂層底下的子選單（sub-page）。可拖拉調整順序（拖頂層選單時，底下的子選單一起搬）、限制角色可見、勾選「隱藏」、插入「空白標題」分隔列；每個子選單列右側的「移到主選單」「複製到主選單」可把它提升或複製成 wp-admin 頂層選單。';
 
 		// v2.38.2 hotfix：直接在 admin context 讀全域 $menu / $submenu，在伺服器端輸出 rows
 		$items        = ( 'wp_native' === $tab )
@@ -317,40 +337,10 @@ class YSPermissionAdmin {
 			}
 		}
 
-		// Index saved items by slug + 收集 separator
-		$saved_by_slug    = [];
-		$saved_by_key     = [];
-		$saved_separators = [];
-		foreach ( $saved_items as $row ) {
-			if ( ! is_array( $row ) ) {
-				continue;
-			}
-			if ( ! empty( $row['separator'] ) ) {
-				$saved_separators[] = $row;
-				continue;
-			}
-			if ( ! empty( $row['slug'] ) ) {
-				$saved_by_slug[ (string) $row['slug'] ] = $row;
-				$saved_by_key[ YSMenuRouter::slug_key( (string) $row['slug'] ) ] = $row;
-			}
-		}
-
-		// v1.5.1：網址帶 %xx 的選單（存檔時 %xx 被拿掉）、「自訂」（return 每頁不同）、v1.11.0：自訂文章類型的分類子選單
-		// （側欄是 &amp;post_type=，存下的是 &post_type=）：這次列出的實際 slug 原字串對不到已存的設定時，以鍵
-		// （YSMenuRouter::slug_key()）找，表格才會顯示已存的順序、名稱、角色、隱藏。
+		$saved_by_slug = self::saved_by_slug( $saved_items, $items );
 		foreach ( $items as $it ) {
 			$live = (string) ( $it['slug'] ?? '' );
-			if ( '' === $live || ! YSMenuRouter::slug_is_altered( $live ) ) {
-				continue;
-			}
-			$live_key = YSMenuRouter::slug_key( $live );
-			if ( '' === $live_key ) {
-				continue;
-			}
-			if ( ! isset( $saved_by_slug[ $live ] ) && isset( $saved_by_key[ $live_key ] ) ) {
-				$saved_by_slug[ $live ] = $saved_by_key[ $live_key ];
-			}
-			if ( isset( $promoted_keys[ $live_key ] ) ) {
+			if ( YSMenuRouter::slug_is_altered( $live ) && isset( $promoted_keys[ YSMenuRouter::slug_key( $live ) ] ) ) {
 				$promoted_urls[ $live ] = true;
 			}
 		}
@@ -364,14 +354,16 @@ class YSPermissionAdmin {
 		if ( 'wp_native' !== $tab ) {
 			foreach ( $items as $it ) {
 				if ( 'sub' !== (string) ( $it['level'] ?? 'top' ) ) {
-					$top_titles[ (string) ( $it['slug'] ?? '' ) ] = (string) ( $it['title'] ?? ( $it['slug'] ?? '' ) );
+					$live = (string) ( $it['slug'] ?? '' );
+					$top_titles[ YSMenuRouter::original_parent( $live ) ?: $live ] = (string) ( $it['title'] ?? $live );
 				}
 			}
 		}
 		// v1.7.0：「顯示在」下拉選單的頂層名稱（JS 也用同一份 cfg.tops）。
 		self::$top_titles_for_select = [];
 		foreach ( YSPermissionController::get_all_admin_menu_items() as $it ) {
-			self::$top_titles_for_select[ (string) $it['slug'] ] = '' !== (string) $it['title'] ? (string) $it['title'] : (string) $it['slug'];
+			$live = (string) $it['slug'];
+			self::$top_titles_for_select[ YSMenuRouter::original_parent( $live ) ?: $live ] = '' !== (string) $it['title'] ? (string) $it['title'] : $live;
 		}
 		$defaults     = (array) ( $saved_config['defaults'] ?? [] );
 		$self_mismatch = self::self_only_mismatch_count( $saved_config );
@@ -395,9 +387,6 @@ class YSPermissionAdmin {
 						<span class="dashicons dashicons-move ysca-icon-align-middle"></span>
 						<span>
 							可拖拉每列最左側的 <code>⋮⋮</code> 圖示調整順序，或直接修改「順序」數字。
-							<?php if ( 'wp_native' !== $tab ) : ?>
-								頂層選單的順序與分隔列，請到「主選單（頂層）」分頁調整。
-							<?php endif; ?>
 						</span>
 					</p>
 
@@ -467,7 +456,7 @@ class YSPermissionAdmin {
 					</div>
 
 					<div class="ysca-table-wrap ysca-table-scroll">
-					<table class="ys-ec-permission-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>">
+					<table class="ys-ec-permission-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>" data-top-state="<?php echo esc_attr( YSTopOrder::state( (array) ( $saved_config['wp_native']['items'] ?? [] ) ) ); ?>">
 						<thead>
 							<tr>
 								<th class="ysca-table__drag"></th>
@@ -496,7 +485,7 @@ class YSPermissionAdmin {
 							elseif ( 'wp_native' === $tab ) :
 								self::render_wp_native_rows( YSPermissionController::get_all_admin_menu_items( true ), $saved_by_slug, $saved_items, $copy_entries, $promoted_urls );
 							else :
-								self::render_ys_cart_rows( $items, $saved_config, $saved_by_slug, $saved_separators, $copy_entries, $top_titles );
+								self::render_ys_cart_rows( YSAllMenusTable::at_home( $items ), $saved_config, $saved_by_slug, $copy_entries, $top_titles );
 							endif;
 							?>
 						</tbody>
@@ -756,6 +745,74 @@ class YSPermissionAdmin {
 	}
 
 	/**
+	 * 一個分頁已存的列，以 slug 索引（分隔列不算；同一個 slug 有好幾列時用最後一列）。
+	 *
+	 * v1.5.1：網址帶 %xx 的選單（存檔時 %xx 被拿掉）、「自訂」（return 每頁不同）、v1.11.0：自訂文章類型的分類子選單
+	 * （側欄是 &amp;post_type=，存下的是 &post_type=）：這次列出的實際 slug 原字串對不到已存的設定時，以鍵
+	 * （YSMenuRouter::slug_key()）找，表格才會顯示已存的順序、名稱、角色、隱藏。
+	 *
+	 * @param array<int|string, mixed>         $saved_items 已存的列。
+	 * @param array<int, array<string, mixed>> $items       這次列出的選單。
+	 * @return array<string, array<string, mixed>>
+	 */
+	private static function saved_by_slug( array $saved_items, array $items ): array {
+		$out    = [];
+		$by_key = [];
+		foreach ( $saved_items as $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && ! empty( $row['slug'] ) ) {
+				$out[ (string) $row['slug'] ] = $row;
+				$by_key[ YSMenuRouter::slug_key( (string) $row['slug'] ) ] = $row;
+			}
+		}
+		foreach ( $items as $it ) {
+			$live = (string) ( $it['slug'] ?? '' );
+			if ( '' === $live || isset( $out[ $live ] ) || ! YSMenuRouter::slug_is_altered( $live ) ) {
+				continue;
+			}
+			$key = YSMenuRouter::slug_key( $live );
+			if ( isset( $by_key[ $key ] ) ) {
+				$out[ $live ] = $by_key[ $key ];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * 左側選單上的分組標籤，各是設定裡的哪一個。
+	 *
+	 * 名稱可以一樣；兩個連在一起時左側選單只畫得出後面那一個。所以由下往上認：排在下一個選單前面的同名標籤裡，最靠近那個選單的。
+	 *
+	 * @param array<int, array<string, mixed>>               $items  左側選單的項目與分組標籤，由上到下。
+	 * @param array<int, array{place:array{0:int,1:int},title:string}> $labels 設定裡的標籤，照位置由前到後。
+	 * @param array<string, array{0:int,1:int}>              $place  選單在設定裡的位置。
+	 * @return array<int, int> 第幾個項目 => $labels 的第幾個。
+	 */
+	private static function shown_labels( array $items, array $labels, array $place ): array {
+		$which = [];
+		$last  = [ PHP_INT_MAX, 0 ]; // 已經認到哪一個標籤。
+		$next  = $last; // 下一個選單的位置；沒存過的不知道，看再下一個。
+		foreach ( array_reverse( $items, true ) as $n => $item ) {
+			if ( empty( $item['label'] ) ) {
+				if ( empty( $item['access_hidden'] ) ) {
+					$next = $place[ YSMenuRouter::slug_key( (string) ( $item['slug'] ?? '' ) ) ] ?? $next;
+				}
+				continue;
+			}
+			// 其他外掛把選單搬走時，位置對不上；那就只看標籤彼此的先後。
+			foreach ( [ min( $last, $next ), $last ] as $before ) {
+				foreach ( array_reverse( $labels, true ) as $i => $label ) {
+					if ( $label['place'] < $before && wp_strip_all_tags( $label['title'] ) === $item['title'] ) {
+						$which[ $n ] = $i;
+						$last        = $label['place'];
+						break 2;
+					}
+				}
+			}
+		}
+		return $which;
+	}
+
+	/**
 	 * v1.12.6：「主選單（頂層）」分頁有哪些列、照什麼順序、順序欄填多少：由上到下就是這次的左側選單（含分組標籤），逐項照列，不用順序值重排。
 	 *
 	 * 以前照順序值排，這幾種列跟左側選單不同，存一次左側選單就跟著跳：複製／已移到主選單的項目（位置是在「全部選單」分頁指定的 after，
@@ -798,16 +855,12 @@ class YSPermissionAdmin {
 		$rows   = [];
 		$absent = []; // 不在左側選單上的（「誰看得到」把自己也擋掉的）。
 		$count  = 0;
-		$seen   = [ PHP_INT_MIN, 0 ]; // 前一個標籤的位置：同名的標籤有好幾個時，左側選單上的是排在它後面的那一個。
-		foreach ( $items as $item ) {
+		$which  = self::shown_labels( $items, $labels, $place );
+		foreach ( $items as $n => $item ) {
 			if ( ! empty( $item['label'] ) ) {
-				foreach ( $labels as $i => $label ) {
-					if ( $label['place'] > $seen && wp_strip_all_tags( $label['title'] ) === $item['title'] ) {
-						$rows[] = $label;
-						$seen   = $label['place'];
-						unset( $labels[ $i ] );
-						break;
-					}
+				if ( isset( $which[ $n ] ) ) {
+					$rows[] = $labels[ $which[ $n ] ];
+					unset( $labels[ $which[ $n ] ] );
 				}
 				continue;
 			}
@@ -962,17 +1015,17 @@ class YSPermissionAdmin {
 	 * v1.3.2：「全部選單（含子選單）」分頁的列。
 	 *
 	 * 子選單按「複製到主選單」或「移到主選單」後，會在主列表裡以一列完整的頂層列出現（可拖拉排序、改名、
-	 * 換圖示、角色、隱藏、刪除），位置緊接在原父選單那一組之後。設定裡已存的複製／已移到主選單的項目，
-	 * 這裡也依它們在側欄的位置（after 錨點，退回原父選單）插在對應位置。
+	 * 換圖示、角色、隱藏、刪除），位置緊接在原父選單那一組之後。
+	 * v1.13.0：由上到下就是這次的左側選單（YSAllMenusTable::arrange()）：頂層、分組標籤、複製／已移到主選單的項目跟主選單分頁
+	 * 同一份；這次不在側欄上的複製／已移到主選單的項目依指定的位置（after 錨點，退回原父選單）插在對應位置。
 	 *
-	 * @param array<int, array<string, mixed>>   $items            get_all_ys_cart_endpoints()（真實頂層＋子頁；不含複製／提升／分隔列）。
+	 * @param array<int, array<string, mixed>>   $items            YSAllMenusTable::at_home( get_all_ys_cart_endpoints() )（真實頂層＋子頁；不含複製／提升／分隔列）。
 	 * @param array<string, mixed>               $saved_config     完整設定。
 	 * @param array<string, array<string,mixed>> $saved_by_slug    ys_cart 已存設定（以 slug 索引）。
-	 * @param array<int, array<string, mixed>>   $saved_separators ys_cart 分隔列。
 	 * @param array<string, array<string,mixed>> $copy_entries     YSMenuRouter::copy_entries()。
-	 * @param array<string, string>              $top_titles       頂層 slug => 名稱。
+	 * @param array<string, string>              $top_titles       頂層 slug（WordPress 換過代稱的，是原本那一個）=> 名稱。
 	 */
-	private static function render_ys_cart_rows( array $items, array $saved_config, array $saved_by_slug, array $saved_separators, array $copy_entries, array $top_titles ): void {
+	private static function render_ys_cart_rows( array $items, array $saved_config, array $saved_by_slug, array $copy_entries, array $top_titles ): void {
 		$ys_cart_items = (array) ( $saved_config['ys_cart']['items'] ?? [] );
 		$native_items  = (array) ( $saved_config['wp_native']['items'] ?? [] );
 
@@ -1057,54 +1110,38 @@ class YSPermissionAdmin {
 			}
 			$skeleton[] = $entry;
 		}
-		foreach ( $saved_separators as $sep ) {
-			$skeleton[] = [
-				'kind'    => 'separator',
-				'order'   => (int) ( $sep['order'] ?? 0 ),
-				'title'   => (string) ( $sep['title'] ?? '' ),
-				'subhead' => ! empty( $sep['subhead'] ), // v1.7.0：子選單分組標題。
-			];
+		// v1.7.0：子選單分組標題。v1.13.0：以前加的一般分隔列（沒有 subhead）從來沒有作用，不列；分組標籤照主選單分頁的。
+		foreach ( $ys_cart_items as $sep ) {
+			if ( is_array( $sep ) && ! empty( $sep['separator'] ) && ! empty( $sep['subhead'] ) ) {
+				$skeleton[] = [
+					'kind'   => 'separator',
+					'order'  => (int) ( $sep['order'] ?? 0 ),
+					'title'  => (string) ( $sep['title'] ?? '' ),
+					'parent' => (string) ( $sep['parent_slug'] ?? '' ),
+				];
+			}
 		}
+		// v1.13.0：跟子選單同一個順序值的標題在它上面（側欄的規則，YSMenuRouter::insert_submenu_headings()）。
 		usort(
 			$skeleton,
 			static function ( $a, $b ) {
-				return $a['order'] <=> $b['order'];
+				return [ $a['order'], $a['kind'] === 'item' ] <=> [ $b['order'], $b['kind'] === 'item' ];
 			}
 		);
-		if ( ! empty( $deferred ) ) {
-			$skeleton = self::place_unordered_subs( $skeleton, $deferred );
-		}
-
-		// 2) 展開成 token 串：每個真實頂層後面接它的「父選單預設頁」。擁有者 owner 用來稍後插入複製／提升列。
-		$tokens = [];
-		foreach ( $skeleton as $entry ) {
-			if ( 'separator' === $entry['kind'] ) {
-				$tokens[] = [ 'type' => 'separator', 'owner' => '', 'entry' => $entry ];
-				continue;
-			}
-			$item    = $entry['item'];
-			$slug    = (string) ( $item['slug'] ?? '' );
-			$is_sub  = 'sub' === (string) ( $item['level'] ?? 'top' );
-			$owner   = $is_sub ? (string) ( $item['parent_slug'] ?? '' ) : $slug;
-			$tokens[] = [ 'type' => $is_sub ? 'sub' : 'top', 'owner' => $owner, 'entry' => $entry ];
-			if ( ! $is_sub ) {
-				$self_title = self::parent_self_row_title( $slug );
-				if ( null !== $self_title ) {
-					$tokens[] = [
-						'type'  => 'self',
-						'owner' => $slug,
-						'self'  => [
-							'parent'       => $slug,
-							'title'        => $self_title,
-							'parent_title' => (string) ( $item['title'] ?? $slug ),
-							'key'          => self::copyable_key( $slug, $slug ),
-						],
-					];
-				}
+		// v1.13.0：順序值只跟同一個上層底下的比，一組一組補（以前整份清單一起補，夾不進去時整串重編，不動直接存也會改掉存過的順序值）。
+		$groups = [];
+		foreach ( [ $skeleton, $deferred ] as $waiting => $entries ) {
+			foreach ( $entries as $entry ) {
+				$parent = (string) ( $entry['parent'] ?? ( 'sub' === ( $entry['item']['level'] ?? 'top' ) ? $entry['item']['parent_slug'] : '' ) );
+				$groups[ YSMenuRouter::slug_key( $parent ) ][ $waiting ][] = $entry;
 			}
 		}
+		$skeleton = [];
+		foreach ( $groups as $group ) {
+			$skeleton = array_merge( $skeleton, self::place_unordered_subs( $group[0] ?? [], $group[1] ?? [] ) );
+		}
 
-		// 3) 複製列與已移到主選單列的 descriptor（含錨點 after）。
+		// 2) 複製列與已移到主選單列的 descriptor（含錨點 after）。
 		$copied_keys = [];
 		$descriptors = [];
 		foreach ( YSPermissionController::sanitize_top_copies( (array) ( $saved_config['top_copies']['items'] ?? [] ) ) as $sc ) {
@@ -1150,7 +1187,15 @@ class YSPermissionAdmin {
 			];
 		}
 
-		// 4) 把 descriptor 插到錨點（after 的真實頂層；退回原父選單；再退回最後）。
+		// 3) v1.13.0：頂層與分組標籤照主選單分頁那一份，每個頂層底下接它自己的子選單。
+		$native = YSPermissionController::get_all_admin_menu_items( true );
+		[ $tokens, $descriptors ] = YSAllMenusTable::arrange(
+			self::wp_native_table( $native, self::saved_by_slug( $native_items, $native ), $native_items ),
+			$skeleton,
+			$descriptors
+		);
+
+		// 4) 這次不在側欄上的 descriptor 插到錨點（after 的真實頂層；退回原父選單；再退回最後）。
 		//    v1.5.1：after 與原父選單照原字串找不到時，以鍵找存檔時會被改掉的代稱（resolve_owner()）。
 		foreach ( $descriptors as $d ) {
 			$after  = null === $d['after'] ? '' : ( '' === $d['after'] ? '' : self::resolve_owner( $tokens, $d['after'] ) );
@@ -1165,44 +1210,54 @@ class YSPermissionAdmin {
 		// v1.7.0：有子選單的頂層（不能降為子選單顯示，display_parent 只給沒有其他子選單的頂層）。
 		$has_subs = [];
 		foreach ( $tokens as $token ) {
-			if ( 'sub' === $token['type'] ) {
+			if ( in_array( $token['type'], [ 'sub', 'shown' ], true ) ) {
 				$has_subs[ (string) $token['owner'] ] = true;
 			}
 		}
 
 		// 5) 輸出。
 		foreach ( $tokens as $token ) {
+			$entry     = $token['entry'] ?? [];
+			$item      = $entry['item'] ?? [];
+			$item_slug = (string) ( $item['slug'] ?? '' );
 			switch ( $token['type'] ) {
-				case 'separator':
-					self::render_separator_row( 'ys_cart', (string) $token['entry']['title'], (int) $token['entry']['order'], ! empty( $token['entry']['subhead'] ) );
+				case 'label':
+					self::render_separator_row( 'ys_cart', $entry['title'], $entry['order'] );
 					break;
-				case 'self':
-					$s = $token['self'];
-					self::render_self_row( $s['parent'], $s['title'], $s['parent_title'], $s['key'], isset( $copied_keys[ $s['key'] ] ) );
+				case 'subhead':
+					self::render_separator_row( 'ys_cart', $entry['title'], $entry['order'], '' !== $token['owner'] ? $token['owner'] : $entry['parent'] );
+					break;
+				case 'place':
+					YSAllMenusTable::render_place_row( $entry, $token['group'] );
 					break;
 				case 'copy':
 				case 'promoted':
 					self::render_top_copy_row( $token['desc'] );
 					break;
-				case 'sub':
-					$item      = $token['entry']['item'];
-					$item_slug = (string) ( $item['slug'] ?? '' );
-					$item_parent = (string) ( $item['parent_slug'] ?? '' );
-					$row_key   = self::copyable_key( $item_slug, $item_parent );
-					$extra     = [
-						'parent_title' => $top_titles[ $item_parent ] ?? $item_parent,
-						'copy_key'     => $row_key,
-						'copied'       => '' !== $row_key && isset( $copied_keys[ $row_key ] ),
-						// 移到主選單用的頂層代稱（原生網址；% 編碼的代稱不提供；v1.5.1：外部網址不提供）。
-						'promote_key'  => ( '' !== $row_key && false === strpos( $item_slug . $item_parent, '%' ) && ! YSMenuRouter::is_external_url( $item_slug ) )
-							? YSMenuRouter::promoted_menu_url( $item_slug, $item_parent )
-							: '',
-					];
-					self::render_item_row( 'ys_cart', $item, $token['entry']['saved'], (int) $token['entry']['order'], [], $extra );
+				case 'top':
+					self::render_item_row( 'ys_cart', $item, $entry['saved'], $token['order'], [], [ 'can_demote' => ! isset( $has_subs[ $item_slug ] ), 'top' => $item_slug, 'list_order' => $entry['order'] ] );
 					break;
-				default:
-					$top_slug = (string) ( $token['entry']['item']['slug'] ?? '' );
-					self::render_item_row( 'ys_cart', $token['entry']['item'], $token['entry']['saved'], (int) $token['entry']['order'], [], [ 'can_demote' => ! isset( $has_subs[ $top_slug ] ) ] );
+				case 'self':
+					$key = self::copyable_key( $token['page'], $token['owner'] );
+					self::render_self_row( $token['page'], $token['owner'], (string) self::parent_self_row_title( $token['page'] ), $top_titles[ $token['owner'] ] ?? $token['owner'], $key, isset( $copied_keys[ $key ] ), $token['first'] );
+					break;
+				default: // sub、shown。
+					$extra  = isset( $item['shown_under'] ) ? [ 'shown_under' => $item['shown_under'], 'list_order' => $entry['order'], 'can_demote' => true ] : [];
+					$extra += [ 'unordered' => ! empty( $entry['inserted'] ) ];
+					if ( 'sub' === $item['level'] ) {
+						$item_parent = (string) $item['parent_slug'];
+						$row_key     = self::copyable_key( $item_slug, $item_parent );
+						$extra      += [
+							'parent_title' => $top_titles[ $item_parent ] ?? $item_parent,
+							'copy_key'     => $row_key,
+							'copied'       => '' !== $row_key && isset( $copied_keys[ $row_key ] ),
+							// 移到主選單用的頂層代稱（原生網址；% 編碼的代稱不提供；v1.5.1：外部網址不提供）。
+							'promote_key'  => ( '' !== $row_key && false === strpos( $item_slug . $item_parent, '%' ) && ! YSMenuRouter::is_external_url( $item_slug ) )
+								? YSMenuRouter::promoted_menu_url( $item_slug, $item_parent )
+								: '',
+						];
+					}
+					self::render_item_row( 'ys_cart', $item, $entry['saved'], $entry['order'], [], $extra );
 			}
 		}
 	}
@@ -1214,6 +1269,7 @@ class YSPermissionAdmin {
 	 * 都存過順序時，就可能排進別組中間（例如選單搬家後，新上層底下照預設順序的子選單）。這裡給它們前後兩列之間
 	 * 的數字，存檔後位置不會跑掉：原本的列舉序號×10 夾得進去就用它（從沒排過序的站，畫面與數字都跟以前一樣），
 	 * 夾不進去就用前一列＋1；連這樣都不行時，整份清單依畫面順序改成 10、20、30…（相對順序不變，按「儲存設定」才寫入）。
+	 * v1.13.0：一次只給一個上層的列（子選單一定接在那一組最後，前一列＋1 都夾得進去）。
 	 *
 	 * @param array<int, array<string, mixed>> $skeleton 已依 order 排好的列。
 	 * @param array<int, array<string, mixed>> $deferred 還沒有順序值的子選單列（依列舉順序）。
@@ -1226,6 +1282,10 @@ class YSPermissionAdmin {
 			$at     = null;
 			foreach ( $out as $i => $e ) {
 				if ( 'item' !== $e['kind'] ) {
+					// v1.13.0：同一個上層的子選單標題也算：側欄把沒有順序值的子選單排在標題後面，存了之後也要在後面。
+					if ( isset( $e['parent'] ) && YSMenuRouter::slug_key( $e['parent'] ) === YSMenuRouter::slug_key( $parent ) ) {
+						$at = $i;
+					}
 					continue;
 				}
 				$it     = $e['item'];
@@ -1346,7 +1406,7 @@ class YSPermissionAdmin {
 	 */
 	private static function promoted_title( string $key, string $sub_slug, array $ci ): string {
 		foreach ( self::live_top_rows( $key ) as $m ) {
-			$t = trim( wp_strip_all_tags( (string) ( $m[0] ?? '' ) ) );
+			$t = YSMenuRouter::plain_title( $m[0] ?? '' );
 			if ( '' !== $t ) {
 				return $t;
 			}
@@ -1409,7 +1469,10 @@ class YSPermissionAdmin {
 	 * @param array<string, bool>  $promoted_urls （wp_native tab）promoted URL => true，用於標示「已提升」badge
 	 * @param array<string, mixed> $extra         v1.3.0：全部選單分頁子選單列的 parent_title / copy_key / copied；
 	 *                                            主選單分頁的 copy（YSMenuRouter::copy_entries() 的一筆，非複製項為 null）、
-	 *                                            v1.12.6 kept（位置是在全部選單分頁指定的列：存下的順序值；其他是 null）。
+	 *                                            v1.12.6 kept（位置是在全部選單分頁指定的列：存下的順序值；其他是 null）；
+	 *                                            v1.13.0 全部選單分頁的 top（頂層列在側欄上的代稱；順序欄是主選單分頁的順序值）、
+	 *                                            list_order（這一列在 ys_cart 的順序值）、shown_under（現在顯示在哪個上層底下）、
+	 *                                            unordered（這個子選單還沒排過順序）。
 	 */
 	private static function render_item_row( string $tab, array $item, array $saved, int $order, array $promoted_urls = [], array $extra = [] ): void {
 		$slug           = (string) ( $item['slug'] ?? '' );
@@ -1457,6 +1520,17 @@ class YSPermissionAdmin {
 			// v1.12.6：沒在這一頁動過就送回這個值，伺服器保留指定的位置（permission.js）。
 			$attrs .= ' data-kept-order="' . (int) $extra['kept'] . '"';
 		}
+		// v1.13.0：全部選單分頁的頂層列參與主選單的排序；自己在 ys_cart 的順序值另外帶著，沒動就原樣送回。
+		$shown_under = $extra['shown_under'] ?? null;
+		foreach ( [ 'top' => 'data-top', 'list_order' => 'data-list-order', 'shown_under' => 'data-shown-under' ] as $k => $name ) {
+			if ( isset( $extra[ $k ] ) ) {
+				$attrs .= ' ' . $name . '="' . esc_attr( (string) $extra[ $k ] ) . '"';
+			}
+		}
+		if ( ! empty( $extra['unordered'] ) ) {
+			// v1.13.0：還沒排過順序的子選單：這一組沒動過就不送順序值，側欄照其他外掛原本排的（以前存一次就全部固定下來）。
+			$attrs .= ' data-unordered="1"';
+		}
 		if ( null !== $custom ) {
 			// data-slug 是選單代稱（YSMenuRouter::custom_menu_key()），data-custom-url 是網址（存檔時分辨刪掉的與沒列出來的）。
 			$attrs .= ' data-custom="1" data-custom-url="' . esc_attr( (string) $custom['url'] ) . '"';
@@ -1489,11 +1563,16 @@ class YSPermissionAdmin {
 		$is_sub = ( 'sub' === $level );
 		?>
 		<tr data-slug="<?php echo esc_attr( $slug ); ?>" data-level="<?php echo esc_attr( $level ); ?>" data-self-uid="<?php echo (int) $self_only_uid; ?>"<?php echo $attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- already escaped above ?>>
+			<?php if ( null !== $shown_under ) : // v1.13.0：換到別的上層顯示的固定接在那一組最後，不能拖。 ?>
+				<td></td>
+				<td class="ysca-text-center"><span class="ysca-text-muted" title="顯示在別的選單底下時，固定排在最後">—</span></td>
+			<?php else : ?>
 			<td class="ys-ec-drag-handle" title="拖拉以排序">&#x205E;&#x205E;</td>
 			<td>
 				<input type="number" class="ys-ec-order-input" value="<?php echo esc_attr( (string) $order ); ?>"
 					min="0" max="9999">
 			</td>
+			<?php endif; ?>
 			<td>
 				<div class="menu-line">
 					<?php if ( $is_sub ) : ?>
@@ -1652,7 +1731,7 @@ class YSPermissionAdmin {
 		}
 		foreach ( $submenu[ $parent ] as $sub ) {
 			if ( is_array( $sub ) && (string) ( $sub[2] ?? '' ) === $parent ) {
-				$title = trim( wp_strip_all_tags( (string) ( $sub[0] ?? '' ) ) );
+				$title = YSMenuRouter::plain_title( $sub[0] ?? '' );
 				return '' !== $title ? $title : $parent;
 			}
 		}
@@ -1662,26 +1741,27 @@ class YSPermissionAdmin {
 	/**
 	 * v1.3.0：全部選單分頁的「父選單預設頁」列（例如「設定 → 一般」）。
 	 *
-	 * 它和父選單是同一個代稱：排序固定在第一個、隱藏與角色由父選單那一列決定，所以這一列只提供
+	 * 它和父選單是同一個代稱：這一組排過順序後固定在第一個、隱藏與角色由父選單那一列決定，所以這一列只提供
 	 * 「複製到主選單」。不送進儲存的 ys_cart.items。
+	 * v1.13.0：$slug 是這一頁、$parent_slug 是上層；只有 WordPress 換過代稱的頂層兩個不一樣（「使用者」的「個人資料」）。
 	 */
-	private static function render_self_row( string $parent_slug, string $title, string $parent_title, string $copy_key, bool $copied ): void {
+	private static function render_self_row( string $slug, string $parent_slug, string $title, string $parent_title, string $copy_key, bool $copied, bool $first ): void {
 		$copy_attrs = '' !== $copy_key
-			? ' data-copy-key="' . esc_attr( $copy_key ) . '" data-copy-slug="' . esc_attr( $parent_slug ) . '" data-copy-parent="' . esc_attr( $parent_slug ) . '"'
+			? ' data-copy-key="' . esc_attr( $copy_key ) . '" data-copy-slug="' . esc_attr( $slug ) . '" data-copy-parent="' . esc_attr( $parent_slug ) . '"'
 			: '';
 		?>
 		<tr class="ys-ec-self-row" data-level="self" data-self-row="1" data-parent="<?php echo esc_attr( $parent_slug ); ?>" data-parent-title="<?php echo esc_attr( $parent_title ); ?>"<?php echo $copy_attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- already escaped above ?>>
 			<td></td>
-			<td class="ysca-text-center"><span class="ysca-text-muted" title="父選單的預設頁固定排在第一個">—</span></td>
+			<td class="ysca-text-center"><span class="ysca-text-muted" title="父選單的預設頁不能排序">—</span></td>
 			<td>
 				<div class="menu-line">
 					<span class="menu-indent">&#8627;</span>
 					<strong><?php echo esc_html( $title ); ?></strong>
-					<code><?php echo esc_html( $parent_slug ); ?></code>
+					<code><?php echo esc_html( $slug ); ?></code>
 					<span class="level-badge level-sub">子頁</span>
 					<span class="level-badge level-self" title="<?php echo esc_attr( '點父選單「' . $parent_title . '」本身開啟的頁面' ); ?>">父選單預設頁</span>
 				</div>
-				<p class="ys-ec-self-note">固定排在第一個；隱藏、角色請設定在「<?php echo esc_html( $parent_title ); ?>」那一列。</p>
+				<p class="ys-ec-self-note"><?php echo $first ? '固定排在第一個' : '底下的子選單排過順序後，固定排在第一個'; ?>；隱藏、角色請設定在「<?php echo esc_html( $parent_title ); ?>」那一列。</p>
 			</td>
 			<td class="ysca-text-center"><span class="ysca-text-muted" aria-hidden="true">—</span></td>
 			<td class="ysca-text-center"><span class="ysca-text-muted" aria-hidden="true">—</span></td>
@@ -1734,6 +1814,17 @@ class YSPermissionAdmin {
 		$attrs .= ' data-self-uid="' . (int) $self_only_uid . '"';
 		$attrs .= ' data-parent="' . esc_attr( (string) ( $d['parent'] ?? '' ) ) . '"';
 		$attrs .= ' data-parent-title="' . esc_attr( (string) ( $d['parent_title'] ?? '' ) ) . '"';
+		if ( isset( $d['top'] ) ) {
+			// v1.13.0：在側欄上的：側欄上的代稱與主選單分頁的順序值，跟頂層列一起排。不在側欄上的不帶，不參與排序。
+			$attrs .= ' data-top="' . esc_attr( $d['top'] ) . '" data-top-order="' . (int) $d['order'] . '"';
+			if ( '' !== $d['group'] ) {
+				$attrs .= ' data-group="' . esc_attr( $d['group'] ) . '"'; // WordPress 換過代稱的頂層就是這一頁：底下的子選單跟著它。
+			}
+		}
+		if ( [] === $own ) {
+			// v1.13.0：主選單分頁還沒有它的列（1.3.1 以前複製的）：存檔時把現在的位置記下來，不然它的順序值是 0、存完跳到最前面。
+			$attrs .= ' data-ys-placed="0"';
+		}
 		if ( $is_copy ) {
 			$class  = 'ys-ec-copy-top-row';
 			$attrs .= ' data-copy="1" data-copy-slug="' . esc_attr( (string) $d['copy_slug'] ) . '" data-copy-parent="' . esc_attr( (string) $d['copy_parent'] ) . '"';
@@ -1814,13 +1905,14 @@ class YSPermissionAdmin {
 	/**
 	 * 渲染 separator row（v2.39.0：與 main row colspan 對齊）
 	 */
-	private static function render_separator_row( string $tab, string $title, int $order, bool $subhead = false ): void {
+	private static function render_separator_row( string $tab, string $title, int $order, ?string $subhead_of = null ): void {
+		$subhead = null !== $subhead_of; // v1.7.0：子選單標題。v1.13.0：帶著它在哪個上層底下（data-parent），拖頂層時才跟著走。
 		// 主 row column 數：兩 tab 皆 7（wp_native: drag/order/menu/role/color/hide/del；
 		// ys_cart: drag/order/menu/role/升頂層/hide/del）
 		// separator 的 colspan = main 中間欄（menu+role+color|promote+hide）= 4
 		$colspan = 4;
 		?>
-		<tr data-separator="1" class="ys-ec-separator-row ysca-separator-row<?php echo $subhead ? ' ys-ec-subhead-row' : ''; ?>"<?php echo $subhead ? ' data-subhead="1"' : ''; ?>>
+		<tr data-separator="1" class="ys-ec-separator-row ysca-separator-row<?php echo $subhead ? ' ys-ec-subhead-row' : ''; ?>"<?php echo $subhead ? ' data-subhead="1" data-parent="' . esc_attr( $subhead_of ) . '"' : ''; ?>>
 			<td class="ys-ec-drag-handle" title="拖拉以排序">&#x205E;&#x205E;</td>
 			<td>
 				<input type="number" class="ys-ec-order-input" value="<?php echo esc_attr( (string) $order ); ?>"
@@ -2146,7 +2238,7 @@ class YSPermissionAdmin {
 				continue;
 			}
 			$slug    = isset( $item[2] ) ? (string) $item[2] : '';
-			$title   = isset( $item[0] ) ? wp_strip_all_tags( (string) $item[0] ) : '';
+			$title   = YSMenuRouter::plain_title( $item[0] ?? '' );
 			$classes = isset( $item[4] ) ? (string) $item[4] : '';
 			if ( '' === $slug ) {
 				continue;
@@ -2178,7 +2270,7 @@ class YSPermissionAdmin {
 				continue;
 			}
 			$slug  = isset( $item[2] ) ? (string) $item[2] : '';
-			$title = isset( $item[0] ) ? wp_strip_all_tags( (string) $item[0] ) : '';
+			$title = YSMenuRouter::plain_title( $item[0] ?? '' );
 			if ( '' === $slug || 0 !== strpos( $slug, 'ys-' ) ) {
 				continue;
 			}
