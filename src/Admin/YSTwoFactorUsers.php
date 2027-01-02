@@ -24,6 +24,7 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactorMail;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorMethods;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPolicy;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorUser;
 
 defined( 'ABSPATH' ) || exit;
@@ -41,15 +42,16 @@ final class YSTwoFactorUsers {
 	/** 對別人的動作。 */
 	private const ACTIONS = [ 'extend', 'unextend', 'unlock', 'reset', 'logout', 'remind' ];
 
-	/** @var null|array<string,array{name:string,staff:bool,admin:bool}> */
+	/** @var null|array<string,array{name:string,staff:bool,admin:bool,unsure:bool}> */
 	private static ?array $roles = null;
 
 	/* ─────────────────────────── 角色 ─────────────────────────── */
 
 	/**
 	 * 站上的角色，能管理整個網站的在前、其他後台角色次之、一般會員最後。是不是後台角色用 YSStaff 判斷（看權限，不看名稱）。
+	 * 問不出來（別的外掛出錯）時照後台角色算：規則比較嚴。
 	 *
-	 * @return array<string,array{name:string,staff:bool,admin:bool}>
+	 * @return array<string,array{name:string,staff:bool,admin:bool,unsure:bool}> unsure：是不是後台角色問不出來。
 	 */
 	public static function roles(): array {
 		if ( null !== self::$roles ) {
@@ -61,10 +63,12 @@ final class YSTwoFactorUsers {
 			$sample->ID   = PHP_INT_MAX; // 只拿來問「這個角色算不算後台人員」，不是真的帳號
 			$sample->caps = [ (string) $slug => true ];
 			$sample->get_role_caps();
+			$staff                 = YSTwoFactorTrouble::attempt( static fn(): bool => YSStaff::is( $sample ) );
 			$out[ (string) $slug ] = [
-				'name'  => translate_user_role( (string) ( $role['name'] ?? $slug ) ),
-				'staff' => YSStaff::is( $sample ),
-				'admin' => YSStaff::is_admin( $sample ),
+				'name'   => translate_user_role( (string) ( $role['name'] ?? $slug ) ),
+				'staff'  => $staff ?? true,
+				'admin'  => YSStaff::is_admin( $sample ),
+				'unsure' => null === $staff,
 			];
 		}
 		$rank = static fn( array $role ): int => $role['admin'] ? 0 : ( $role['staff'] ? 1 : 2 );
@@ -179,12 +183,15 @@ final class YSTwoFactorUsers {
 	 *
 	 * @return array{user:\WP_User,roles:string[],state:string,rule:string,weak:bool,days_left:int,deadline:int,minutes:int,
 	 *     methods:string[],extension:int,last_pass:int,app_passwords:int,self:bool,can:bool}
-	 *   state：YSTwoFactorPolicy 的狀態，第二步輸錯太多次被暫停時是 locked。minutes：還要停幾分鐘。
+	 *   state：YSTwoFactorPolicy 的狀態，第二步輸錯太多次被暫停時是 locked，問不出來（別的外掛出錯）時是 unknown。minutes：還要停幾分鐘。
 	 *   extension：另外給他的期限（已經過去的不算）。can：目前操作的人可不可以動他。
 	 */
 	public static function row( \WP_User $user, int $now ): array {
 		$id        = (int) $user->ID;
-		$status    = YSTwoFactorPolicy::status( $user );
+		$status    = YSTwoFactorTrouble::attempt(
+			static fn(): array => YSTwoFactorPolicy::status( $user ),
+			[ 'state' => 'unknown', 'rule' => '', 'methods' => [], 'weak' => false, 'deadline' => 0, 'days_left' => 0 ]
+		);
 		$locked    = get_user_meta( $id, YSTwoFactorUser::META_LOCK, true ); // 只是顯示，用整批載入的就好；YSTwoFactorLock 每次都重讀
 		$lock      = YSTwoFactorPolicy::NONE === $status['state'] || ! is_array( $locked ) ? 0 : max( 0, (int) ( $locked['until'] ?? 0 ) - $now );
 		$extension = YSTwoFactorUser::extension( $id );

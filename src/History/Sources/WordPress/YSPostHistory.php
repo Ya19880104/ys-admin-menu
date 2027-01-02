@@ -15,8 +15,8 @@
 namespace YangSheep\AdminMenu\History\Sources\WordPress;
 
 use YangSheep\AdminMenu\History\YSHistory;
+use YangSheep\AdminMenu\History\YSHistoryContext;
 use YangSheep\AdminMenu\History\YSHistoryDiff;
-use YangSheep\AdminMenu\Security\YSStaff;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -553,7 +553,7 @@ final class YSPostHistory {
 	/** 後台帳號寫帳號名稱；顧客只寫編號，很多站的會員帳號就是 Email 或電話。 */
 	private static function author_name( int $id ): string {
 		$user = $id > 0 ? get_userdata( $id ) : false;
-		return $user instanceof \WP_User && YSStaff::is( $user ) ? (string) $user->user_login : ( $id > 0 ? '#' . $id : '' );
+		return $user instanceof \WP_User && YSHistoryContext::is_staff( $user ) ? (string) $user->user_login : ( $id > 0 ? '#' . $id : '' );
 	}
 
 	private static function title( \WP_Post $post ): string {

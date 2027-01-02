@@ -23,6 +23,7 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPolicy;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorRequest;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSchema;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -36,6 +37,9 @@ final class YSPasskeyLogin {
 
 	/** 挑戰有效多久（秒）。 */
 	private const TTL = 300;
+
+	/** 這個請求裡，不用密碼、直接用通行密鑰登入的人。 @var array<int,bool> */
+	private static array $signed_in = [];
 
 	public static function enabled(): bool {
 		$settings = YSTwoFactorSettings::get();
@@ -129,7 +133,8 @@ final class YSPasskeyLogin {
 			}
 		}
 		$result = self::login( wp_unslash( $passkey ) );
-		return is_wp_error( $result ) ? new \WP_Error( 'ys_2fa_passkey', $result->get_error_message() ) : $result;
+		// 檢查出錯的代碼留著：那不是猜錯，登入次數限制不可以算進去。
+		return is_wp_error( $result ) && YSTwoFactorGate::UNAVAILABLE !== $result->get_error_code() ? new \WP_Error( 'ys_2fa_passkey', $result->get_error_message() ) : $result;
 	}
 
 	/** @return \WP_User|\WP_Error */
@@ -141,6 +146,36 @@ final class YSPasskeyLogin {
 		if ( $expires <= time() ) {
 			return new \WP_Error( 'ys_2fa_expired', __( '等太久了，請再按一次「用通行密鑰登入」。', 'ys-admin-menu' ) );
 		}
+		// 只接自己的檢查；下面別的外掛的檢查點不接，照 WordPress 原本的樣子。
+		$user = YSTwoFactorTrouble::attempt( static fn() => self::owner( $challenge, $passkey, $expires ) );
+		if ( null === $user ) {
+			return new \WP_Error( YSTwoFactorGate::UNAVAILABLE, YSTwoFactorTrouble::message() );
+		}
+		if ( is_wp_error( $user ) ) {
+			return $user;
+		}
+		/** 核心帳密登入的同一個檢查點：停用帳號、還沒審核通過的外掛都掛在這裡。 */
+		$user = apply_filters( 'wp_authenticate_user', $user, '' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- 核心的 hook
+		if ( ! $user instanceof \WP_User ) {
+			return is_wp_error( $user ) ? $user : new \WP_Error( 'ys_2fa_unavailable', __( '這個帳號現在不能登入。', 'ys-admin-menu' ) );
+		}
+		YSTwoFactorGate::grant( (int) $user->ID, 'passkey' );
+		self::$signed_in[ (int) $user->ID ] = true;
+		return $user;
+	}
+
+	/** 這個人這次是不是直接用通行密鑰登入（不是拿它當第二步）。 */
+	public static function was_used_by( int $user_id ): bool {
+		return isset( self::$signed_in[ $user_id ] );
+	}
+
+	/**
+	 * 這一次的結果是誰的，他能不能用通行密鑰登入。
+	 *
+	 * @return \WP_User|\WP_Error
+	 * @throws \Throwable 問不出來：別的外掛出錯、使用者資料或自己的資料表讀寫失敗。
+	 */
+	private static function owner( string $challenge, string $passkey, int $expires ) {
 		// 重新整理登入頁會把同一次結果再送一次：先看有沒有用過，才不會被當成裝置的次數不對而記成警告。
 		if ( self::was_used( $challenge ) ) {
 			return self::used();
@@ -149,19 +184,14 @@ final class YSPasskeyLogin {
 		if ( is_wp_error( $user_id ) ) {
 			return $user_id;
 		}
+		// 先記下用過，再問他的狀態：問到一半出錯時，重新整理也一樣不會被當成次數不對。
+		if ( ! self::use_once( $challenge, $user_id, $expires ) ) {
+			return self::used();
+		}
 		$user = get_userdata( $user_id );
 		if ( ! $user instanceof \WP_User || ! in_array( 'passkey', YSTwoFactorPolicy::status( $user )['methods'], true ) ) {
 			return new \WP_Error( 'ys_2fa_unavailable', __( '這個帳號現在不能用通行密鑰登入，請改用帳號密碼。', 'ys-admin-menu' ) );
 		}
-		if ( ! self::use_once( $challenge, $user_id, $expires ) ) {
-			return self::used();
-		}
-		/** 核心帳密登入的同一個檢查點：停用帳號、還沒審核通過的外掛都掛在這裡。 */
-		$user = apply_filters( 'wp_authenticate_user', $user, '' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- 核心的 hook
-		if ( ! $user instanceof \WP_User ) {
-			return is_wp_error( $user ) ? $user : new \WP_Error( 'ys_2fa_unavailable', __( '這個帳號現在不能登入。', 'ys-admin-menu' ) );
-		}
-		YSTwoFactorGate::grant( (int) $user->ID, 'passkey' );
 		return $user;
 	}
 
@@ -179,20 +209,32 @@ final class YSPasskeyLogin {
 	/**
 	 * 記下用過的挑戰，同時兩個請求只有一個記得進去。過期後由每天的清理刪掉。
 	 * 秘密的雜湊放一個不可能對得上的值：這一列只是記號，不可以被當成進行中的第二步。
+	 *
+	 * @throws \RuntimeException 寫不進去：沒有記下用過的，不可以放行。
 	 */
 	private static function use_once( string $challenge, int $user_id, int $expires ): bool {
 		global $wpdb;
 		$quiet = $wpdb->suppress_errors( true );
 		$added = $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO ' . YSTwoFactorSchema::tables()['challenges'] . ' (selector, secret_hash, user_id, purpose, transport, created_at, expires_at) VALUES (%s, %s, %d, %s, %s, %d, %d)', self::used_name( $challenge ), str_repeat( '0', 64 ), $user_id, 'pk_used', 'passkey', time(), $expires ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名是固定的
 		$wpdb->suppress_errors( $quiet );
+		if ( false === $added ) {
+			throw new \RuntimeException( '用過的挑戰寫不進去' );
+		}
 		return 1 === $added;
 	}
 
+	/** @throws \RuntimeException 讀不到：不知道有沒有用過，不可以當成沒用過。 */
 	private static function was_used( string $challenge ): bool {
 		global $wpdb;
+		if ( ! YSTwoFactorSchema::is_ready() ) {
+			return false; // 資料表還沒建好，不是暫時讀不到。這時候一支通行密鑰都找不到，會請他改用帳號密碼。
+		}
 		$quiet = $wpdb->suppress_errors( true );
 		$found = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM ' . YSTwoFactorSchema::tables()['challenges'] . ' WHERE selector = %s', self::used_name( $challenge ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 表名是固定的
 		$wpdb->suppress_errors( $quiet );
+		if ( '' !== (string) $wpdb->last_error ) {
+			throw new \RuntimeException( '用過的挑戰讀不到' );
+		}
 		return null !== $found;
 	}
 

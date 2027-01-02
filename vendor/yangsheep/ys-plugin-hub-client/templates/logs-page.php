@@ -73,7 +73,10 @@ $ys_plugins = \YangSheep\PluginHubClient\YSPluginHubClient::detect_ys_plugins();
 			</div>
 			<div class="ys-hero-subtitle"><?php
 				// 共用署名行：譯文已跳脫且不當格式字串，連結由程式自建。
-				echo \YangSheep\PluginHubClient\YSPluginHubClient::developer_credit_html( 'hero' );
+				// 更新外掛後的一兩秒主類別可能還是舊檔，沒有這支方法，這時只印文字。
+				echo method_exists( \YangSheep\PluginHubClient\YSPluginHubClient::class, 'developer_credit_html' )
+					? \YangSheep\PluginHubClient\YSPluginHubClient::developer_credit_html( 'hero' )
+					: esc_html( '由 YANGSHEEP CLOUD 開發與維護' );
 			?></div>
 		</div>
 	</div>
@@ -223,7 +226,10 @@ $ys_plugins = \YangSheep\PluginHubClient\YSPluginHubClient::detect_ys_plugins();
 					<?php foreach ( $logs as $log ) : ?>
 					<tr>
 						<td style="font-size:12px;color:#7b8a96;white-space:nowrap;">
-							<?php echo esc_html( wp_date( 'Y-m-d H:i:s', strtotime( $log->created_at ) ) ); ?>
+							<?php
+							// 資料表存的已經是網站時區的當地時間（current_time( 'mysql' )），照當地時間印，不再換算時差。
+							echo esc_html( mysql2date( 'Y-m-d H:i:s', $log->created_at ) );
+							?>
 						</td>
 						<td>
 							<?php

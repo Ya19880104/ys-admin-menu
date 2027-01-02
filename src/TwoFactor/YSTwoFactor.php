@@ -158,6 +158,8 @@ final class YSTwoFactor {
 	 * @param array<string,mixed> $more  要蓋掉或補上的欄位，見 YSHistory::record()。
 	 */
 	public static function log( string $event, \WP_User $user, array $more = [] ): void {
+		// 分不出是不是後台帳號（別的外掛出錯）時當成會員，只寫編號：事情已經做完了，不可以因為寫不出名字就壞掉。
+		$staff = YSTwoFactorTrouble::attempt( static fn(): bool => \YangSheep\AdminMenu\Security\YSStaff::is( $user ), false );
 		YSHistory::record(
 			array_merge(
 				[
@@ -165,7 +167,8 @@ final class YSTwoFactor {
 					'event'        => $event,
 					'object_type'  => 'user',
 					'object_id'    => (int) $user->ID,
-					'object_label' => \YangSheep\AdminMenu\Security\YSStaff::is( $user ) ? (string) $user->user_login : sprintf( /* translators: %d: user ID */ __( '會員 #%d', 'ys-admin-menu' ), (int) $user->ID ),
+					// 一鍵登入外掛在 plugins_loaded 就登入，那時還不能翻譯。
+					'object_label' => $staff ? (string) $user->user_login : sprintf( /* translators: %d: user ID */ did_action( 'after_setup_theme' ) ? __( '會員 #%d', 'ys-admin-menu' ) : '會員 #%d', (int) $user->ID ),
 					'people'       => 'staff',
 				],
 				$more

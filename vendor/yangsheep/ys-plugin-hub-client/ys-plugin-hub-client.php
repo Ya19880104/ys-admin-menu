@@ -3,7 +3,7 @@
  * Plugin Name: YS Plugin Hub Client
  * Plugin URI:  https://yangsheep.com.tw
  * Description: YANGSHEEP DESIGN 外掛市集客戶端 — 連接 Hub 取得更新和市集資訊。
- * Version:     2.0.11
+ * Version:     2.0.14
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -34,6 +34,25 @@ if (
 if ( class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxMenuNormalizer', false ) ) {
     \YangSheep\PluginHubClient\Admin\YSToolboxMenuNormalizer::register();
 }
+
+/*
+ * 「聯絡我們」是直接寫進子選單的，不像 add_submenu_page() 會先看權限。先載入的是 2.0.13 以前的副本時，它不看權限就寫，
+ * 編輯、投稿者的左側會多一組點下去就離開後台的「YS 工具箱」。目前的人沒有那一筆要的能力時把它拿掉，其餘交給 WordPress：
+ * 別的外掛開給他看的子頁還在就留著，一筆都不剩就整組收掉。同一個 priority 照註冊順序跑，先載入的舊副本已經寫完。
+ */
+add_action( 'admin_menu', static function (): void {
+    global $submenu;
+
+    if ( ! isset( $submenu['ys-toolbox'] ) || ! is_array( $submenu['ys-toolbox'] ) ) {
+        return;
+    }
+
+    foreach ( $submenu['ys-toolbox'] as $key => $item ) {
+        if ( 'https://yangsheep.com.tw/contact-us/' === ( $item[2] ?? '' ) && ! current_user_can( $item[1] ?? 'manage_options' ) ) {
+            unset( $submenu['ys-toolbox'][ $key ] );
+        }
+    }
+}, PHP_INT_MAX );
 
 /*
  * 頂層選單叫「YS 工具箱」。舊副本先載入時，PHP 留的是它的 normalizer（寫死舊名稱），
@@ -73,6 +92,44 @@ if ( class_exists( '\YangSheep\PluginHubClient\Admin\YSToolboxLabelPass', false 
     }
 }
 
+/*
+ * 同站只有先載入的那一份生效。先載入的是舊副本時，它的 admin_footer_text() 參數寫死 string：別的外掛改頁尾
+ * 卻沒有回傳（null），後台頁就停在頁尾並回應 500。頁尾印出來之前，把它換成先看內容再轉交的函式；
+ * 舊副本的檔案不動，參數沒有寫死的副本（包括本版）也不動。
+ *
+ * 在原位置換函式，不是拿掉再加：再加會排到同一個優先序的最後，店家在 YS MENU 或佈景主題自訂的頁尾後面就會多出署名。
+ */
+add_action( 'in_admin_footer', static function (): void {
+    global $wp_filter;
+
+    $client = '\YangSheep\PluginHubClient\YSPluginHubClient';
+    if ( ! did_action( 'ys_hub_client_loaded' ) || ! class_exists( $client, false ) || ! method_exists( $client, 'admin_footer_text' ) ) {
+        return;
+    }
+
+    $parameters = ( new ReflectionMethod( $client, 'admin_footer_text' ) )->getParameters();
+    $footer     = array( $client::instance(), 'admin_footer_text' );
+    $priority   = has_filter( 'admin_footer_text', $footer );
+    if ( ! isset( $parameters[0] ) || ! $parameters[0]->hasType() || false === $priority ) {
+        return;
+    }
+
+    foreach ( $wp_filter['admin_footer_text']->callbacks[ $priority ] as $id => $callback ) {
+        // 已經換過的（同站有兩份本版）不會再等於舊副本的函式。
+        if ( $footer !== $callback['function'] ) {
+            continue;
+        }
+        $wp_filter['admin_footer_text']->callbacks[ $priority ][ $id ]['function'] = static function ( $text ) use ( $footer ) {
+            if ( is_string( $text ) && '' !== $text ) {
+                return call_user_func( $footer, $text );
+            }
+
+            // 舊副本一律在前面接「 | 」，沒有前文時拿掉，只留署名。
+            return ltrim( call_user_func( $footer, '' ), ' |' );
+        };
+    }
+}, PHP_INT_MAX );
+
 /* ──────────────────────────────────────────────
  * 防止重複載入（必須在常數定義之前！）
  * 當多個 YS 外掛的 vendor/ 都包含此檔案時，只載入第一個。
@@ -84,7 +141,7 @@ if ( defined( 'YS_HUB_CLIENT_VERSION' ) || did_action( 'ys_hub_client_loaded' ) 
 /* ──────────────────────────────────────────────
  * 常數定義（放在防重複之後，確保只定義一次）
  * ────────────────────────────────────────────── */
-define( 'YS_HUB_CLIENT_VERSION', '2.0.11' );
+define( 'YS_HUB_CLIENT_VERSION', '2.0.14' );
 define( 'YS_HUB_CLIENT_FILE', __FILE__ );
 define( 'YS_HUB_CLIENT_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_HUB_CLIENT_URL', plugin_dir_url( __FILE__ ) );
@@ -97,12 +154,16 @@ if ( ! function_exists( 'ys_hub_client_allowed_hosts' ) ) {
     function ys_hub_client_allowed_hosts(): array {
         $hosts = array( 'yangsheep.com.tw', '*.yangsheep.com.tw' );
         if ( function_exists( 'apply_filters' ) ) {
-            $hosts = (array) apply_filters( 'ys_hub_client_allowed_hosts', $hosts );
+            $filtered = apply_filters( 'ys_hub_client_allowed_hosts', $hosts );
+            // 別的外掛沒有回傳、或回傳看不懂的東西時照預設清單；當成空清單的話，市集與更新的下載會全部被擋下來。
+            if ( is_array( $filtered ) || ( is_string( $filtered ) && '' !== trim( $filtered ) ) ) {
+                $hosts = (array) $filtered;
+            }
         }
 
         return array_values( array_filter( array_map(
             static function ( $host ): string {
-                return strtolower( trim( (string) $host ) );
+                return is_string( $host ) ? strtolower( trim( $host ) ) : '';
             },
             $hosts
         ) ) );

@@ -815,14 +815,22 @@ final class YSLoginGuardStore {
 			return 0;
 		}
 		$result = $wpdb->query( $wpdb->prepare( 'UPDATE ' . YSLoginGuardSchema::counter_table() . ' SET locked_until = 0, fail_count = 0, window_start = 0, lockout_count = 0, lockout_period_start = 0 WHERE ip_key = %s', $key ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名是系統產生的
-		return false === $result ? 0 : (int) $result;
+		$rows   = false === $result ? 0 : (int) $result;
+		if ( $rows > 0 ) {
+			do_action( 'ys_admin_menu_login_guard_unlocked', $key, $rows ); // v1.14.0：管理員解除了鎖定，給操作歷史。
+		}
+		return $rows;
 	}
 
 	/** 全部解鎖（後台、WP-CLI）。保留列不動。 */
 	public static function unlock_all( int $now ): int {
 		global $wpdb;
 		$result = $wpdb->query( $wpdb->prepare( 'UPDATE ' . YSLoginGuardSchema::counter_table() . ' SET locked_until = 0, fail_count = 0, window_start = 0, lockout_count = 0, lockout_period_start = 0 WHERE locked_until > %d AND ip_key NOT LIKE %s', $now, $wpdb->esc_like( '~' ) . '%' ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名是系統產生的
-		return false === $result ? 0 : (int) $result;
+		$rows   = false === $result ? 0 : (int) $result;
+		if ( $rows > 0 ) {
+			do_action( 'ys_admin_menu_login_guard_unlocked', '', $rows ); // v1.14.0：空字串＝全部，見 unlock()。
+		}
+		return $rows;
 	}
 
 	/**

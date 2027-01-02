@@ -11,6 +11,7 @@ namespace YangSheep\PluginHubClient\Marketplace;
 
 use YangSheep\PluginHubClient\Database\YSHubClientLogRepo;
 use YangSheep\PluginHubClient\Http\YSHubApiClient;
+use YangSheep\PluginHubClient\YSPluginHubClient;
 
 if ( ! defined( 'ABSPATH' ) ) {
     exit;
@@ -98,10 +99,11 @@ final class YSMarketplaceInstaller {
         if ( empty( $plugin_file ) ) {
             return new \WP_Error(
                 'ys_hub_plugin_not_found',
-                sprintf(
+                self::message(
                     /* translators: %s: 外掛 slug */
                     __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
-                    $slug
+                    '找不到外掛 %s',
+                    array( $slug )
                 )
             );
         }
@@ -146,13 +148,23 @@ final class YSMarketplaceInstaller {
         if ( isset( $offer->requires ) && ! is_wp_version_compatible( $offer->requires ) ) {
             return self::compatibility_error( new \WP_Error(
                 'incompatible_wp_required_version',
-                sprintf( __( '此外掛版本需要 WordPress %s 或更新版本，更新未執行。', 'ys-plugin-hub-client' ), $offer->requires )
+                self::message(
+                    /* translators: %s: 需要的 WordPress 版本 */
+                    __( '此外掛版本需要 WordPress %s 或更新版本，更新未執行。', 'ys-plugin-hub-client' ),
+                    '此外掛版本需要 WordPress %s 或更新版本，更新未執行。',
+                    array( $offer->requires )
+                )
             ), (array) $offer );
         }
         if ( isset( $offer->requires_php ) && ! is_php_version_compatible( $offer->requires_php ) ) {
             return self::compatibility_error( new \WP_Error(
                 'incompatible_php_required_version',
-                sprintf( __( '此外掛版本需要 PHP %s 或更新版本，更新未執行。', 'ys-plugin-hub-client' ), $offer->requires_php )
+                self::message(
+                    /* translators: %s: 需要的 PHP 版本 */
+                    __( '此外掛版本需要 PHP %s 或更新版本，更新未執行。', 'ys-plugin-hub-client' ),
+                    '此外掛版本需要 PHP %s 或更新版本，更新未執行。',
+                    array( $offer->requires_php )
+                )
             ), (array) $offer );
         }
 
@@ -295,15 +307,38 @@ final class YSMarketplaceInstaller {
         $label = 'php' === $kind ? 'PHP' : 'WordPress';
         return new \WP_Error(
             $error->get_error_code(),
-            sprintf(
+            self::message(
                 /* translators: 1: PHP or WordPress, 2: Required version, 3: Current version. */
                 __( '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。', 'ys-plugin-hub-client' ),
-                $label,
-                $minimum,
-                $current
+                '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。',
+                array( $label, $minimum, $current )
             ),
             array( 'platform' => $kind, 'current_version' => $current, 'required_version' => $minimum )
         );
+    }
+
+    /**
+     * 組一句帶佔位符的訊息
+     *
+     * 更新外掛後的一兩秒，主類別可能還是更新前的舊檔，沒有 format_message()，這時用原文填值。
+     * 其他檔案也可能是舊的，所以這支留在本類別，不放到共用的地方。
+     *
+     * @param mixed              $translated 譯文；會經過別的外掛的篩選器，不是文字時用原文。
+     * @param string             $original   原文；佔位符只用 %s，或 %1$s 這種位置寫法。
+     * @param array<int, string> $values     依序填入的內容，不會再被解析。
+     * @return string
+     */
+    private static function message( $translated, string $original, array $values ): string {
+        if ( is_string( $translated ) && method_exists( YSPluginHubClient::class, 'format_message' ) ) {
+            return YSPluginHubClient::format_message( $translated, $original, $values );
+        }
+
+        $pairs = array( '%s' => $values[0] );
+        foreach ( $values as $index => $value ) {
+            $pairs[ '%' . ( $index + 1 ) . '$s' ] = $value;
+        }
+
+        return strtr( $original, $pairs );
     }
 
     /**

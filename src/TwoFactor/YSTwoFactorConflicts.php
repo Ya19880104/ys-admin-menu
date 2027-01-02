@@ -37,11 +37,11 @@ final class YSTwoFactorConflicts {
 			}
 		}
 		/**
-		 * 正在作用的其他兩步驟外掛。站上用了這裡認不出來的外掛時可以加進來；加了就不能打開這裡的兩步驟。
+		 * 正在作用的其他兩步驟外掛。站上用了這裡認不出來的外掛時可以加進來；加了就不能打開這裡的兩步驟。掛上來的程式出錯時照這裡找到的。
 		 *
 		 * @param string[] $found
 		 */
-		$found = apply_filters( 'ys_admin_menu_2fa_conflicts', $found );
+		$found = YSTwoFactorTrouble::attempt( static fn() => apply_filters( 'ys_admin_menu_2fa_conflicts', $found ), $found );
 		return array_values( array_filter( is_array( $found ) ? $found : [], 'is_string' ) );
 	}
 

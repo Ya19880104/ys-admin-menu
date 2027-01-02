@@ -14,6 +14,7 @@ use YangSheep\AdminMenu\Security\YSSecretBox;
 use YangSheep\AdminMenu\Security\YSStaff;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorMethod;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorUser;
 
 defined( 'ABSPATH' ) || exit;
@@ -207,9 +208,9 @@ final class YSTotp implements YSTwoFactorMethod {
 		return 'totp:' . $user_id;
 	}
 
-	/** App 裡顯示的帳號。會員的登入名稱多半是自動產生的，放 Email 才認得出來。 */
+	/** App 裡顯示的帳號。會員的登入名稱多半是自動產生的，放 Email 才認得出來；分不出是不是會員就放登入名稱。 */
 	private static function account( \WP_User $user ): string {
-		$name = YSStaff::is( $user ) || '' === (string) $user->user_email ? (string) $user->user_login : (string) $user->user_email;
+		$name = '' === (string) $user->user_email || YSTwoFactorTrouble::attempt( static fn(): bool => YSStaff::is( $user ), true ) ? (string) $user->user_login : (string) $user->user_email;
 		return trim( str_replace( ':', ' ', $name ) );
 	}
 

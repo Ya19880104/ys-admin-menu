@@ -29,8 +29,22 @@ final class YSReadable {
 		return $post instanceof \WP_Post && '' !== $post->post_title && ! YSCustomerPost::is( $post ) ? (string) $post->post_title : '#' . $id;
 	}
 
+	/** 還不能翻譯的時候用的角色名稱（有外掛在 plugins_loaded 就新增、改使用者）。 */
+	private const ROLES = [
+		'administrator' => '網站管理員',
+		'editor'        => '編輯',
+		'author'        => '作者',
+		'contributor'   => '投稿者',
+		'subscriber'    => '訂閱者',
+		'customer'      => '顧客',
+		'shop_manager'  => '商店經理',
+	];
+
 	/** 角色名稱。前台與命令列沒有載入後台的翻譯，常用的自己寫。 */
 	public static function role( string $role ): string {
+		if ( ! did_action( 'after_setup_theme' ) ) {
+			return self::ROLES[ $role ] ?? (string) ( wp_roles()->role_names[ $role ] ?? $role );
+		}
 		$known = [
 			'administrator' => __( '網站管理員', 'ys-admin-menu' ),
 			'editor'        => __( '編輯', 'ys-admin-menu' ),
@@ -49,7 +63,10 @@ final class YSReadable {
 
 	/** @param string[] $roles */
 	public static function roles( array $roles ): string {
-		return [] === $roles ? __( '沒有角色', 'ys-admin-menu' ) : implode( '、', array_map( [ self::class, 'role' ], $roles ) );
+		if ( [] === $roles ) {
+			return did_action( 'after_setup_theme' ) ? __( '沒有角色', 'ys-admin-menu' ) : '沒有角色';
+		}
+		return implode( '、', array_map( [ self::class, 'role' ], $roles ) );
 	}
 
 	/** 外掛名稱與版本，從主檔開頭讀。 @return array{name:string,version:string} */

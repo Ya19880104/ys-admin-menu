@@ -19,6 +19,7 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactorAssets;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPanel;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPolicy;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -49,7 +50,7 @@ final class YSWooTwoFactor {
 		add_filter( 'ys_admin_menu_2fa_start_args', [ self::class, 'start_args' ], 10, 2 );
 		add_filter( 'ys_admin_menu_2fa_interrupt', [ self::class, 'interrupt' ], 10, 2 );
 		add_filter( 'ys_admin_menu_2fa_redirect', [ self::class, 'redirect' ], 10, 3 );
-		add_filter( 'ys_admin_menu_2fa_restart_url', [ self::class, 'restart_url' ], 20, 2 );
+		add_filter( 'ys_admin_menu_2fa_restart_url', [ self::class, 'restart_url' ], 20, 3 );
 		add_action( 'password_reset', [ self::class, 'on_password_reset' ] );
 		add_action( 'wp_enqueue_scripts', [ self::class, 'enqueue' ] );
 
@@ -136,15 +137,28 @@ final class YSWooTwoFactor {
 	}
 
 	/**
-	 * 挑戰已經不在（放太久、換了瀏覽器）時，「重新登入」要去哪裡。YS CART 有自己的登入頁；兩個都有時，
-	 * 開放 WooCommerce 會員設定的站才用「我的帳號」。
+	 * 挑戰已經不在（放太久、錯太多次、換了瀏覽器）時，「重新登入」要去哪裡。從結帳頁登入的回結帳頁，網址帶著記號，填好的欄位才填得回去。
+	 * YS CART 有自己的登入頁，從那裡登入的照它的；其他的，兩個都有時，開放 WooCommerce 會員設定的站才用「我的帳號」。
 	 *
 	 * @param mixed $url
 	 * @param mixed $shell
+	 * @param mixed $login 這次登入開始時的資料；不知道是哪一次就是空陣列。
 	 * @return mixed
 	 */
-	public static function restart_url( $url, $shell = 'front' ) {
-		return 'front' === $shell && ( YSTwoFactorSettings::get()['woocommerce'] || ! YSCartLogin::active() ) ? self::account_url() : $url;
+	public static function restart_url( $url, $shell = 'front', $login = [] ) {
+		if ( 'front' !== $shell ) {
+			return $url;
+		}
+		$login = is_array( $login ) ? $login : [];
+		if ( ! empty( $login['context'][ self::CONTEXT ] ) ) {
+			$from = $login['redirect_to'] ?? ''; // start_args() 放的，已經確認是本站的網址。
+			if ( is_string( $from ) && self::is_checkout_url( $from ) ) {
+				return $from;
+			}
+		} elseif ( YSCartTwoFactor::is_from_cart( $login ) ) {
+			return $url;
+		}
+		return YSTwoFactorSettings::get()['woocommerce'] || ! YSCartLogin::active() ? self::account_url() : $url;
 	}
 
 	/**
@@ -218,12 +232,13 @@ final class YSWooTwoFactor {
 
 	/**
 	 * 選單放在「帳號詳情」後面（密碼也在那裡改）；店家把那一項拿掉時放在登出前面。
+	 * 問不出這個人能不能設定時（別的外掛出錯）不放：「我的帳號」每一頁都有這個選單，不可以整頁壞掉。
 	 *
 	 * @param mixed $items
 	 * @return mixed
 	 */
 	public static function menu_items( $items ) {
-		if ( ! is_array( $items ) || ! self::is_offered() ) {
+		if ( ! is_array( $items ) || ! YSTwoFactorTrouble::attempt( static fn(): bool => self::is_offered(), false ) ) {
 			return $items;
 		}
 		$at  = array_search( 'edit-account', array_keys( $items ), true );
@@ -237,11 +252,12 @@ final class YSWooTwoFactor {
 	}
 
 	public static function render(): void {
-		if ( ! self::is_offered() ) {
-			echo '<p>' . esc_html__( '你的帳號目前不需要設定兩步驟驗證。', 'ys-admin-menu' ) . '</p>';
-			return;
-		}
-		echo YSTwoFactorPanel::render( wp_get_current_user(), 'front' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 畫面自己跳脫過。
+		$html = YSTwoFactorTrouble::attempt(
+			static fn(): string => self::is_offered()
+				? YSTwoFactorPanel::render( wp_get_current_user(), 'front' )
+				: '<p>' . esc_html__( '你的帳號目前不需要設定兩步驟驗證。', 'ys-admin-menu' ) . '</p>'
+		);
+		echo $html ?? '<p>' . esc_html( YSTwoFactorTrouble::message() ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 畫面自己跳脫過。
 	}
 
 	/** WooCommerce 自己的登入表單才有這一步；佈景頁首的登入彈窗只借用開頭與結尾的掛點，按鈕放進去不能用。 */

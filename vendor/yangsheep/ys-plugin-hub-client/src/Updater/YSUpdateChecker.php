@@ -98,7 +98,7 @@ class YSUpdateChecker {
 
             // 防禦性再驗：快取可能來自舊版本或已被污染。row 自己的 slug 必須等於 map key，
             // 否則同一筆更新會有兩個互相矛盾的身分權威——安裝目標取自 key，顯示身分取自 row。
-            $update_data = YSPluginInfo::canonicalize_row( $update_data, $slug );
+            $update_data = self::canonical_row( $update_data, $slug );
             if ( null === $update_data ) {
                 continue;
             }
@@ -107,13 +107,13 @@ class YSUpdateChecker {
             $remote_version = $update_data['version'];
             $plugin_file    = $ys_plugins[ $slug ]['file'];
 
-            if ( version_compare( $remote_version, $local_version, '>' ) ) {
-                // 有新版本 → 加入 response（更新列表）
-                $transient->response[ $plugin_file ] = YSPluginInfo::to_update_object( $update_data, $plugin_file );
-            } else {
-                // 已是最新 → 加入 no_update
-                $transient->no_update[ $plugin_file ] = YSPluginInfo::to_update_object( $update_data, $plugin_file );
+            // 有新版本 → 加入 response（更新列表）；已是最新 → 加入 no_update。
+            $field = version_compare( $remote_version, $local_version, '>' ) ? 'response' : 'no_update';
+            // 別的外掛可能把這一欄改成不是陣列，直接寫進去會是致命錯誤。
+            if ( ! is_array( $transient->{$field} ?? null ) ) {
+                $transient->{$field} = array();
             }
+            $transient->{$field}[ $plugin_file ] = YSPluginInfo::to_update_object( $update_data, $plugin_file );
         }
 
         return $transient;
@@ -151,12 +151,28 @@ class YSUpdateChecker {
 
         // 防禦性再驗：非正規 row 不得進入型別化對應，且回傳的資訊必須確實描述
         // 呼叫端指名的那個外掛（row slug 必須等於 requested slug）。
-        $plugin_data = YSPluginInfo::canonicalize_row( $cached[ $slug ], $slug );
+        $plugin_data = self::canonical_row( $cached[ $slug ], $slug );
         if ( null === $plugin_data ) {
             return $result;
         }
 
         return YSPluginInfo::from_hub_response( $plugin_data );
+    }
+
+    /**
+     * 驗證一列更新資料
+     *
+     * 從 2.0.5 以前更新上來的一兩秒，YSPluginInfo 可能還是舊檔，沒有 canonicalize_row()；
+     * 沒驗過的資料不往下用，這一次當成沒有更新資訊。
+     *
+     * @param mixed       $row           Hub 提供的單一 row。
+     * @param string|null $expected_slug 呼叫端已知的 slug。
+     * @return array<string,mixed>|null 不合規或沒辦法驗證時為 null。
+     */
+    private static function canonical_row( $row, ?string $expected_slug ): ?array {
+        return method_exists( YSPluginInfo::class, 'canonicalize_row' )
+            ? YSPluginInfo::canonicalize_row( $row, $expected_slug )
+            : null;
     }
 
     /**
@@ -195,7 +211,7 @@ class YSUpdateChecker {
                 // slug 完全一致；整數 key 只是位置，身分由 row slug 決定。
                 $expected_slug = is_string( $key ) ? $key : null;
 
-                $canonical_row = YSPluginInfo::canonicalize_row( $row, $expected_slug );
+                $canonical_row = self::canonical_row( $row, $expected_slug );
                 if ( null === $canonical_row ) {
                     continue; // 逐筆略過不合規 row，不讓單筆污染整批。
                 }

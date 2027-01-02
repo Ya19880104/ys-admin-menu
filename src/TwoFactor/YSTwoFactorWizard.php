@@ -153,7 +153,7 @@ final class YSTwoFactorWizard {
 			$state['error'] = __( '錯太多次了，請重寄驗證碼再試。', 'ys-admin-menu' );
 			return self::result( $state );
 		}
-		$first = [] === YSTwoFactorPolicy::usable_methods( $user ); // 原本的全部失效、重新設定的也算
+		$first = [] === YSTwoFactorPolicy::usable_methods( $user, true ); // 原本的全部失效、重新設定的也算
 		$input = YSTwoFactorScreen::input( $post );
 		$check = $class::enroll_check( $user, (array) ( $state['m'] ?? [] ), [ 'code' => $input['code'], 'passkey' => $input['passkey'], 'name' => $post[ self::FIELD_NAME ] ?? '' ] );
 		if ( is_wp_error( $check ) ) {
@@ -167,7 +167,8 @@ final class YSTwoFactorWizard {
 			$state['error'] = $check->get_error_message();
 			return self::result( $state );
 		}
-		YSTwoFactor::log( '2fa_method_added', $user, [ 'args' => [ 'method' => $method ] ] );
+		// 精靈只有本人用得到；登入到一半設定的，目前使用者還是訪客。
+		YSTwoFactor::log( '2fa_method_added', $user, [ 'actor' => $user, 'args' => [ 'method' => $method ] ] );
 		/* translators: %s: name of the method */
 		YSTwoFactorMail::changed( $user, sprintf( __( '設定了%s。', 'ys-admin-menu' ), $class::label() ) );
 		if ( $first ) {
@@ -183,7 +184,7 @@ final class YSTwoFactorWizard {
 	/** 產生備援碼並換到「收好備援碼」這一步（重新產生備援碼也用）。舊的全部作廢。 */
 	public static function with_backup_codes( \WP_User $user, array $state ): array {
 		$codes = YSBackupCodes::generate( (int) $user->ID );
-		YSTwoFactor::log( '2fa_backup_generated', $user, [ 'args' => [ 'left' => count( $codes ) ] ] );
+		YSTwoFactor::log( '2fa_backup_generated', $user, [ 'actor' => $user, 'args' => [ 'left' => count( $codes ) ] ] );
 		return [ 'step' => 'backup', 'codes' => YSSecretBox::seal( (string) wp_json_encode( $codes ), self::codes_purpose( $user ) ), 'error' => '' ] + $state;
 	}
 

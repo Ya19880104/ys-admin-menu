@@ -134,6 +134,8 @@
         var renderedCustom = customRowUrls( tbody ); // v1.7.0：載入時的自訂連結網址。
         // v1.11.2：載入時每一列「僅限本人」顯示的帳號（存檔時一起送，伺服器據此判斷哪些是這一頁改的；存成功後換成送出當下的）。
         var renderedSelf = selfOnlyShown( tbody );
+        // v1.14.0：載入時每一列的規則（存檔時沒動過的列帶 rules_same，伺服器照已存的留著；存成功後換成送出當下的）。
+        rowsWithRules( tbody ).forEach( function ( r ) { r.row.ysRules = r.rules; } );
         // v1.11.0：「不在側欄上的頁面規則」那一區：載入時每一列的設定是基準，存檔時只送跟基準不同的（改過的與移除的，unlisted）；
         // 存成功後基準換成送出當下的快照（YSAdminMenuSaveState），送出之後才改的下次照樣送。
         var unlistedTbody = document.getElementById( 'ys-ec-unlisted-rows' );
@@ -374,8 +376,12 @@
                                 renderedCopies  = sentRendered.copies;
                                 renderedCustom  = sentRendered.custom;
                                 renderedSelf    = sentRendered.self;
+                                sentRendered.rules.forEach( function ( r ) { r.row.ysRules = r.rules; } );
                                 if ( sentOrder ) {
                                     topOrder.saved( sentOrder, ok );
+                                }
+                                if ( ok.top_order_saved ) {
+                                    showOwnOrder();
                                 }
                                 if ( clean && ok.top_order_elsewhere ) {
                                     markClean();
@@ -406,6 +412,8 @@
             } );
         }
 
+        bootOrderSource( saveBtn );
+
         // 匯出 / 匯入設定。v1.12.2：進度寫在匯出、匯入按鈕旁邊（#ys-ec-file-status），不寫在儲存列。
         var exportBtn = document.getElementById( 'ys-ec-export-config' );
         var importBtn = document.getElementById( 'ys-ec-import-config' );
@@ -421,6 +429,68 @@
                 if ( file ) { importConfig( file, fileStatus ); }
             } );
         }
+    }
+
+    // ─────────────────────────────────────────────
+    // v1.14.0：工具列上方那一行：左側選單用哪一份順序（PHP YSSuggestedOrderBar）。按一次就存好，重新載入。
+    // ─────────────────────────────────────────────
+    function bootOrderSource( saveBtn ) {
+        var box = document.getElementById( 'ys-ec-order-source' );
+        var status = document.getElementById( 'ys-ec-order-status' );
+        if ( ! box ) {
+            return;
+        }
+        box.addEventListener( 'click', function ( e ) {
+            var btn = e.target.closest && e.target.closest( 'button[data-order-action]' );
+            if ( ! btn || btn.disabled ) {
+                return;
+            }
+            var action = btn.getAttribute( 'data-order-action' );
+            var ask = [];
+            if ( 'restore' === action ) {
+                ask.push( '會清掉目前的順序與分組標題，換成內建的建議排序。改名、權限、隱藏不變。' );
+            }
+            if ( isDirty ) {
+                ask.push( '目前有尚未儲存的變更：未存的修改會一併捨棄。' );
+            }
+            if ( ask.length && ! window.confirm( ask.join( '\n' ) + '\n確定要' + btn.textContent + '嗎？' ) ) {
+                return;
+            }
+            var token = document.getElementById( 'ys-admin-menu-moves-token' );
+            var buttons = Array.prototype.slice.call( box.querySelectorAll( 'button' ) ).concat( saveBtn || [] );
+            var lock = function ( on ) { buttons.forEach( function ( b ) { b.disabled = on; } ); };
+            lock( true );
+            setStatus( status, '處理中…', '#6b7280' );
+            fetch( cfg.restUrl + '/suggested-order', {
+                method:      'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'X-WP-Nonce':   cfg.nonce,
+                    'Content-Type': 'application/json',
+                    'Accept':       'application/json'
+                },
+                body: JSON.stringify( { action: action, moves_token: token ? token.value : '', state: topOrder ? topOrder.state() : '' } )
+            } )
+                .then( function ( r ) { return r.json(); } )
+                .then( function ( res ) {
+                    if ( ! res || ! res.success ) {
+                        throw new Error( ( res && ( res.error || res.message ) ) || '請再試一次' );
+                    }
+                    markClean(); // 沒存的修改已經說好捨棄，重新載入時不再跳離開提醒。
+                    window.location.reload();
+                } )
+                .catch( function ( err ) {
+                    lock( false );
+                    setStatus( status, '沒有完成：' + err.message, '#dc2626' );
+                } );
+        } );
+    }
+
+    /** 在這一頁把順序存下來之後，那一行換成「這個網站自己的順序」。 */
+    function showOwnOrder() {
+        Array.prototype.forEach.call( document.querySelectorAll( '#ys-ec-order-source [data-order-source]' ), function ( line ) {
+            line.toggleAttribute( 'hidden', 'saved' !== line.getAttribute( 'data-order-source' ) );
+        } );
     }
 
     // ── v1.11.0：送出當下表格上的列（存成功後當成已存的列，下一次存檔的 rendered 清單）。自訂連結列照這次送出的網址算代稱。 ──
@@ -440,6 +510,7 @@
             topKeys:    topRowKeys( tbody ),
             placed:     placedMarks( tbody ),
             self:       selfOnlyShown( tbody ),
+            rules:      rowsWithRules( tbody ),
             copies:     collectCopies( tab ),
             custom:     customRows.map( function ( c ) { return c.url; } ).filter( function ( u ) { return '' !== u; } ),
             customRows: customRows
@@ -772,7 +843,20 @@
         if ( moveEl && moveEl.value ) {
             item.display_parent = moveEl.value;
         }
+        if ( row.ysRules === rowRules( item ) ) {
+            item.rules_same = true;
+        }
         return item;
+    }
+
+    // v1.14.0：一列的規則：角色、「誰看得到」、隱藏。帶著代稱：自訂連結改了網址就是另一個選單，不算沒動過。
+    function rowRules( item ) {
+        return JSON.stringify( [ item.slug, item.roles, item.access || null, !! item.access_cascade, item.url_match || '', item.hide ] );
+    }
+    function rowsWithRules( tbody ) {
+        return Array.prototype.map.call( tbody.querySelectorAll( 'tr[data-slug], tr[data-copy-key]' ), function ( row ) {
+            return { row: row, rules: rowRules( readRowItem( row ) ) };
+        } );
     }
 
     function trimStr( s ) {
@@ -858,6 +942,11 @@
                 } else {
                     rowItem.order = parseInt( row.getAttribute( 'data-kept-order' ), 10 ) || 0;
                 }
+            }
+            // v1.14.0：還沒有自己位置的列（data-loose）：這一頁沒動過順序就照樣沒有位置。
+            var orderInput = row.querySelector( '.ys-ec-order-input' );
+            if ( row.hasAttribute( 'data-loose' ) && orderInput && orderInput.value === orderInput.defaultValue ) {
+                rowItem.unplaced = true;
             }
             items.push( rowItem );
         } );
@@ -974,6 +1063,10 @@
         }
         if ( item.target ) {
             out.target = item.target;
+        }
+        // v1.14.0：剛移到主選單的列，主選單分頁還沒有它：規則兩邊都要寫，不算沒動過。
+        if ( item.rules_same && renderedTopKeys && -1 !== renderedTopKeys.indexOf( key ) ) {
+            out.rules_same = true;
         }
         // v1.12.0：複製項自己的列按了「移除」移轉來的限制（已移到主選單的列另外由子選單列送）。
         if ( item.remove_access_also ) {
@@ -1221,6 +1314,7 @@
             hide:         !! ( sub.querySelector( '.ys-ec-hide-checkbox' ) || {} ).checked,
             selfUid:      ( sub.querySelector( '.ys-ec-self-only' ) || {} ).checked ? ( parseInt( sub.getAttribute( 'data-self-uid' ) || '0', 10 ) || ( cfg.currentUserId | 0 ) ) : 0
         } );
+        tr.ysRules = sub.ysRules; // v1.14.0：換了一列，規則還是原本那一份。
         insertAfterGroup( tbody, parent, tr );
         markPlaced( tr ); // v1.11.2：剛插進來的列，存檔時送它的位置。
         sub.parentNode.removeChild( sub );
@@ -1235,12 +1329,14 @@
     function moveRowBackToSub( tbody, top ) {
         var parent = top.getAttribute( 'data-parent' ) || '';
         var slug   = top.getAttribute( 'data-slug' ) || '';
+        var named  = ( top.querySelector( '.ys-ec-title-override' ) || {} ).value || '';
+        var was    = top.querySelector( '.ys-ec-original-name' ); // v1.14.0：建議的名稱只給主選單，移回去就是原名。
         var tr = buildSubRow( {
             slug:         slug,
             parent:       parent,
             parentTitle:  top.getAttribute( 'data-parent-title' ) || parent,
-            title:        rowTitle( top ),
-            titleOverride: ( top.querySelector( '.ys-ec-title-override' ) || {} ).value || '',
+            title:        '' === named && was ? was.getAttribute( 'data-name' ) : rowTitle( top ),
+            titleOverride: named,
             roles:        checkedRoles( top ),
             panelHtml:    panelHtmlOf( top ),
             newTab:       !! ( top.querySelector( '.ys-ec-newtab' ) || {} ).checked,
@@ -1250,6 +1346,7 @@
             promoteKey:   top.getAttribute( 'data-copy-key' ) || '',
             order:        0
         } );
+        tr.ysRules = top.ysRules; // v1.14.0
         insertAfterGroup( tbody, parent, tr );
         top.parentNode.removeChild( top );
         if ( topOrder ) { topOrder.added( tr ); }
@@ -1351,10 +1448,12 @@
             return { roles: checkedRoles( row ), access: null }; // 本外掛自己的頁面：只有角色。
         }
         var s = accessState( box );
+        // v1.14.0：同一列另外存著的角色限制（面板上那一行說明）：沒動過就一起送回，改過就只剩面板上選的。
+        var kept = box.getAttribute( 'data-touched' ) !== '1' ? ( parseJson( box.getAttribute( 'data-roles' ) ) || [] ) : [];
         if ( box.getAttribute( 'data-complex' ) === '1' && box.getAttribute( 'data-touched' ) !== '1' ) {
             var original = parseJson( box.getAttribute( 'data-access' ) );
             if ( original ) {
-                return { roles: [], access: original, cascade: s.cascade, urlMatch: s.urlMatch }; // 複合規則沒動過：原樣送回。
+                return { roles: kept, access: original, cascade: s.cascade, urlMatch: s.urlMatch }; // 複合規則沒動過：原樣送回。
             }
         }
         if ( 'any' === s.mode ) {
@@ -1362,13 +1461,13 @@
         }
         var ids = s.users.map( function ( u ) { return u.id; } );
         // v1.12.0：勾了「底下的子選單也照這個設定」或「也擋帶這些參數的網址」時照送 access（兩個都讀 access），不折回 roles。
-        if ( 'only' === s.mode && s.roles.length && ! ids.length && ! s.admins && ! s.menuOnly && ! s.cascade && ! s.urlMatch ) {
+        if ( 'only' === s.mode && s.roles.length && ! kept.length && ! ids.length && ! s.admins && ! s.menuOnly && ! s.cascade && ! s.urlMatch ) {
             return { roles: s.roles, access: null };
         }
         var side = { roles: s.roles, users: ids };
         var none = { roles: [], users: [] };
         return {
-            roles:  [],
+            roles:  kept,
             access: {
                 v:           1,
                 allow:       'only' === s.mode ? side : none,
@@ -2337,6 +2436,7 @@
             }
             i += 1;
             inp.value = i * 10;
+            row.removeAttribute( 'data-loose' );
             if ( row.hasAttribute( 'data-kept-order' ) ) {
                 markPlaced( row );
             }

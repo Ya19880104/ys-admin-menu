@@ -167,11 +167,13 @@
     width: 16px;
     height: 16px;
     font-size: 16px;
+    transform: rotate(-90deg);
     transition: transform 0.15s;
 }
 
+/* 收著朝右、展開朝下 */
 .ys-am-hl__open[aria-expanded="true"] .dashicons {
-    transform: rotate(180deg);
+    transform: none;
 }
 
 /* 展開的那一列跟它的細節之間不畫線，看得出是同一筆 */
@@ -311,10 +313,6 @@
     font-weight: 700;
 }
 
-.ys-am-hs__part > legend {
-    margin-bottom: 8px;
-}
-
 .ys-am-hs .ysca-field__hint,
 .ys-am-hs .ysca-field__error {
     margin: 0;
@@ -322,8 +320,9 @@
 
 .ys-am-hs__sources {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-    gap: 4px 24px;
+    grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+    gap: 0 24px;
+    box-sizing: border-box;
     width: 100%;
 }
 

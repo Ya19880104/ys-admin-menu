@@ -18,6 +18,7 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactor;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorMethod;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSchema;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorUser;
 use YangSheep\AdminMenu\Vendor\WebAuthn\WebAuthn;
 use YangSheep\AdminMenu\Vendor\WebAuthn\WebAuthnException;
@@ -138,7 +139,7 @@ final class YSPasskey implements YSTwoFactorMethod {
 			return new \WP_Error( 'ys_2fa_too_many', sprintf( /* translators: %d: number of passkeys */ __( '最多 %d 支通行密鑰，請先刪掉不用的。', 'ys-admin-menu' ), self::MAX ) );
 		}
 		$challenge = self::random();
-		$name      = YSStaff::is( $user ) || '' === (string) $user->user_email ? (string) $user->user_login : (string) $user->user_email;
+		$name      = '' === (string) $user->user_email || YSTwoFactorTrouble::attempt( static fn(): bool => YSStaff::is( $user ), true ) ? (string) $user->user_login : (string) $user->user_email;
 		return [
 			'state'  => [ 'op' => 'create', 'c' => $challenge, 'exp' => time() + self::TTL ],
 			'client' => [
@@ -301,18 +302,23 @@ final class YSPasskey implements YSTwoFactorMethod {
 	 *
 	 * @param string $challenge 發給這個瀏覽器的挑戰（base64url）。呼叫的人確認過是自己發的、還沒過期、還沒用過。
 	 * @return int|\WP_Error 使用者編號。
+	 * @throws \RuntimeException 使用者資料讀不到、通行密鑰的資料表讀寫失敗：不是通行密鑰不對。
 	 */
 	public static function identify( string $challenge, string $passkey ) {
 		$answer = self::read_input( [ 'passkey' => $passkey ] );
 		if ( is_wp_error( $answer ) ) {
 			return $answer;
 		}
-		$row = self::find( $answer['id'] );
+		$row = self::find( $answer['id'], true );
 		// 沒有指定哪一支時，裝置一定會帶識別碼；沒帶的不收。
 		if ( null === $row || '' === $answer['userHandle'] ) {
 			return new \WP_Error( 'ys_2fa_wrong', __( '這支通行密鑰沒有登錄在這個網站，請改用帳號密碼登入。', 'ys-admin-menu' ) );
 		}
-		$result = self::verify( $row, $answer, (string) self::decode( $challenge ) );
+		$user = get_userdata( (int) $row['user_id'] );
+		if ( $user instanceof \WP_User ) {
+			YSTwoFactorUser::ensure_loaded( $user );
+		}
+		$result = self::verify( $row, $answer, (string) self::decode( $challenge ), true );
 		return is_wp_error( $result ) ? $result : (int) $row['user_id'];
 	}
 
@@ -355,12 +361,14 @@ final class YSPasskey implements YSTwoFactorMethod {
 			$bare   = str_starts_with( $host, 'www.' ) ? substr( $host, 4 ) : $host;
 			array_push( $origins, $scheme . '://' . $host . $tail, $scheme . '://' . $bare . $tail, $scheme . '://www.' . $bare . $tail );
 		}
+		$origins = array_values( array_unique( $origins ) );
 		/**
 		 * 可以用通行密鑰的來源（scheme://主機[:埠]，一字不差才算）。同一個網域底下另有子網域要用時加進來。
+		 * 掛在這裡的程式出錯時，只認網站自己的。
 		 *
 		 * @param string[] $origins
 		 */
-		$filtered = apply_filters( 'ys_admin_menu_2fa_origins', array_values( array_unique( $origins ) ) );
+		$filtered = YSTwoFactorTrouble::attempt( static fn() => apply_filters( 'ys_admin_menu_2fa_origins', $origins ), $origins );
 		return is_array( $filtered ) ? array_values( array_filter( $filtered, 'is_string' ) ) : [];
 	}
 
@@ -369,9 +377,11 @@ final class YSPasskey implements YSTwoFactorMethod {
 	/**
 	 * @param array<string,mixed> $row    資料庫裡的那一支。
 	 * @param array<string,mixed> $answer read_input() 的結果。
+	 * @param bool                $strict 次數存不進去時丟例外，不說是通行密鑰不對。
 	 * @return true|\WP_Error
+	 * @throws \RuntimeException
 	 */
-	private static function verify( array $row, array $answer, string $challenge ) {
+	private static function verify( array $row, array $answer, string $challenge, bool $strict = false ) {
 		global $wpdb;
 		$user_id = (int) $row['user_id'];
 		if ( '' === $challenge || self::rp_id() !== (string) $row['rp_id'] ) {
@@ -399,6 +409,9 @@ final class YSPasskey implements YSTwoFactorMethod {
 		unset( self::$rows[ $user_id ] );
 		// 會計數的裝置：同一個回應同時送兩次時，後到的改不到。不計數的（次數一直是 0）靠挑戰只能用一次擋。
 		if ( $count > 0 && 1 !== $updated ) {
+			if ( $strict && false === $updated ) {
+				throw new \RuntimeException( '通行密鑰的次數存不進去' );
+			}
 			return self::wrong();
 		}
 		return true;
@@ -487,18 +500,24 @@ final class YSPasskey implements YSTwoFactorMethod {
 		return array_values( array_filter( self::rows( $user_id ), static fn( array $row ): bool => $rp_id === (string) $row['rp_id'] ) );
 	}
 
-	/** @return null|array<string,mixed> */
-	private static function find( string $raw_id ): ?array {
-		return self::query( 'cred_hash = %s', [ hash( 'sha256', $raw_id ) ] )[0] ?? null;
+	/**
+	 * @param bool $strict 讀取失敗時丟例外，不當成沒有這一支。
+	 * @return null|array<string,mixed>
+	 * @throws \RuntimeException
+	 */
+	private static function find( string $raw_id, bool $strict = false ): ?array {
+		return self::query( 'cred_hash = %s', [ hash( 'sha256', $raw_id ) ], $strict )[0] ?? null;
 	}
 
 	/**
 	 * 表不見時回空的，不印資料庫錯誤：這個人會變成「要用備援碼或重新確認身分」，不是整頁壞掉。
 	 *
 	 * @param array<int,int|string> $values
+	 * @param bool                  $strict 讀取失敗時丟例外。
 	 * @return array<int,array<string,mixed>>
+	 * @throws \RuntimeException
 	 */
-	private static function query( string $where, array $values ): array {
+	private static function query( string $where, array $values, bool $strict = false ): array {
 		global $wpdb;
 		if ( ! YSTwoFactorSchema::is_ready() ) {
 			return [];
@@ -506,6 +525,9 @@ final class YSPasskey implements YSTwoFactorMethod {
 		$quiet = $wpdb->suppress_errors( true );
 		$rows  = $wpdb->get_results( $wpdb->prepare( 'SELECT * FROM ' . YSTwoFactorSchema::tables()['passkeys'] . ' WHERE ' . $where, $values ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared -- 條件是這個類別自己寫死的
 		$wpdb->suppress_errors( $quiet );
+		if ( $strict && '' !== (string) $wpdb->last_error ) {
+			throw new \RuntimeException( '通行密鑰讀不到' );
+		}
 		return is_array( $rows ) ? $rows : [];
 	}
 

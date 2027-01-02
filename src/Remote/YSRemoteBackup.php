@@ -216,7 +216,8 @@ final class YSRemoteBackup {
 		if ( '' !== $target::unavailable_reason() ) {
 			return YSRemoteErrors::make( 'unavailable', [ $target::unavailable_reason() ] );
 		}
-		$ready = $target::configured();
+		$ready = 'google' === $target::id() ? YSGoogleAuth::recheck() : null;
+		$ready = $ready ?? $target::configured();
 		if ( is_wp_error( $ready ) ) {
 			return $ready;
 		}
@@ -613,7 +614,12 @@ final class YSRemoteBackup {
 		}
 		$state = YSRemoteSettings::state();
 		$error = (array) ( $state['error'] ?? [] );
-		if ( [] !== $error && ( in_array( $error['code'] ?? '', YSRemoteErrors::URGENT, true ) || count( (array) ( $state['fail_days'] ?? [] ) ) >= self::WARN_DAYS ) ) {
+		if ( [] !== $error && (
+			in_array( $error['code'] ?? '', YSRemoteErrors::URGENT, true )
+			|| count( (array) ( $state['fail_days'] ?? [] ) ) >= self::WARN_DAYS
+			// Google 說過密鑰不對，這次在忙、沒有問到：還不知道好了沒，提醒留著。
+			|| ( 'google' === YSRemoteSettings::get()['target'] && YSGoogleAuth::is_client_refused() )
+		) ) {
 			return (string) ( $error['text'] ?? '' );
 		}
 		$seen = max( (int) ( $state['ok_at'] ?? 0 ), (int) ( $state['since'] ?? 0 ), (int) ( $state['fixed_at'] ?? 0 ) );

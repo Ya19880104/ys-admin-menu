@@ -3,7 +3,7 @@
  * 商店來源掛 hook 的方式（v1.13.0）：WooCommerce 與 YS CART 共用。
  *
  * 這些 hook 有的在結帳、付款通知、資料庫交易途中觸發，所以每一個都包一層：
- * - 我們這邊出任何錯都吞掉，不可以讓結帳或存檔失敗。
+ * - 我們這邊出任何錯都只寫一行錯誤紀錄，不可以讓結帳或存檔失敗。
  * - 我們為了組文字查過的資料庫，查完把 $wpdb 的狀態放回去：呼叫的人可能下一行就要讀 insert_id 或 last_error。
  *
  * @package YangSheep\AdminMenu\History\Sources\Shop
@@ -11,6 +11,8 @@
  */
 
 namespace YangSheep\AdminMenu\History\Sources\Shop;
+
+use YangSheep\AdminMenu\History\YSHistory;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -55,7 +57,7 @@ final class YSShopHook {
 		try {
 			$fn( ...$given );
 		} catch ( \Throwable $e ) {
-			unset( $e ); // 記錄失敗不可以影響正在做的事。
+			YSHistory::note_trouble( $e ); // 記錄失敗不可以影響正在做的事。
 		} finally {
 			foreach ( $keep as $name => $value ) {
 				$wpdb->$name = $value;

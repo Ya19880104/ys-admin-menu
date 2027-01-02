@@ -29,6 +29,7 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactorConflicts;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorMethods;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSchema;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorUser;
 
 defined( 'ABSPATH' ) || exit;
@@ -204,6 +205,7 @@ final class YSTwoFactorAdmin {
 			'no_reminder' => __( '沒有寄信：這個人已經設定好，或不需要設定', 'ys-admin-menu' ),
 			'mail_failed' => __( '信寄不出去。請先確認網站能寄信，再按一次', 'ys-admin-menu' ),
 			'not_allowed' => __( '沒有做：你不能改這個帳號', 'ys-admin-menu' ),
+			'trouble'     => __( '沒有做完，請再按一次。一直不行時，原因在網站的錯誤紀錄', 'ys-admin-menu' ),
 			'unlock_ip'   => __( '沒有解鎖。請重新整理這一頁，看看它是不是已經解開了', 'ys-admin-menu' ),
 		];
 		if ( is_string( $get['done'] ?? null ) && isset( $done[ $get['done'] ] ) ) {
@@ -432,7 +434,7 @@ final class YSTwoFactorAdmin {
 		return array_values( array_unique( $roles ) );
 	}
 
-	/** 照這份設定，這個人現在已經設定完成（至少一種能用；不允許只用 Email 時，不能只有 Email）。 @param array<string,mixed> $settings */
+	/** 照這份設定，這個人現在已經設定完成（至少一種能用；不允許只用 Email 時，不能只有 Email；算不算後台帳號問不出來時當作算）。 @param array<string,mixed> $settings */
 	private static function is_ready( \WP_User $user, array $settings ): bool {
 		$usable = [];
 		foreach ( YSTwoFactorUser::methods( (int) $user->ID ) as $method ) {
@@ -441,7 +443,7 @@ final class YSTwoFactorAdmin {
 				$usable[] = $method;
 			}
 		}
-		return [] !== $usable && ( [ 'email' ] !== $usable || $settings['email_only_admin'] || ! YSStaff::is( $user ) );
+		return [] !== $usable && ( [ 'email' ] !== $usable || $settings['email_only_admin'] || ! YSTwoFactorTrouble::attempt( static fn(): bool => YSStaff::is( $user ), true ) );
 	}
 
 	/** 有沒有把任何後台角色設成必須。 @param array<string,mixed> $settings */
@@ -482,7 +484,7 @@ final class YSTwoFactorAdmin {
 			wp_die( esc_html__( '你不能改這個帳號。', 'ys-admin-menu' ), '', [ 'response' => 403 ] );
 		}
 		check_admin_referer( YSTwoFactorUsers::nonce_action( $do, (int) $target->ID ), 'nonce_' . $do );
-		$result = YSTwoFactorUsers::act( $do, $target, $post );
+		$result = YSTwoFactorTrouble::attempt( static fn(): array => YSTwoFactorUsers::act( $do, $target, $post ), [ 'ok' => false, 'code' => 'trouble' ] );
 		$back   = YSTwoFactorUsers::filter_args( YSTwoFactorUsers::filters( is_array( $post['back'] ?? null ) ? $post['back'] : [] ) );
 		self::go( array_merge( [ 'tab' => 'users' ], $back, [ $result['ok'] ? 'done' : 'error' => $result['code'] ] ) );
 	}

@@ -48,7 +48,11 @@ final class YSTwoFactorAjax {
 		if ( $user->ID < 1 || ! is_string( $post[ self::FIELD_NONCE ] ?? null ) || ! wp_verify_nonce( $post[ self::FIELD_NONCE ], self::ACTION ) ) {
 			self::refuse( $ajax, __( '這一頁開太久了，請重新整理再試一次。', 'ys-admin-menu' ) );
 		}
-		if ( 'off' === YSTwoFactorPolicy::rule( $user ) ) {
+		$rule = YSTwoFactorTrouble::attempt( static fn(): string => YSTwoFactorPolicy::rule( $user ), '' );
+		if ( '' === $rule ) {
+			self::refuse( $ajax, YSTwoFactorTrouble::message(), 503 );
+		}
+		if ( 'off' === $rule ) {
 			self::refuse( $ajax, __( '網站沒有開放這個帳號設定兩步驟登入。', 'ys-admin-menu' ) );
 		}
 		$result = self::process( $user, $post );
@@ -107,7 +111,7 @@ final class YSTwoFactorAjax {
 		if ( 'required' !== YSTwoFactorPolicy::rule( $user ) ) {
 			return true;
 		}
-		return [] !== array_diff( YSTwoFactorPolicy::usable_methods( $user ), [ $method ] );
+		return [] !== array_diff( YSTwoFactorPolicy::usable_methods( $user, true ), [ $method ] );
 	}
 
 	/** @return array{done:bool,method:string} */
@@ -136,7 +140,7 @@ final class YSTwoFactorAjax {
 				$draft['flash'] = self::remove_key( $user, (int) $target );
 				break;
 			case 'codes':
-				if ( [] !== YSTwoFactorPolicy::usable_methods( $user ) ) {
+				if ( [] !== YSTwoFactorPolicy::usable_methods( $user, true ) ) {
 					$draft['wizard'] = YSTwoFactorWizard::with_backup_codes( $user, [ 'method' => '', 'forced' => false ] );
 					YSTwoFactorMail::changed( $user, __( '重新產生了備援碼，舊的都不能再用。', 'ys-admin-menu' ) );
 				}
@@ -226,10 +230,10 @@ final class YSTwoFactorAjax {
 	}
 
 	/** @return never */
-	private static function refuse( bool $ajax, string $message ) {
+	private static function refuse( bool $ajax, string $message, int $status = 403 ) {
 		if ( $ajax ) {
-			wp_send_json_error( [ 'message' => $message ], 403 );
+			wp_send_json_error( [ 'message' => $message ], $status );
 		}
-		wp_die( esc_html( $message ), '', [ 'response' => 403, 'back_link' => true ] );
+		wp_die( esc_html( $message ), '', [ 'response' => $status, 'back_link' => true ] );
 	}
 }

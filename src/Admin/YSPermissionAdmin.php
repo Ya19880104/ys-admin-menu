@@ -85,6 +85,7 @@ namespace YangSheep\AdminMenu\Admin;
 
 use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Rest\YSPermissionController;
+use YangSheep\AdminMenu\Rest\YSStrayRows;
 use YangSheep\AdminMenu\Rest\YSTopOrder;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
@@ -286,6 +287,11 @@ class YSPermissionAdmin {
 		);
 	}
 
+	/** v1.14.0：YSMenuRouter::suggested_rows()。更新外掛後的一兩秒，PHP 讀到的其他檔可能還是舊的，1.14.0 新增的方法呼叫前先檢查；沒有就當成沒有在用。 */
+	private static function suggested_rows(): ?array {
+		return method_exists( YSMenuRouter::class, 'suggested_rows' ) ? YSMenuRouter::suggested_rows() : null;
+	}
+
 	/**
 	 * 主 render — wp_native / ys_cart 新 UI（v2.38.2 hotfix：改成 server-side render）
 	 *
@@ -319,8 +325,15 @@ class YSPermissionAdmin {
 			? YSPermissionController::get_all_admin_menu_items()
 			: YSPermissionController::get_all_ys_cart_endpoints();
 		$saved_config = YSMenuRouter::get_config();
+		if ( 'ys_cart' === $tab && is_array( $saved_config['ys_cart']['items'] ?? null ) ) {
+			$saved_config['ys_cart']['items'] = YSStrayRows::bring_home( $saved_config['ys_cart']['items'], YSAllMenusTable::at_home( $items ), (array) ( $saved_config['wp_native']['items'] ?? [] ) ); // v1.14.0：存檔時也這樣搬。
+		}
 		$saved_slice  = (array) ( $saved_config[ $tab ] ?? [] );
 		$saved_items  = (array) ( $saved_slice['items'] ?? [] );
+		$suggested    = self::suggested_rows(); // v1.14.0：左側選單正在用建議排序時，兩個分頁的先後與分組標籤照同一份。
+		if ( null !== $suggested && 'wp_native' === $tab ) {
+			$saved_items = $suggested;
+		}
 
 		// v1.1.0：頂層 tab 標記「已提升」的項目（promoted 項的 $menu[2] = promoted URL）。
 		$promoted_urls = [];
@@ -366,7 +379,7 @@ class YSPermissionAdmin {
 			self::$top_titles_for_select[ YSMenuRouter::original_parent( $live ) ?: $live ] = '' !== (string) $it['title'] ? (string) $it['title'] : $live;
 		}
 		$defaults     = (array) ( $saved_config['defaults'] ?? [] );
-		$self_mismatch = self::self_only_mismatch_count( $saved_config );
+		$self_mismatch = self::self_only_mismatch_count( $saved_config, $self_kept );
 		self::$self_only_map = YSMenuRouter::sidebar_self_only_map( $saved_config );
 		// v1.12.0：勾了「底下的子選單也照這個設定」的上層（子頁列的小標「跟著上層」用）。
 		self::$cascading_parents = self::cascading_parent_keys( $saved_config );
@@ -392,7 +405,12 @@ class YSPermissionAdmin {
 
 					<?php if ( $self_mismatch > 0 ) : ?>
 						<div class="ys-admin-note ys-admin-note--warning ys-ec-self-mismatch">
-							<p><?php echo esc_html( '有 ' . $self_mismatch . ' 個選單的「僅限本人」在兩個分頁設得不一樣（側欄看得到的人跟直接開網址進得去的人不同）。表上顯示的是側欄實際的設定，按一次「儲存設定」兩個分頁就會統一。' ); ?></p>
+							<?php if ( $self_mismatch > $self_kept ) : ?>
+								<p><?php echo esc_html( '有 ' . ( $self_mismatch - $self_kept ) . ' 個選單的「僅限本人」在兩個分頁設得不一樣（側欄看得到的人跟直接開網址進得去的人不同）。表上顯示的是側欄實際的設定，按一次「儲存設定」兩個分頁就會統一。' ); ?></p>
+							<?php endif; ?>
+							<?php if ( $self_kept > 0 ) : // v1.14.0：統一會讓某個帳號多看到東西的，存檔時照原樣留著。 ?>
+								<p><?php echo esc_html( '有 ' . $self_kept . ' 個選單的「僅限本人」在兩個分頁設得不一樣，統一會讓綁定的帳號多看到原本看不到的頁面，所以儲存時照原樣保留。要統一：取消勾選「僅限本人」、儲存，再重新勾選。' ); ?></p>
+							<?php endif; ?>
 						</div>
 					<?php endif; ?>
 
@@ -421,6 +439,8 @@ class YSPermissionAdmin {
 						<button type="button" class="ysca-btn ysca-btn--sm ysca-btn--ghost" id="ys-ec-preview-clear" hidden>清除試算</button>
 						<span class="description">照「已儲存」的設定算出這個帳號的側欄與直接網址，不會切換身分。</span>
 					</div>
+
+					<?php YSSuggestedOrderBar::render( $saved_config ); // v1.14.0：左側選單用哪一份順序。 ?>
 
 					<?php // v1.12.2：工具列只放編輯動作（左）與匯出、匯入（右，檔案操作另成一組、進度寫在旁邊）；儲存在分頁最下面的固定儲存列（savebar_html()）。 ?>
 					<div class="ys-ec-edit-toolbar">
@@ -456,7 +476,7 @@ class YSPermissionAdmin {
 					</div>
 
 					<div class="ysca-table-wrap ysca-table-scroll">
-					<table class="ys-ec-permission-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>" data-top-state="<?php echo esc_attr( YSTopOrder::state( (array) ( $saved_config['wp_native']['items'] ?? [] ) ) ); ?>">
+					<table class="ys-ec-permission-table widefat ysca-table" data-tab="<?php echo esc_attr( $tab ); ?>" data-top-state="<?php echo esc_attr( YSTopOrder::state( (array) ( $saved_config['wp_native']['items'] ?? [] ) ) ); ?>"<?php echo null === $suggested || ! method_exists( YSTopOrder::class, 'base' ) ? '' : ' data-top-base="' . esc_attr( (string) wp_json_encode( YSTopOrder::base( $suggested ), JSON_HEX_AMP ) ) . '"'; ?>>
 						<thead>
 							<tr>
 								<th class="ysca-table__drag"></th>
@@ -839,6 +859,7 @@ class YSPermissionAdmin {
 		// 在設定裡的位置 [ 順序值, 第幾列 ]：同一個順序值時側欄照存下的先後（同一個選單有好幾列時照最後一列，跟表格顯示的設定同一列）。
 		$labels = [];
 		$place  = [];
+		$pinned = []; // 位置另外指定的 => 接在哪個選單後面。
 		foreach ( array_values( $saved_items ) as $i => $row ) {
 			if ( ! is_array( $row ) ) {
 				continue;
@@ -848,6 +869,8 @@ class YSPermissionAdmin {
 				$labels[] = [ 'kind' => 'separator', 'order' => $order, 'place' => [ $order, $i ], 'last' => false, 'title' => (string) ( $row['title'] ?? '' ) ];
 			} elseif ( ! empty( $row['slug'] ) && ! isset( $row['after'] ) ) {
 				$place[ YSMenuRouter::slug_key( (string) $row['slug'] ) ] = [ $order, $i ];
+			} elseif ( ! empty( $row['slug'] ) ) {
+				$pinned[ YSMenuRouter::slug_key( (string) $row['slug'] ) ] = YSMenuRouter::slug_key( (string) $row['after'] );
 			}
 		}
 		usort( $labels, static fn( array $a, array $b ): int => $a['place'] <=> $b['place'] );
@@ -948,7 +971,11 @@ class YSPermissionAdmin {
 				}
 			}
 			if ( null === $found ) {
-				$insert( array_merge( $entry, [ 'order' => $entry['kept'], 'place' => [ $entry['kept'], -1 ] ] ) );
+				// v1.14.0：它接的選單也不在這張表上：插在那個選單的位置。以前一律在最上面，接在它後面、沒存過的選單存檔時會跟著它跑到那個選單後面。
+				for ( $seen = []; ! isset( $place[ $after ] ) && isset( $pinned[ $after ] ) && ! isset( $seen[ $after ] ); $after = $pinned[ $after ] ) {
+					$seen[ $after ] = true;
+				}
+				$insert( array_merge( $entry, isset( $place[ $after ] ) ? [ 'place' => $place[ $after ], 'behind' => $after ] : [ 'order' => $entry['kept'], 'place' => [ $entry['kept'], -1 ] ] ) );
 			} else {
 				array_splice( $rows, $found + 1, 0, [ array_merge( $entry, [ 'place' => $rows[ $found ]['place'] ?? [ PHP_INT_MIN, 0 ] ] ) ] );
 			}
@@ -1006,6 +1033,8 @@ class YSPermissionAdmin {
 				'copy'   => $copy,
 				'custom' => ( null === $copy && ! empty( $entry['item']['custom'] ) ) ? ( $custom_by_key[ YSMenuRouter::slug_key( $item_slug ) ] ?? null ) : null,
 				'kept'   => $entry['kept'],
+				// v1.14.0：你自己看不到、也還沒有位置的選單（表上列在最後）。
+				'loose'  => ! empty( $entry['item']['access_hidden'] ) && null === $entry['kept'] && ! isset( $entry['saved']['order'] ),
 			];
 			self::render_item_row( 'wp_native', $entry['item'], $entry['saved'], $entry['order'], $promoted_urls, $extra );
 		}
@@ -1084,6 +1113,15 @@ class YSPermissionAdmin {
 		$skeleton = [];
 		$deferred = [];
 		$idx      = 0;
+		// v1.14.0：同一個代稱可能同時是頂層與它底下的第一個子選單（「文章」），各有各的列：名稱、順序、「顯示在」照自己那一列；
+		// 規則照代稱算，兩列都生效，顯示最後一列的。以前名稱這些也照最後一列，存檔就把子選單那一列的「顯示在」寫到頂層。
+		$own_rows = [];
+		$has_own  = is_callable( [ YSPermissionController::class, 'row_identity' ] ); // 見 suggested_rows()；1.13.0 的這一支外面叫不到，照以前用最後一列。
+		foreach ( $has_own ? $ys_cart_items : [] as $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) ) {
+				$own_rows[ YSPermissionController::row_identity( $row, 'ys_cart' ) ] = $row;
+			}
+		}
 		foreach ( $items as $item ) {
 			++$idx;
 			$slug = (string) ( $item['slug'] ?? '' );
@@ -1098,6 +1136,10 @@ class YSPermissionAdmin {
 				continue;
 			}
 			$saved = $saved_by_slug[ $slug ] ?? [];
+			if ( $has_own && [] !== $saved ) {
+				$saved = array_intersect_key( $saved, YSPermissionController::RULE_FIELDS + [ 'access_also' => 1 ] )
+					+ array_diff_key( $own_rows[ YSPermissionController::row_identity( $item, 'ys_cart' ) ] ?? [], YSPermissionController::RULE_FIELDS + [ 'access_also' => 1 ] );
+			}
 			$entry = [
 				'kind'  => 'item',
 				'order' => isset( $saved['order'] ) ? (int) $saved['order'] : ( $idx * 10 ),
@@ -1188,9 +1230,10 @@ class YSPermissionAdmin {
 		}
 
 		// 3) v1.13.0：頂層與分組標籤照主選單分頁那一份，每個頂層底下接它自己的子選單。
-		$native = YSPermissionController::get_all_admin_menu_items( true );
+		$native   = YSPermissionController::get_all_admin_menu_items( true );
+		$top_rows = self::suggested_rows() ?? $native_items;
 		[ $tokens, $descriptors ] = YSAllMenusTable::arrange(
-			self::wp_native_table( $native, self::saved_by_slug( $native_items, $native ), $native_items ),
+			self::wp_native_table( $native, self::saved_by_slug( $top_rows, $native ), $top_rows ),
 			$skeleton,
 			$descriptors
 		);
@@ -1452,6 +1495,24 @@ class YSPermissionAdmin {
 	}
 
 	/**
+	 * v1.14.0：現在的名稱跟原名不同時，列上寫出原名；「自訂顯示名稱」的提示寫留空會用哪一個名稱。只有建議排序給了名稱的站才有，
+	 * 其他站跟以前一樣。
+	 *
+	 * @param string $slug     左側選單上的代稱（空字串＝這一列沒有建議名稱）。
+	 * @param string $shown    現在的名稱。
+	 * @param string $override 這個欄位存的值。
+	 * @return array{0:string,1:string} [ 原名的 HTML（沒有就是空字串）, 欄位的提示 ]
+	 */
+	private static function name_notes( string $slug, string $shown, string $override ): array {
+		$notes = method_exists( YSMenuRouter::class, 'name_notes' ) ? YSMenuRouter::name_notes( $slug, $shown ) : [ 'original' => '', 'suggested' => '' ]; // 見 suggested_rows()。
+		$empty = '' !== $override ? $notes['suggested'] : ( '' !== $notes['original'] ? $shown : '' );
+		return [
+			'' === $notes['original'] ? '' : '<span class="ys-ec-copy-source ys-ec-original-name" data-name="' . esc_attr( $notes['original'] ) . '">原名：' . esc_html( $notes['original'] ) . '</span>',
+			'' === $empty ? '自訂顯示名稱（留空保留原名）' : '自訂顯示名稱（留空用「' . $empty . '」）',
+		];
+	}
+
+	/**
 	 * 渲染一般 menu item row（v2.39.0：compact + hide cb）
 	 *
 	 * 結構（單行 ~38px 高）：
@@ -1520,6 +1581,10 @@ class YSPermissionAdmin {
 			// v1.12.6：沒在這一頁動過就送回這個值，伺服器保留指定的位置（permission.js）。
 			$attrs .= ' data-kept-order="' . (int) $extra['kept'] . '"';
 		}
+		if ( ! empty( $extra['loose'] ) ) {
+			// v1.14.0：這一頁沒動過順序就照樣不記，別的帳號左側選單上才不會跟著變（permission.js）。
+			$attrs .= ' data-loose="1"';
+		}
 		// v1.13.0：全部選單分頁的頂層列參與主選單的排序；自己在 ys_cart 的順序值另外帶著，沒動就原樣送回。
 		$shown_under = $extra['shown_under'] ?? null;
 		foreach ( [ 'top' => 'data-top', 'list_order' => 'data-list-order', 'shown_under' => 'data-shown-under' ] as $k => $name ) {
@@ -1561,6 +1626,7 @@ class YSPermissionAdmin {
 		}
 
 		$is_sub = ( 'sub' === $level );
+		[ $original, $empty_means ] = $is_sub || null !== $copy || null !== $custom ? self::name_notes( '', '', '' ) : self::name_notes( $slug, $title, $title_override );
 		?>
 		<tr data-slug="<?php echo esc_attr( $slug ); ?>" data-level="<?php echo esc_attr( $level ); ?>" data-self-uid="<?php echo (int) $self_only_uid; ?>"<?php echo $attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- already escaped above ?>>
 			<?php if ( null !== $shown_under ) : // v1.13.0：換到別的上層顯示的固定接在那一組最後，不能拖。 ?>
@@ -1581,7 +1647,7 @@ class YSPermissionAdmin {
 					<strong><?php echo esc_html( $title ); ?></strong>
 					<code><?php echo esc_html( null !== $copy ? $copy['slug'] : ( null !== $custom ? (string) $custom['url'] : $slug ) ); ?></code>
 					<span class="level-badge<?php echo $is_sub ? ' level-sub' : ''; ?>"><?php echo $is_sub ? '子頁' : '頂層'; ?></span>
-					<?php echo self::follows_parent_badge( [ 'level' => $level, 'parent_slug' => $parent_slug ] + $saved, self::$cascading_parents ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串（這一列存的設定整份帶進去，access 與舊 roles 都看得到） ?>
+					<?php echo self::follows_parent_badge( [ 'level' => $level, 'parent_slug' => $parent_slug ] + $saved, self::$cascading_parents ) . $original; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 固定字串（這一列存的設定整份帶進去，access 與舊 roles 都看得到）；name_notes() 內已 escape ?>
 					<?php if ( $is_promoted_top ) : ?>
 						<span class="level-badge level-promoted" title="此項由「全部選單（含子選單）」的子頁提升而來；到該分頁取消勾選「升頂層」即可還原">已提升</span>
 					<?php endif; ?>
@@ -1610,7 +1676,7 @@ class YSPermissionAdmin {
 				<?php else : ?>
 					<input type="text" class="title-override-inline ys-ec-title-override"
 						value="<?php echo esc_attr( $title_override ); ?>"
-						placeholder="自訂顯示名稱（留空保留原名）">
+						placeholder="<?php echo esc_attr( $empty_means ); ?>">
 				<?php endif; ?>
 				<?php if ( 'wp_native' === $tab ) : // v1.7.0：任何頂層項都可以換圖示（以前只有複製項）。 ?>
 					<div class="ys-ec-icon-field">
@@ -1798,6 +1864,9 @@ class YSPermissionAdmin {
 			$self_only_uid = self::promoted_self_only_uid( (string) $d['key'], (string) ( $d['sub_slug'] ?? '' ), $self_only_uid );
 		}
 		$title_override  = (string) ( $own['title_override'] ?? '' );
+		if ( '' === $title_override && ! $is_copy ) { // v1.14.0：1.3.1 以前移上去的，名稱只存在子選單那一列；左側選單照它，這裡不列出來的話一存檔就不見。
+			$title_override = (string) ( $sub['title_override'] ?? '' );
+		}
 		$icon           = (string) ( $own['icon'] ?? '' );
 		$after          = isset( $own['after'] ) ? (string) $own['after'] : '';
 		// v1.7.0：逐項目權限（複製列用自己的列，提升列用子選單列，跟角色一樣）、開新分頁（存在頂層那一列）。
@@ -1821,10 +1890,6 @@ class YSPermissionAdmin {
 				$attrs .= ' data-group="' . esc_attr( $d['group'] ) . '"'; // WordPress 換過代稱的頂層就是這一頁：底下的子選單跟著它。
 			}
 		}
-		if ( [] === $own ) {
-			// v1.13.0：主選單分頁還沒有它的列（1.3.1 以前複製的）：存檔時把現在的位置記下來，不然它的順序值是 0、存完跳到最前面。
-			$attrs .= ' data-ys-placed="0"';
-		}
 		if ( $is_copy ) {
 			$class  = 'ys-ec-copy-top-row';
 			$attrs .= ' data-copy="1" data-copy-slug="' . esc_attr( (string) $d['copy_slug'] ) . '" data-copy-parent="' . esc_attr( (string) $d['copy_parent'] ) . '"';
@@ -1838,6 +1903,7 @@ class YSPermissionAdmin {
 			$badge_cls = 'level-promoted';
 			$badge_title = '由子選單移到主選單的頂層項（原位置已移除）；按「移回原位」還原';
 		}
+		[ $original, $empty_means ] = $is_copy ? self::name_notes( '', '', '' ) : self::name_notes( (string) $d['key'], (string) $d['title'], $title_override );
 		?>
 		<tr class="<?php echo esc_attr( $class ); ?>"<?php echo $attrs; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- already escaped above ?>>
 			<td class="ys-ec-drag-handle" title="拖拉以排序（放到想要的頂層選單後面）">&#x205E;&#x205E;</td>
@@ -1849,11 +1915,11 @@ class YSPermissionAdmin {
 					<strong><?php echo esc_html( (string) $d['title'] ); ?></strong>
 					<code><?php echo esc_html( $is_copy ? (string) $d['copy_slug'] : (string) $d['sub_slug'] ); ?></code>
 					<span class="level-badge <?php echo esc_attr( $badge_cls ); ?>" title="<?php echo esc_attr( $badge_title ); ?>"><?php echo esc_html( $badge ); ?></span>
-					<span class="ys-ec-copy-source">原位置：<?php echo esc_html( (string) ( $d['parent_title'] ?? '' ) ); ?> › <?php echo esc_html( (string) $d['title'] ); ?></span>
+					<span class="ys-ec-copy-source">原位置：<?php echo esc_html( (string) ( $d['parent_title'] ?? '' ) ); ?> › <?php echo esc_html( (string) $d['title'] ); ?></span><?php echo $original . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- name_notes() 內已 escape ?>
 				</div>
 				<input type="text" class="title-override-inline ys-ec-title-override"
 					value="<?php echo esc_attr( $title_override ); ?>"
-					placeholder="自訂顯示名稱（留空保留原名）">
+					placeholder="<?php echo esc_attr( $empty_means ); ?>">
 				<div class="ys-ec-icon-field">
 					<button type="button" class="ys-ec-icon-btn" aria-expanded="false" title="選擇圖示">
 						<span class="ys-ec-icon-preview" aria-hidden="true"></span>
@@ -2060,8 +2126,7 @@ class YSPermissionAdmin {
 							<label>
 								<input type="checkbox" class="visible-slug" value="<?php echo esc_attr( $slug ); ?>"
 									<?php checked( $picked ); ?>>
-								<span><?php echo esc_html( $title ); ?></span>
-								<code><?php echo esc_html( $slug ); ?></code>
+								<span><?php echo esc_html( $title ); ?> <code><?php echo esc_html( $slug ); ?></code></span>
 							</label>
 						<?php endforeach; ?>
 					</div>
@@ -2103,8 +2168,7 @@ class YSPermissionAdmin {
 						<?php foreach ( $all_slugs as $slug => $title ) : ?>
 							<label>
 								<input type="checkbox" class="visible-slug" value="<?php echo esc_attr( $slug ); ?>">
-								<span><?php echo esc_html( $title ); ?></span>
-								<code><?php echo esc_html( $slug ); ?></code>
+								<span><?php echo esc_html( $title ); ?> <code><?php echo esc_html( $slug ); ?></code></span>
 							</label>
 						<?php endforeach; ?>
 					</div>
@@ -2361,7 +2425,8 @@ class YSPermissionAdmin {
 			|| [] !== array_filter( array_map( 'sanitize_key', (array) ( $row['roles'] ?? [] ) ) ) ) {
 			return '';
 		}
-		return '<span class="level-badge" title="' . esc_attr( '上層的規則含底下的子選單（勾了「底下的子選單也照這個設定」，或移轉來的限制含子選單），這一列沒有自己的「誰看得到」，照上層判斷。' ) . '">跟著上層</span>';
+		$who = 'profile.php' === ( $row['slug'] ?? '' ) && 'users.php' === $parent ? '只有看得到使用者清單的帳號這樣；其他帳號的「個人資料」是自己的主選單，不受影響。' : '';
+		return '<span class="level-badge" title="' . esc_attr( '上層的規則含底下的子選單（勾了「底下的子選單也照這個設定」，或移轉來的限制含子選單），這一列沒有自己的「誰看得到」，照上層判斷。' . $who ) . '">跟著上層</span>';
 	}
 
 	/**
@@ -2389,8 +2454,9 @@ class YSPermissionAdmin {
 	 * v1.7.0：「僅限本人」兩個分頁不一致的選單數：側欄實際生效的綁定（後面的列蓋前面）跟直接開網址看的綁定（第一列）不同。
 	 *
 	 * @param array<string,mixed> $config
+	 * @param int|null            $kept   v1.14.0：回傳時是其中儲存時照原樣留著、不統一的（YSPermissionController::can_unify_self_only()）。
 	 */
-	private static function self_only_mismatch_count( array $config ): int {
+	private static function self_only_mismatch_count( array $config, ?int &$kept = null ): int {
 		$slugs = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( (array) ( $config[ $tab ]['items'] ?? [] ) as $row ) {
@@ -2399,10 +2465,15 @@ class YSPermissionAdmin {
 				}
 			}
 		}
-		$n = 0;
+		$n    = 0;
+		$kept = 0;
+		$asks = method_exists( YSPermissionController::class, 'can_unify_self_only' ); // 見 suggested_rows()；沒有就照以前，都說會統一。
 		foreach ( array_keys( $slugs ) as $slug ) {
-			if ( YSMenuRouter::effective_self_only_uid( (string) $slug, $config ) !== YSMenuRouter::url_self_only_uid( (string) $slug, $config ) ) {
+			$sidebar = YSMenuRouter::effective_self_only_uid( (string) $slug, $config );
+			$url     = YSMenuRouter::url_self_only_uid( (string) $slug, $config );
+			if ( $sidebar !== $url ) {
 				++$n;
+				$kept += ! $asks || YSPermissionController::can_unify_self_only( (string) $slug, $url, $sidebar ) ? 0 : 1;
 			}
 		}
 		return $n;
@@ -2439,6 +2510,7 @@ class YSPermissionAdmin {
 			$admins    = 'apply' === $access['super_admin'];
 			$menu_only = ! $link_only && 'menu_only' === $access['scope'];
 			$complex   = [] !== $other['roles'] || [] !== $other['users'];
+			$also      = array_values( array_filter( $roles, static fn( $r ): bool => is_string( $r ) && '' !== $r ) ); // v1.14.0：同一列另外存著的角色。
 		} else {
 			$picked    = array_values( array_filter( $roles, static fn( $r ): bool => is_string( $r ) && '' !== $r ) );
 			$mode      = [] !== $picked ? 'only' : 'any';
@@ -2446,6 +2518,7 @@ class YSPermissionAdmin {
 			$admins    = false;
 			$menu_only = false;
 			$complex   = false;
+			$also      = [];
 		}
 
 		$labels = [];
@@ -2486,6 +2559,7 @@ class YSPermissionAdmin {
 
 		return '<details class="ys-ec-roles ys-ec-access" data-mode="' . esc_attr( $mode ) . '"'
 			. ( null !== $access ? ' data-access="' . esc_attr( (string) wp_json_encode( $access ) ) . '"' : '' )
+			. ( [] !== $also ? ' data-roles="' . esc_attr( (string) wp_json_encode( $also ) ) . '"' : '' )
 			. ( $complex ? ' data-complex="1"' : '' ) . '>'
 			. '<summary class="ys-ec-roles__sum" title="誰看得到這個選單">' . esc_html( self::access_summary( $mode, $labels, $admins, $menu_only, $cascadable && $cascade, $subset_ok && $url_match ) ) . '</summary>'
 			. '<div class="ys-ec-roles__panel">'
@@ -2510,6 +2584,7 @@ class YSPermissionAdmin {
 					. '<p class="ys-ec-access__note">' . esc_html( self::URL_MATCH_NOTE ) . '</p>'
 				: '' )
 			. ( $complex ? '<p class="ys-ec-access__note">這一列同時有「只有」與「除了」兩種名單（匯入或手動寫入的規則）；沒改動就照原樣保留，改動後改成上面選的模式。</p>' : '' )
+			. ( [] !== $also ? '<p class="ys-ec-access__note">' . esc_html( '這一列另外只給這些角色：' . implode( '、', array_map( static fn( string $r ): string => (string) ( $choices[ $r ] ?? $r ), $also ) ) . '，兩個都符合才看得到。沒改動就照原樣保留，改動後只照上面選的。' ) . '</p>' : '' )
 			. '</div></details>';
 	}
 

@@ -19,12 +19,18 @@
  *     改成新網址（查詢字串原樣保留），寄出的信（重設密碼、新帳號、隱私請求確認）也帶新網址。
  *     例外：文章密碼表單（action=postpass）留在 wp-login.php，前台的密碼表單才不會公開新網址；復原模式的信也留在 wp-login.php
  *     （核心在外掛載入之前就處理那個連結）。
- *   - 沒登入的人：wp-login.php、單站的 wp-signup.php 顯示佈景主題的 404（或轉到指定的頁面）；wp-admin 轉到 wp-login.php
+ *   - 沒登入的人：wp-login.php、單站的 wp-signup.php、wp-register.php 顯示佈景主題的 404（或轉到指定的頁面）；wp-admin 轉到 wp-login.php
  *     （或指定的頁面），不在後台的環境裡載入佈景主題（有些佈景主題在 is_admin() 時不載入前台的程式）。wp-activate.php 那裡
  *     WordPress 不載入外掛（WP_INSTALLING），它轉去的 wp-login.php 一樣是 404。已登入的人照常。
  *     不看：admin-ajax.php、admin-post.php、WP-Cron、WP-CLI、REST、XML-RPC。放行：wp-login.php 的文章密碼送出（POST、action=postpass）、
  *     復原模式中、`ys_admin_menu_login_url_allow_request` filter 回 true 的請求（例如落在 wp-login.php 的單一登入）。
  *   - 核心的 /login、/admin、/dashboard 捷徑（wp_redirect_admin_locations）改成只對已登入的人轉址：沒登入的人從那裡會被帶到新網址。
+ *   - 轉址（v1.14.0，見 filter_redirect()）：沒登入、也看不出已經知道新網址的人，
+ *       後台範圍（wp-admin 底下全部，含 admin-ajax.php、admin-post.php）要求登入 → 轉到 wp-login.php，看到的跟直接打開它一樣；
+ *       目的地是訪客自己帶進來的 wp-login.php → 不換；
+ *       其他前台的登入轉址 → 照樣換成新網址。前台要不要先登入才能看是店家自己開的（會員專區、整站要登入），那裡的人本來就該到得了
+ *       登入頁；從請求分不出是哪一支外掛要求的，所以只認前台網址上的後台工具（BACKEND_QUERY）與訪客自己帶進來的目的地。
+ *     只看轉址與「強制重新登入」的網址；印在頁面、回應與信件裡的登入連結照舊（前台的登入彈窗、重設密碼信常從 admin-ajax.php 送出）。
  *
  * 不在匯出檔裡（匯入也不會改它）：登入網址是每個站自己的入口，跟著設定檔搬到別的站或交給別人，等於把新網址交出去。
  *
@@ -63,6 +69,12 @@ final class YSLoginUrl {
 		'xmlrpc', 'sitemap', 'cgi-bin',
 	];
 
+	/** 前台網址上、其實是後台工具的查詢參數（Gravity Forms 的預覽與列印）：要求登入時比照後台。 */
+	private const BACKEND_QUERY = [ 'gf_page' ];
+
+	/** admin-post.php 上「先登入再回來」的授權頁：YS MCP 的連線授權。 */
+	private const WAITING_ACTIONS = [ 'ys_mcp_authorize' ];
+
 	/** 沒登入的人打開時不能轉去的路徑第一段（會繞回登入或後台）。 */
 	private const REDIRECT_DENY = [ 'wp-login.php', 'wp-admin', 'wp-signup.php', 'wp-activate.php', 'login', 'admin', 'dashboard' ];
 
@@ -80,6 +92,15 @@ final class YSLoginUrl {
 	/** bootstrap() 時 vars.php 算出來的 $pagenow（本外掛改掉之前），用來判斷進來的是哪一支檔案。 */
 	private static string $entry = '';
 
+	/** 這個請求的人證明過自己是誰：本來登入著（後來登出也算）、剛登入成功、密碼已經對了正要去做第二步。 */
+	private static bool $vouched = false;
+
+	/** FILTER_ALLOW 或復原模式放行了這個請求。只問一次：整合的程式可能是用一次性的驗證。 */
+	private static bool $trusted = false;
+
+	/** 正在問 FILTER_ALLOW：回呼自己轉到登入頁時會再走到這裡，不能再問一次。 */
+	private static bool $asking = false;
+
 	/** 載入 wp-login.php 之前的 error_reporting（wp-login.php 會重跑 wp-load.php，把它改回預設）。 */
 	private static int $error_level = 0;
 
@@ -94,6 +115,9 @@ final class YSLoginUrl {
 		self::$redirect = '';
 		self::$kind     = '';
 		self::$entry    = '';
+		self::$vouched  = false;
+		self::$trusted  = false;
+		self::$asking   = false;
 
 		$cfg = self::effective();
 		if ( '' === $cfg['slug'] ) {
@@ -109,10 +133,13 @@ final class YSLoginUrl {
 		// 網址：任何環境都換（WP-CLI、WP-Cron、REST 寄出的信也要帶新網址）。晚一點跑，其他外掛改過的網址也接得到。
 		add_filter( 'site_url', [ self::class, 'filter_url' ], 9999 );
 		add_filter( 'network_site_url', [ self::class, 'filter_url' ], 9999 );
-		foreach ( [ 'login_url', 'logout_url', 'lostpassword_url', 'register_url' ] as $hook ) {
+		foreach ( [ 'logout_url', 'lostpassword_url', 'register_url' ] as $hook ) {
 			add_filter( $hook, [ self::class, 'filter_url' ], 9999 );
 		}
-		add_filter( 'wp_redirect', [ self::class, 'filter_url' ], 9999 );
+		add_filter( 'login_url', [ self::class, 'filter_login_url' ], 9999, 3 );
+		add_filter( 'wp_redirect', [ self::class, 'filter_redirect' ], 9999 );
+		add_action( 'wp_login', [ self::class, 'vouch' ], 10, 0 );
+		add_action( 'wp_logout', [ self::class, 'note_logout' ] );
 		add_filter( 'recovery_mode_begin_url', [ self::class, 'filter_recovery_begin_url' ], 9999, 3 );
 		// 不把新網址加進推測式載入（speculation rules）的排除清單：那份清單印在每個前台頁面的 <head>，等於公開新網址。
 
@@ -540,15 +567,22 @@ final class YSLoginUrl {
 
 	/** 這個請求是不是新網址：slug、slug_alias（大小寫或結尾斜線不同）、空字串。 */
 	private static function classify(): string {
-		$path = self::request_path();
+		return self::match_url( self::request_path(), $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只判斷是不是登入網址
+	}
+
+	/**
+	 * 這個路徑（解碼後）與查詢參數是不是新網址：slug、slug_alias（大小寫或結尾斜線不同）、空字串。
+	 *
+	 * @param array<mixed> $query
+	 */
+	private static function match_url( string $path, array $query ): string {
 		if ( '' === $path ) {
 			return '';
 		}
-		// 請求的路徑已經解碼，網站網址的路徑也解碼再比（裝在中文名稱的子目錄時）。
+		// 路徑已經解碼，網站網址的路徑也解碼再比（裝在中文名稱的子目錄時）。
 		if ( ! self::pretty() ) {
 			$home = rawurldecode( self::home_path() );
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只判斷是不是登入網址
-			$flag = isset( $_GET[ self::$slug ] ) && '' === $_GET[ self::$slug ];
+			$flag = isset( $query[ self::$slug ] ) && '' === $query[ self::$slug ];
 			return $flag && in_array( $path, [ $home, $home . '/', $home . '/index.php' ], true ) ? 'slug' : '';
 		}
 		$canonical = rawurldecode( self::login_path() );
@@ -580,7 +614,7 @@ final class YSLoginUrl {
 	}
 
 	/**
-	 * wp_loaded（最後）：新網址載入 wp-login.php；沒登入的人打開 wp-login.php、wp-signup.php、wp-activate.php、wp-admin 時擋下。
+	 * wp_loaded（最後）：新網址載入 wp-login.php；沒登入的人打開 wp-login.php、wp-signup.php、wp-activate.php、wp-register.php、wp-admin 時擋下。
 	 */
 	public static function route(): void {
 		if ( ! self::$active ) {
@@ -595,6 +629,14 @@ final class YSLoginUrl {
 			return;
 		}
 		if ( is_user_logged_in() ) {
+			self::vouch(); // 接下來登出、轉去登入頁也照舊。
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只看有沒有要求重新登入
+			$back = 'wp-login.php' === self::$entry && empty( $_REQUEST['reauth'] ) ? self::waiting_url() : '';
+			if ( '' !== $back ) { // 核心對已登入的人只會再顯示一次登入表單。
+				nocache_headers();
+				wp_safe_redirect( $back );
+				exit;
+			}
 			return;
 		}
 		$where = self::blocked_entry();
@@ -612,6 +654,9 @@ final class YSLoginUrl {
 		if ( 'wp-signup.php' === self::$entry || 'wp-activate.php' === self::$entry ) {
 			return 'signup';
 		}
+		if ( str_contains( self::request_path(), '/wp-register.php' ) ) { // 舊的註冊網址：沒有這個檔案，核心認得它，會轉到註冊頁。
+			return 'signup';
+		}
 		if ( is_admin() && ! wp_doing_ajax() && ! wp_doing_cron() && 'admin-post.php' !== self::$entry ) {
 			return 'admin';
 		}
@@ -619,32 +664,269 @@ final class YSLoginUrl {
 	}
 
 	private static function allowed( string $where ): bool {
+		// 文章密碼的送出進得了 wp-login.php，但不是信任的流程：表單帶來的目的地一樣是訪客自己給的。
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- 文章密碼表單本來就沒有 nonce
+		if ( 'wp-login' === $where && 'POST' === self::method() && 'postpass' === self::login_action() && isset( $_POST['post_password'] ) && is_string( $_POST['post_password'] ) ) {
+			return true;
+		}
+		return self::trusted( $where );
+	}
+
+	/** 復原模式中（wp-login.php），或整合用的 filter 放行。 */
+	private static function trusted( string $where ): bool {
+		if ( self::$trusted ) {
+			return true;
+		}
+		if ( 'wp-login' === $where && function_exists( 'wp_is_recovery_mode' ) && wp_is_recovery_mode() ) {
+			self::$trusted = true;
+			return true;
+		}
+		if ( self::$asking ) {
+			return false; // 還沒說要放行。
+		}
 		$context = [
 			'where'  => $where,
 			'action' => 'wp-login' === $where ? self::login_action() : '',
 			'method' => self::method(),
 		];
-		if ( 'wp-login' === $where ) {
-			if ( function_exists( 'wp_is_recovery_mode' ) && wp_is_recovery_mode() ) {
-				return true;
-			}
-			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- 文章密碼表單本來就沒有 nonce
-			if ( 'POST' === $context['method'] && 'postpass' === $context['action'] && isset( $_POST['post_password'] ) && is_string( $_POST['post_password'] ) ) {
-				return true;
-			}
-		}
 		/**
 		 * 讓信任的流程進得了 wp-login.php、wp-signup.php／wp-activate.php 或 wp-admin（沒登入的人）。回傳 true 才放行。
+		 * v1.14.0 起，後台範圍的請求（含 admin-ajax.php、admin-post.php）要轉去登入頁時也問：放行的照樣轉到新網址。
 		 *
 		 * @param bool  $allow   預設 false。
 		 * @param array $context where（wp-login、signup、admin）、action（wp-login.php 實際會用的 action，原字串、來自請求）、method。
 		 */
-		return true === apply_filters( self::FILTER_ALLOW, false, $context );
+		self::$asking = true;
+		try {
+			self::$trusted = true === apply_filters( self::FILTER_ALLOW, false, $context );
+		} finally {
+			self::$asking = false;
+		}
+		return self::$trusted;
 	}
 
-	private static function block( string $where ): void {
+	/* ─────────────────────────── 轉址（v1.14.0） ─────────────────────────── */
+
+	/** 這個請求的人證明過自己是誰，接下來的轉址照舊換成新網址（wp_login 時、轉去兩步驟登入的第二步之前也呼叫）。 */
+	public static function vouch(): void {
+		self::$vouched = true;
+	}
+
+	/**
+	 * wp_logout：剛才登入著的人登出。沒登入的人觸發的登出（編號 0）不算。
+	 *
+	 * @param mixed $user_id
+	 */
+	public static function note_logout( $user_id = 0 ): void {
+		if ( is_numeric( $user_id ) && (int) $user_id > 0 ) {
+			self::vouch();
+		}
+	}
+
+	/**
+	 * login_url：同 filter_url()；「強制重新登入」的網址（auth_redirect() 用的那一種）在後台範圍不給沒登入的人新網址。
+	 *
+	 * @param mixed $url
+	 * @param mixed $redirect
+	 * @param mixed $force_reauth
+	 * @return mixed
+	 */
+	public static function filter_login_url( $url, $redirect = '', $force_reauth = false ) {
+		$url = self::filter_url( $url );
+		// 還不知道現在是誰時不問（問了會提早決定，其他外掛的登入方式還沒掛上）；真的轉址時 filter_redirect() 會再看一次。
+		if ( true !== $force_reauth || ! isset( $GLOBALS['current_user'] ) || ! self::is_new_url( $url ) || ! self::must_hide() ) {
+			return $url;
+		}
+		return self::to_wp_login( $url );
+	}
+
+	/**
+	 * wp_redirect：指向 wp-login.php 的換成新網址；不能讓這個人看到新網址時反過來，換回 wp-login.php（那裡會擋下）。
+	 *
+	 * @param mixed $location
+	 * @return mixed
+	 */
+	public static function filter_redirect( $location ) {
+		$new = self::filter_url( $location );
+		$raw = $new !== $location; // 目的地寫的是 wp-login.php
+		if ( ! $raw && ! self::is_new_url( $location ) ) {
+			return $location;
+		}
+		if ( self::must_hide() ) {
+			if ( $raw && ! self::$asking ) { // FILTER_ALLOW 的回呼自己轉的不原樣放：到了 wp-login.php 又會問它，會繞圈。
+				return $location;
+			}
+			$where = self::blocked_entry();
+			if ( 'wp-login' === $where || 'signup' === $where ) {
+				self::block( $where, did_action( 'wp_loaded' ) > 0 ); // 已經在會被擋下的網址上：換回 wp-login.php 會繞圈，直接擋。
+			}
+			return self::to_wp_login( $location );
+		}
+		return $raw && self::is_outsider() && self::brought_by_visitor() ? $location : $new;
+	}
+
+	/** 沒登入、不在新網址上，也看不出已經知道新網址的人。還不知道現在是誰時當成沒登入：已登入的人轉到 wp-login.php 一樣打得開。 */
+	private static function is_outsider(): bool {
+		return '' === self::$kind && ! self::$vouched && ! self::$trusted
+			&& ! ( isset( $GLOBALS['current_user'] ) && is_user_logged_in() ) && ! self::came_from_new_url();
+	}
+
+	/** 這個請求要求登入時，不能把新網址告訴這個人：後台範圍與會被擋下的網址。 */
+	private static function must_hide(): bool {
+		if ( ! self::is_outsider() ) {
+			return false;
+		}
+		$where = self::blocked_entry();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只看有沒有
+		if ( '' === $where && ( is_admin() || [] !== array_intersect_key( array_flip( self::BACKEND_QUERY ), $_GET ) ) ) {
+			$where = 'admin'; // admin-ajax.php、admin-post.php、前台網址上的後台工具
+		}
+		return '' !== $where && ! self::trusted( $where );
+	}
+
+	/** 來源頁或表單欄位就是新網址：這個人已經知道了（例如別的外掛放在登入頁上、送到 admin-post.php 的表單）。 */
+	private static function came_from_new_url(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- 只拿來比對
+		foreach ( array_merge( [ $_SERVER['HTTP_REFERER'] ?? '' ], array_values( $_GET ), array_values( $_POST ) ) as $value ) {
+			if ( self::is_new_url( $value ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 目的地的 wp-login.php 是不是訪客自己帶進來的：查詢參數、表單欄位、網址、來源頁裡提到它，或 cookie 的值就是它。
+	 * 寧可多認：多認的結果只是跟直接打開 wp-login.php 一樣。
+	 */
+	private static function brought_by_visitor(): bool {
+		// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- 只拿來比對
+		$given = [ $_GET, $_POST, $_SERVER['REQUEST_URI'] ?? '', $_SERVER['HTTP_REFERER'] ?? '' ];
+		foreach ( $_COOKIE as $value ) {
+			$value = is_string( $value ) ? stripslashes( $value ) : '';
+			// 統計用的 cookie 會記下到過的網址，只是提到的不算；中間夾了別的字、整理過才看得出來的算。
+			if ( self::filter_url( $value ) !== $value || self::mentions_wp_login( str_ireplace( 'wp-login.php', '', $value ) ) ) {
+				return true;
+			}
+		}
+		// phpcs:enable
+		$found = false;
+		array_walk_recursive(
+			$given,
+			static function ( $value ) use ( &$found ): void {
+				$found = $found || ( is_string( $value ) && self::mentions_wp_login( $value ) );
+			}
+		);
+		return $found;
+	}
+
+	/** 這段文字裡有沒有 wp-login.php。轉址之前，核心與外掛可能會先解碼（網址編碼、HTML 編碼，最多當成兩次），每一種都看。 */
+	private static function mentions_wp_login( string $text ): bool {
+		$texts = [ $text ];
+		for ( $i = 0; $i < 3; $i++ ) {
+			$next = [];
+			foreach ( $texts as $text ) {
+				if ( self::spells_wp_login( $text ) ) {
+					return true;
+				}
+				array_push( $next, rawurldecode( $text ), html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+			}
+			$texts = array_unique( array_diff( $next, $texts ) );
+		}
+		return false;
+	}
+
+	/**
+	 * 拿掉標籤與不合法的字之後，會不會剛好拼成 wp-login.php。每個外掛拿掉標籤的寫法不同（連不連內容、認不認得引號裡的 >），
+	 * 所以不照某一種寫法：「<」到後面任何一個「>」都當成可能被拿掉。從頭到尾只看一遍，文字很長也不會變慢。
+	 */
+	private static function spells_wp_login( string $text ): bool {
+		$name = 'wp-login.php';
+		// 名稱裡沒有 0～9、a～f：% 編碼與空字元的殘留連同這些字一起拿掉，不影響比對。
+		$text = strtolower( (string) preg_replace( '/[^g-z.\-<>]/i', '', $text ) );
+		if ( false === strpos( $text, '<' ) ) {
+			return str_contains( str_replace( '>', '', $text ), $name );
+		}
+		$at = []; // 每個字出現在名稱的哪幾個位置（用位元表示）。
+		foreach ( str_split( $name ) as $i => $char ) {
+			$at[ $char ] = ( $at[ $char ] ?? 0 ) | ( 1 << $i );
+		}
+		$done    = 1 << strlen( $name );
+		$matched = 1; // 第 n 個位元＝到這裡剛好對上名稱的前 n 個字。
+		$opened  = 0; // 遇到「<」時對到哪裡：之後的每個「>」都可以從那裡接下去。
+		for ( $i = 0, $length = strlen( $text ); $i < $length; $i++ ) {
+			$char = $text[ $i ];
+			if ( '<' === $char ) {
+				$opened |= $matched;
+			} elseif ( '>' === $char ) {
+				$matched |= $opened;
+			} else {
+				$matched = 1 | ( ( $matched & ( $at[ $char ] ?? 0 ) ) << 1 );
+				if ( 0 !== ( $matched & $done ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 這是不是本站的新網址（完整網址、// 開頭、/ 開頭；查詢字串不拘）。
+	 *
+	 * @param mixed $url
+	 */
+	private static function is_new_url( $url ): bool {
+		if ( ! self::$active || ! is_string( $url ) || false === stripos( $url, self::$slug ) ) {
+			return false;
+		}
+		$parts = wp_parse_url( 0 === strpos( $url, '//' ) ? 'http:' . $url : $url );
+		if ( ! is_array( $parts ) || ( isset( $parts['host'] ) && ! in_array( strtolower( $parts['host'] ), self::own_hosts(), true ) ) ) {
+			return false;
+		}
+		parse_str( $parts['query'] ?? '', $query );
+		return '' !== self::match_url( rawurldecode( $parts['path'] ?? '' ), $query );
+	}
+
+	/** 新網址換回 wp-login.php，其他參數與 #片段原樣。 */
+	private static function to_wp_login( string $url ): string {
+		$hash     = strpos( $url, '#' );
+		$fragment = false === $hash ? '' : substr( $url, $hash );
+		$url      = false === $hash ? $url : substr( $url, 0, $hash );
+		$question = strpos( $url, '?' );
+		$query    = false === $question ? [] : explode( '&', substr( $url, $question + 1 ) );
+		if ( ! self::pretty() ) { // 沒用固定網址時代稱本身就是一個參數
+			$query = array_filter( $query, static fn( string $pair ): bool => self::$slug !== rawurldecode( explode( '=', $pair )[0] ) );
+		}
+		return self::raw_wp_login_url() . ( [] !== $query ? '?' . implode( '&', $query ) : '' ) . $fragment;
+	}
+
+	/**
+	 * 授權連線的頁面（WAITING_ACTIONS）把沒登入的人送來 wp-login.php 時，要回去的授權頁網址；不是這種情況回空字串。
+	 * block() 用它寫清楚要先登入（不讓人以為壞了，也不寫出新網址）；登入後重新整理，route() 帶回授權頁。
+	 */
+	private static function waiting_url(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- 只拿來比對
+		$to = isset( $_GET['redirect_to'] ) && is_string( $_GET['redirect_to'] ) ? wp_unslash( $_GET['redirect_to'] ) : '';
+		if ( '' === $to || ! in_array( self::method(), [ 'GET', 'HEAD' ], true ) || 0 !== strpos( $to, admin_url( 'admin-post.php' ) . '?' ) ) {
+			return '';
+		}
+		parse_str( (string) wp_parse_url( $to, PHP_URL_QUERY ), $query );
+		$action = $query['action'] ?? '';
+		return is_string( $action ) && in_array( $action, self::WAITING_ACTIONS, true ) && false !== has_action( 'admin_post_nopriv_' . $action ) ? $to : '';
+	}
+
+	/** @param bool $ready 佈景主題能不能用了（wp_loaded 之前還有外掛沒準備好，只顯示一句話）。 */
+	private static function block( string $where, bool $ready = true ): void {
 		// 轉址不能再經過本外掛換網址（會把 wp-login.php 換成新網址）。
-		remove_filter( 'wp_redirect', [ self::class, 'filter_url' ], 9999 );
+		remove_filter( 'wp_redirect', [ self::class, 'filter_redirect' ], 9999 );
+		if ( $ready && 'wp-login' === $where && '' !== self::waiting_url() ) {
+			nocache_headers();
+			wp_die(
+				esc_html__( '請先在同一個瀏覽器登入這個網站的後台，再回到這一頁重新整理，就會繼續連線。', 'ys-admin-menu' ),
+				esc_html__( '請先登入後台', 'ys-admin-menu' ),
+				[ 'response' => 403 ]
+			);
+		}
 		if ( '' !== self::$redirect ) {
 			wp_safe_redirect( home_url( self::$redirect ), 302 );
 			exit;
@@ -654,7 +936,11 @@ final class YSLoginUrl {
 			wp_redirect( self::raw_wp_login_url(), 302 ); // phpcs:ignore WordPress.Security.SafeRedirect.wp_redirect_wp_redirect -- 自己的網址
 			exit;
 		}
-		self::render_404();
+		if ( $ready ) {
+			self::render_404();
+		}
+		nocache_headers();
+		wp_die( '找不到這個頁面。', '', [ 'response' => 404 ] ); // 可能還在載入外掛，這時候不能翻譯。
 	}
 
 	/** 佈景主題的 404（跟一般找不到的網址一樣），HEAD 只回狀態。 */
@@ -686,8 +972,15 @@ final class YSLoginUrl {
 		exit;
 	}
 
-	/** 載入 wp-login.php（跟真的打開它一樣），然後結束這個請求。 */
+	/**
+	 * 載入 wp-login.php（跟真的打開它一樣），然後結束這個請求。
+	 * 快取外掛與 CDN 認得 wp-login.php、不認得新網址，所以這一頁自己說不可以快取。不快取的標頭 wp-login.php 會送，這裡不重複送。
+	 */
 	private static function serve_login(): void {
+		if ( ! defined( 'DONOTCACHEPAGE' ) ) {
+			define( 'DONOTCACHEPAGE', true ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedConstantFound -- 快取外掛共用的常數
+		}
+		add_filter( 'nocache_headers', [ self::class, 'no_store' ], PHP_INT_MAX );
 		self::$error_level = error_reporting();
 		add_action( 'login_init', [ self::class, 'restore_error_level' ], PHP_INT_MIN );
 		self::require_login_screen();
@@ -708,6 +1001,18 @@ final class YSLoginUrl {
 			$html_link, $query, $query_component, $rememberme, $rememberme_help_text, $aria_describedby, $has_errors,
 			$login_script, $url;
 		require ABSPATH . 'wp-login.php';
+	}
+
+	/**
+	 * wp-login.php 送的不快取標頭：WordPress 6.7 以前，沒登入的人少了 no-store 與 private，補成一樣的。
+	 *
+	 * @param mixed $headers
+	 * @return array<string, mixed>
+	 */
+	public static function no_store( $headers ): array {
+		$headers                  = is_array( $headers ) ? $headers : [];
+		$headers['Cache-Control'] = 'no-cache, must-revalidate, max-age=0, no-store, private';
+		return $headers;
 	}
 
 	/** login_init（最前面）：wp-login.php 重跑 wp-load.php 時改掉的 error_reporting 改回來（WP_DEBUG 的站）。 */

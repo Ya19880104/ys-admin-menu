@@ -33,6 +33,8 @@ use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Menu\YSMenuConfigBridge;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSuggestedOrder;
+use YangSheep\AdminMenu\Menu\YSSuggestedOrderChoice;
 
 class YSPermissionController {
 
@@ -172,6 +174,7 @@ class YSPermissionController {
 			'site'        => get_site_url(),
 			'exported_at' => gmdate( 'c' ),
 			'menu'        => (array) get_option( YSMenuRouter::OPTION_KEY, [] ),
+			'suggested_order' => YSSuggestedOrderChoice::choice(), // v1.14.0：要不要用建議排序（auto＝沒選過）。
 			// 匯出實際生效的樣式（已存的值疊上預設值）。從沒存過樣式的站若只匯出空陣列，
 			// 匯入端會把它存成「停用」，外觀就和來源站不一樣了。
 			'theme'       => \YangSheep\AdminMenu\Theme\YSAdminThemeRenderer::effective_config(),
@@ -232,12 +235,28 @@ class YSPermissionController {
 			}
 			$existing['wp_native']['user_overrides'] = $legacy_map;
 
+			// v1.14.0：順序是從哪一套建議排序存下來的，跟著順序一起過去。
+			$from = YSSuggestedOrder::fixed_set( [ 'wp_native' => [ 'items' => $existing['wp_native']['items'] ] + (array) ( $menu['wp_native'] ?? [] ) ] );
+			if ( '' !== $from ) {
+				$existing['wp_native'][ YSSuggestedOrder::FROM ] = $from;
+			}
+
 			// v1.7.0：設定裡指到這個站上沒有的帳號（僅限本人、指定帳號、使用者覆寫）：照樣匯入，回傳提示讓管理員檢查。
 			$warnings = self::unknown_user_warnings( $existing );
 			if ( ! YSMenuConfigBridge::save_authoritative( self::stamp_schema( YSMenuRouter::strip_invalid_url_match( YSMenuRouter::strip_invalid_cascade( $existing ) ) ) ) ) {
 				return self::import_failed( $done, '選單與權限' );
 			}
+			// v1.14.0：匯入之前就打開的設定頁還是舊的順序、名稱與權限，不讓它存回來（存檔時回 409，請重新整理）。
+			YSMenuMovesMigrator::bump_import_seq();
 			$done[] = '選單與權限';
+		}
+
+		// v1.14.0：要不要用建議排序。舊版的匯出檔沒有這一項，照這個站原本的。
+		if ( in_array( $payload['suggested_order'] ?? null, [ 'auto', 'on', 'off' ], true ) ) {
+			if ( ! YSSuggestedOrderChoice::choose( $payload['suggested_order'] ) ) {
+				return self::import_failed( $done, '左側選單的排序' );
+			}
+			$done[] = '左側選單的排序';
 		}
 
 		// 2. theme（原生選單樣式）
@@ -452,6 +471,7 @@ class YSPermissionController {
 	 *     其他呼叫（REST 直接送、舊頁面）跟同一個分頁已存的值比。
 	 *   - 改了：兩個分頁都改成新的值（勾掉＝兩邊都解除）。同一個選單有好幾個改動時，有設定的勝過沒設定的，都有設定時後面的列勝。
 	 *   - 沒改：兩個分頁統一成存檔前側欄實際生效的值（有設定的勝過沒設定的；兩邊帳號不同時是後面的列，跟側欄一樣）。
+	 *     v1.14.0：設定頁沒改、統一會讓綁定的帳號多看到東西的（can_unify_self_only()），側欄與網址照存檔前的，各看各的。
 	 *
 	 * @param array<string,mixed>                                                                         $config 已合併這次送出內容的設定。
 	 * @param array<int, array{tab:string, rows:array<int,mixed>, basis:string, shown?:array<string,int>}> $synced 這次送出的分頁與列（已清理）。
@@ -471,21 +491,28 @@ class YSPermissionController {
 		$effective = YSMenuRouter::sidebar_self_only_map( $before );
 		$sent      = [];
 		$changed   = [];
+		$from_page = [];
 		foreach ( $synced as $part ) {
 			$now = self::self_only_by_key( $part['rows'], $copy );
 			$was = 'effective' === $part['basis']
 				? (array) ( $part['shown'] ?? [] ) + $effective
 				: self::self_only_by_key( (array) ( $before[ $part['tab'] ]['items'] ?? [] ), $copy );
 			foreach ( $now as $key => $uid ) {
-				$sent[ $key ] = true;
+				$sent[ $key ]      = true;
+				$from_page[ $key ] = ( $from_page[ $key ] ?? true ) && 'effective' === $part['basis'];
 				if ( $uid !== ( $was[ $key ] ?? 0 ) && ( $uid > 0 || ! isset( $changed[ $key ] ) ) ) {
 					$changed[ $key ] = $uid;
 				}
 			}
 		}
-		$want = [];
+		$want  = [];
+		$first = [];
 		foreach ( array_keys( $sent ) as $key ) {
 			$want[ $key ] = $changed[ $key ] ?? ( $effective[ $key ] ?? 0 );
+			$url          = YSMenuRouter::url_self_only_uid( (string) $key, $before );
+			if ( ! isset( $changed[ $key ] ) && $from_page[ $key ] && $url !== $want[ $key ] && ! self::can_unify_self_only( (string) $key, $url, $want[ $key ] ) ) {
+				$first[ $key ] = $url; // 網址看第一列，側欄看最後一個有綁的。
+			}
 		}
 		if ( [] === $want ) {
 			return $config;
@@ -496,13 +523,31 @@ class YSPermissionController {
 					continue;
 				}
 				$key = YSMenuRouter::slug_key( $row['slug'] );
-				if ( isset( $want[ $key ] ) && ! ( 'wp_native' === $tab && isset( $copy[ $key ] ) )
-					&& (int) ( $row['self_only_uid'] ?? 0 ) !== $want[ $key ] ) {
-					$config[ $tab ]['items'][ $i ]['self_only_uid'] = $want[ $key ];
+				if ( ! isset( $want[ $key ] ) || ( 'wp_native' === $tab && isset( $copy[ $key ] ) ) ) {
+					continue;
+				}
+				$uid = $first[ $key ] ?? $want[ $key ];
+				unset( $first[ $key ] );
+				if ( (int) ( $row['self_only_uid'] ?? 0 ) !== $uid ) {
+					$config[ $tab ]['items'][ $i ]['self_only_uid'] = $uid;
 				}
 			}
 		}
 		return $config;
+	}
+
+	/**
+	 * v1.14.0：「僅限本人」側欄與直接開網址看的帳號不同時，這一頁沒改就存檔，能不能統一成側欄那一個。
+	 *
+	 * 網址綁給另一個帳號的不行：側欄那個帳號會變成打得開。網址沒綁的可以（其他帳號變成打不開，設定頁有寫），除非側欄那個帳號現在被
+	 * 其他規則擋著：綁給他之後就不看那些規則了。
+	 *
+	 * @param string $slug    選單。
+	 * @param int    $url     直接開網址看的帳號（0＝沒綁）。
+	 * @param int    $sidebar 側欄看的帳號。
+	 */
+	public static function can_unify_self_only( string $slug, int $url, int $sidebar ): bool {
+		return 0 === $url && $sidebar > 0 && YSMenuRouter::current_user_can_access_admin_slug( $slug, $sidebar );
 	}
 
 	/**
@@ -610,22 +655,30 @@ class YSPermissionController {
 	 * v1.12.6：主選單分頁存檔時，指定位置（after）的列彼此的先後照已存的：接在同一個選單後面的幾項，側欄照存下的先後排，在這一頁改不了
 	 * （拖過、改過數字的已經不帶 after）。管理員自己看不到的不在表格上、存檔時接在最後，以前存一次，看得到的帳號那裡先後就反過來。
 	 *
-	 * @param array<int, mixed> $rows   合併好、準備存的 wp_native 列。
-	 * @param array<int, mixed> $stored 已存的 wp_native 列。
+	 * v1.14.0：換到別的上層顯示的項目（ys_cart 的 display_parent）也一樣：側欄照存下的先後一個一個搬過去，在設定頁拖不動。同一列存了兩次的
+	 * 一起排，最後一次的還是在最後（名稱、順序值以它為準）。
+	 *
+	 * @param array<int, mixed> $rows   合併好、準備存的列。
+	 * @param array<int, mixed> $stored 已存的列。
+	 * @param string            $field  'after'（wp_native）| 'display_parent'（ys_cart）。
 	 * @return array<int, mixed>
 	 */
-	private static function keep_anchored_order( array $rows, array $stored ): array {
-		$key = static fn( $row ): string => is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) && is_string( $row['after'] ?? null )
-			? YSMenuRouter::slug_key( $row['slug'] )
-			: '';
+	private static function keep_anchored_order( array $rows, array $stored, string $field = 'after' ): array {
+		$id    = static fn( $row ): string => is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) ? self::row_identity( $row, 'after' === $field ? 'wp_native' : 'ys_cart' ) : '';
+		$moved = []; // 換到別的上層顯示的選單
+		foreach ( 'after' === $field ? [] : $rows as $row ) {
+			$moved[ is_string( $row[ $field ] ?? null ) ? $id( $row ) : '' ] = true;
+		}
+		$key = static fn( $row ): string => is_string( $row[ $field ] ?? null ) || isset( $moved[ $id( $row ) ] ) ? $id( $row ) : '';
 		$was = []; // 選單 => 已存的第幾列（同一個選單有兩列時，側欄用第一列）
 		foreach ( array_values( $stored ) as $i => $row ) {
-			$was[ $key( $row ) ] ??= $i;
+			$was[ $key( $row ) ][] = $i;
 		}
 		$at = []; // 準備存的第幾列 => 已存的第幾列
 		foreach ( $rows as $i => $row ) {
-			if ( '' !== $key( $row ) && isset( $was[ $key( $row ) ] ) ) {
-				$at[ $i ] = $was[ $key( $row ) ];
+			$k = $key( $row );
+			if ( '' !== $k && isset( $was[ $k ] ) ) {
+				$at[ $i ] = count( $was[ $k ] ) > 1 ? array_shift( $was[ $k ] ) : $was[ $k ][0];
 			}
 		}
 		$places = array_keys( $at );
@@ -655,7 +708,8 @@ class YSPermissionController {
 		$config = YSMenuRouter::get_config();
 		// v1.12.0：有勾「底下的子選單也照這個設定」的上層時，先把後台選單跑一次（跟列舉 REST 同一個做法），
 		// 試算才看得到這次請求登記的「子頁 → 上層」（設定裡沒有那一頁的列也算得到）。
-		if ( YSMenuRouter::has_cascade_rows( $config ) ) {
+		$cascades = YSMenuRouter::has_cascade_rows( $config );
+		if ( $cascades ) {
 			// v1.11.1 合入：其他外掛在 admin_menu 出錯時，「子頁 → 上層」只登記了一半，試算會算錯，跟列舉一樣回 500
 			//（直接結束請求時由關機檢查補送 500 ys_admin_menu_enumeration_interrupted）；說明寫的是試算。
 			$failure = self::ensure_admin_menu_populated( self::FIRING_FOR_PREVIEW );
@@ -684,19 +738,24 @@ class YSPermissionController {
 			if ( '' === $slug ) {
 				continue;
 			}
-			$page = YSMenuRouter::is_external_url( $slug ) ? '' : self::preview_page_of( $slug );
+			// v1.14.0：有勾串聯的上層時，底下帶參數的連結各種寫法都連參數一起算，跟守門一樣。
+			// 更新外掛後的一兩秒，YSMenuRouter 可能還是舊的，沒有 link_request()：照以前的算。
+			$link = $cascades && method_exists( YSMenuRouter::class, 'link_request' ) ? YSMenuRouter::link_request( $slug ) : null;
+			$page = $link['page'] ?? ( YSMenuRouter::is_external_url( $slug ) ? '' : self::preview_page_of( $slug ) );
 			// v1.13.0：本外掛自己的頁還要看「外掛使用權限」：沒被指定的管理員側欄沒有，網址也進不去。
 			$can = ( '' === $cap || user_can( $uid, $cap ) ) && YSAccess::own_page_allows( $page, $uid );
 			if ( 'page' === $kind ) {
 				$sidebar = null;
 			} elseif ( 'copy' === $kind ) {
 				$sidebar = YSMenuRouter::copy_allows( $slug, $parent, $config, $uid );
+			} elseif ( 'sub' === $kind && 'profile.php' === $slug && 'users.php' === $parent && ! user_can( $uid, 'list_users' ) ) {
+				$sidebar = YSMenuRouter::sidebar_allows( $slug, true, $config, $uid ); // v1.14.0：沒有使用者清單權限的帳號，「個人資料」是自己的主選單。
 			} elseif ( 'sub' === $kind ) {
 				$sidebar = YSMenuRouter::sidebar_allows( $parent, true, $config, $uid ) && YSMenuRouter::sidebar_allows( $slug, false, $config, $uid, [], $parent );
 			} else {
 				$sidebar = YSMenuRouter::sidebar_allows( $slug, true, $config, $uid );
 			}
-			$params = '' === $page ? [] : self::preview_params_of( $slug );
+			$params = $link['params'] ?? ( '' === $page ? [] : self::preview_params_of( $slug ) );
 			$out[]  = [
 				'i'       => isset( $row['i'] ) && is_numeric( $row['i'] ) ? (int) $row['i'] : null,
 				'slug'    => $slug,
@@ -759,9 +818,8 @@ class YSPermissionController {
 		if ( 'edit-tags.php' === $file ) {
 			$args = [];
 			wp_parse_str( str_replace( '&amp;', '&', (string) ( explode( '?', $slug, 2 )[1] ?? '' ) ), $args );
-			$taxonomy = is_string( $args['taxonomy'] ?? null ) ? sanitize_key( $args['taxonomy'] ) : '';
-			$type     = is_string( $args['post_type'] ?? null ) ? sanitize_key( $args['post_type'] ) : '';
-			return YSMenuRouter::taxonomy_page_key( '' !== $taxonomy ? $taxonomy : 'post_tag', $type );
+			$type = is_string( $args['post_type'] ?? null ) ? sanitize_key( $args['post_type'] ) : '';
+			return YSMenuRouter::taxonomy_page_key( ( is_string( $args['taxonomy'] ?? null ) ? $args['taxonomy'] : '' ) ?: 'post_tag', $type );
 		}
 		return $file;
 	}
@@ -909,14 +967,13 @@ class YSPermissionController {
 
 		// v1.5.0：頁面帶著開頁當下的選單搬家標記（隱藏欄位）。跟目前的標記不同＝這一頁是在 YS CART 選單搬家遷移之前
 		// 打開的，照舊分組畫的表格存回去會把搬好的設定寫回舊分組，所以不存，請管理員重新整理。沒有 Core moves 的站兩邊都是空字串。
-		// v1.12.0：開頁之後有合併匯入或還原（YSMenuMovesMigrator::page_token() 也算它們寫成的次數）也一樣。
-		$token = isset( $payload['moves_token'] ) && is_string( $payload['moves_token'] ) ? $payload['moves_token'] : '';
-		if ( ! hash_equals( YSMenuMovesMigrator::page_token( true ), $token ) ) {
+		// v1.12.0：開頁之後有合併匯入或還原（YSMenuMovesMigrator::page_token() 也算它們寫成的次數）也一樣。v1.14.0：在設定頁匯入也算。
+		if ( ! self::is_current_page( $payload ) ) {
 			return new \WP_REST_Response(
 				[
 					'success' => false,
 					'code'    => 'ys_admin_menu_stale_page',
-					'error'   => '選單設定在你打開這一頁之後被調整過（配合新版 YS CART、或其他外掛併入規則），請重新整理這一頁再儲存。',
+					'error'   => '選單設定在你打開這一頁之後被調整過（配合新版 YS CART、匯入設定、其他外掛併入規則、或還原成建議排序），請重新整理這一頁再儲存。',
 				],
 				409
 			);
@@ -942,6 +999,9 @@ class YSPermissionController {
 		$existing = YSMenuRouter::get_config();
 		$existing['wp_native'] = (array) ( $existing['wp_native'] ?? [] );
 		$existing['ys_cart']   = (array) ( $existing['ys_cart'] ?? [] );
+		if ( is_array( $existing['ys_cart']['items'] ?? null ) && is_array( $payload['ys_cart']['items'] ?? null ) ) {
+			$existing['ys_cart']['items'] = YSStrayRows::bring_home( $existing['ys_cart']['items'], $payload['ys_cart']['items'], (array) ( $existing['wp_native']['items'] ?? [] ) ); // v1.14.0：舊版存壞的列，設定頁也這樣顯示。
+		}
 		$before                = $existing; // v1.11.2：存檔前的設定（「僅限本人」判斷這次改了沒有，sync_self_only()）。
 		// v1.13.0：頁面帶著開頁當下與現在的頂層先後（YSTopOrder）；開頁之後別的分頁先存過順序的，不蓋掉它。
 		$top_order = is_array( $payload['top_order'] ?? null ) ? $payload['top_order'] : null;
@@ -950,12 +1010,15 @@ class YSPermissionController {
 		// wp_native slice
 		// v1.7.0：每一列先跟已存的同一列合併不認得的欄位（keep_unknown_fields()），例如 YS CART V3 寫的 visibility。
 		$synced = []; // v1.7.0：這次送出的列（「僅限本人」兩個分頁一致用，sync_self_only()）。
+		$sent   = []; // v1.14.0：這次送出的原始列（keep_same_rules()）。
 		$too_many_also = ''; // v1.12.0：移轉來的限制合起來超過 ACCESS_ALSO_MAX 條的頁（settle_access_also()）。
 		if ( isset( $payload['wp_native'] ) && is_array( $payload['wp_native'] ) ) {
 			$slice = $payload['wp_native'];
 			if ( isset( $slice['items'] ) && is_array( $slice['items'] ) ) {
 				$stored    = (array) ( $existing['wp_native']['items'] ?? [] );
+				$placed    = null === $top_order ? $stored : YSTopOrder::placed_rows( $stored, $top_order, $before ); // v1.14.0：順序的底；用建議排序的站是建議的先後。
 				$submitted = self::sanitize_native_items( $slice['items'], true );
+				$sent[]    = [ $slice['items'], 'wp_native' ];
 				$synced[]  = [ 'tab' => 'wp_native', 'rows' => $submitted, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
 				// v1.12.0：access_also 以伺服器已存的為準（keep_unknown_fields() 帶過去），按了「移除」的頁才拿掉。
 				// v1.11.2：複製／已移到主選單的列順序沒改時，保留它在「全部選單」分頁拖好的位置（keep_unmoved_anchors()）。
@@ -963,8 +1026,8 @@ class YSPermissionController {
 				[ $existing['wp_native']['items'], $over ] = self::settle_access_also(
 					self::keep_anchored_order(
 						self::merge_unrendered_items(
-							$elsewhere || ( null !== $top_order && YSTopOrder::leaves_out( $stored, $top_order ) )
-								? YSTopOrder::settle( $rows, $stored, $top_order, $slice['rendered_slugs'] ?? null, $elsewhere )
+							$elsewhere || ( null !== $top_order && YSTopOrder::leaves_out( $placed, $top_order ) )
+								? YSTopOrder::settle( $rows, $placed, $top_order, $slice['rendered_slugs'] ?? null, $elsewhere )
 								: self::keep_unmoved_anchors( $rows, $stored, $slice['items'] ),
 							$stored,
 							$slice['rendered_slugs'] ?? null
@@ -1009,6 +1072,7 @@ class YSPermissionController {
 			if ( isset( $slice['items'] ) && is_array( $slice['items'] ) ) {
 				$stored    = (array) ( $existing['ys_cart']['items'] ?? [] );
 				$submitted = self::sanitize_ys_cart_items( $slice['items'], true );
+				$sent[]    = [ $slice['items'], 'ys_cart' ];
 				$synced[]  = [ 'tab' => 'ys_cart', 'rows' => $submitted, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
 				$rows      = self::merge_unrendered_items(
 					self::keep_unknown_fields( $submitted, $stored, 'ys_cart' ),
@@ -1077,6 +1141,7 @@ class YSPermissionController {
 			$rendered = is_array( $slice['rendered'] ?? null ) ? $slice['rendered'] : [];
 			$stored   = (array) ( $existing['wp_native']['items'] ?? [] );
 			$top_rows = self::sanitize_native_items( $slice['items'], true );
+			$sent[]   = [ $slice['items'], 'wp_native', true ];
 			// v1.11.2：「已移到主選單」的列在主選單分頁那一列（移上去之後的頂層連結）的「僅限本人」也照同一套判斷（sync_self_only()），
 			// 這次沒改就不會把主選單分頁設好的限制蓋掉。複製項自己的列不算（sync_self_only() 略過複製項的鍵）。
 			$synced[] = [ 'tab' => 'wp_native', 'rows' => $top_rows, 'basis' => self::self_only_basis( $slice ), 'shown' => self::self_only_shown( $slice ) ];
@@ -1094,8 +1159,9 @@ class YSPermissionController {
 
 		// v1.13.0：「全部選單（含子選單）」分頁拖過頂層、改過分組標籤時，寫進主選單的順序（以前只有主選單分頁會寫，在這裡拖了沒有作用）。
 		if ( null !== $top_order && isset( $payload['ys_cart'] ) ) {
+			// v1.14.0：補的列照這次存檔改過之後的「僅限本人」帶帳號（$existing，不是 $before），不然同一次移除的規則又被寫回來。
 			$stored                         = (array) ( $existing['wp_native']['items'] ?? [] );
-			$existing['wp_native']['items'] = self::keep_anchored_order( YSTopOrder::save( $stored, $top_order, $elsewhere ), $stored );
+			$existing['wp_native']['items'] = self::keep_anchored_order( YSTopOrder::save( $stored, $top_order, $elsewhere, YSTopOrder::placed_rows( $stored, $top_order, $existing ) ), $stored );
 		}
 
 		// v1.12.0：同一頁的移轉來的限制合起來超過一列的上限（例如合併匯入新增的列跟表格上那一列併在一起）：整批不存，請先移除。
@@ -1109,6 +1175,15 @@ class YSPermissionController {
 				400
 			);
 		}
+
+		// v1.14.0：第一次存下順序的時候，記下它是從哪一套建議排序來的（YSSuggestedOrder::FROM）。
+		if ( ! YSMenuRouter::has_saved_top_order( $before ) ) {
+			unset( $existing['wp_native'][ YSSuggestedOrder::FROM ] );
+			if ( null !== YSTopOrder::fixed_from() && YSMenuRouter::has_saved_top_order( $existing ) ) {
+				$existing['wp_native'][ YSSuggestedOrder::FROM ] = YSSuggestedOrder::set();
+			}
+		}
+		$existing['wp_native']['items'] = self::keep_unplaced( (array) ( $existing['wp_native']['items'] ?? [] ), $before, $payload );
 
 		// user_overrides slice
 		// v2.39.0：支援兩種 payload 結構
@@ -1139,6 +1214,14 @@ class YSPermissionController {
 			$existing['wp_native']['user_overrides'] = $legacy_map;
 		}
 
+		// v1.14.0：規則沒動過的選單照已存的。順序、標籤、名稱都排好之後才做。
+		foreach ( $sent as $part ) {
+			$existing[ $part[1] ]['items'] = self::keep_same_rules( (array) ( $existing[ $part[1] ]['items'] ?? [] ), (array) ( $before[ $part[1] ]['items'] ?? [] ), ...$part );
+			if ( 'ys_cart' === $part[1] ) {
+				$existing['ys_cart']['items'] = self::keep_anchored_order( $existing['ys_cart']['items'], (array) ( $before['ys_cart']['items'] ?? [] ), 'display_parent' );
+			}
+		}
+
 		// v1.7.0：「僅限本人」兩個分頁一致（這次送出的選單，在另一個分頁的列改成同一個帳號）。
 		// v1.11.2：兩個分頁一起判斷，只有這次真的改了的值才算數（sync_self_only()）。
 		if ( [] !== $synced ) {
@@ -1158,8 +1241,18 @@ class YSPermissionController {
 			// v1.13.0：存好之後的順序指紋，同一頁下一次存檔帶回來。別的分頁先存過的，這一頁的表格跟存下的不一樣了：給空的，之後每次都當成別處改過。
 			$done['top_order_state']     = $elsewhere ? '' : YSTopOrder::state( (array) ( $existing['wp_native']['items'] ?? [] ) );
 			$done['top_order_elsewhere'] = $elsewhere;
+			$done['top_order_saved']     = YSMenuRouter::has_saved_top_order( $existing ); // v1.14.0：工具列上方那一行跟著換（YSSuggestedOrderBar）。
 		}
 		return new \WP_REST_Response( $done, 200 );
+	}
+
+	/**
+	 * 頁面帶著的標記跟現在的一樣：開頁之後選單設定沒有被搬家、匯入或還原過。
+	 *
+	 * @param array<string,mixed> $payload
+	 */
+	public static function is_current_page( array $payload ): bool {
+		return hash_equals( YSMenuMovesMigrator::page_token( true ), is_string( $payload['moves_token'] ?? null ) ? $payload['moves_token'] : '' );
 	}
 
 	/**
@@ -1368,14 +1461,168 @@ class YSPermissionController {
 		return $after > $before && $after > self::MAX_ROWS;
 	}
 
-	/** v1.7.0：keep_unknown_fields() 判斷「同一列」用的鍵。 */
-	private static function row_identity( array $row, string $section ): string {
+	/** v1.7.0：keep_unknown_fields() 判斷「同一列」用的鍵。v1.14.0：設定頁找頂層與子選單各自那一列也用它。 */
+	public static function row_identity( array $row, string $section ): string {
 		$key = YSMenuRouter::slug_key( (string) $row['slug'] );
 		if ( 'ys_cart' === $section ) {
 			$parent = isset( $row['parent_slug'] ) && is_string( $row['parent_slug'] ) ? $row['parent_slug'] : '';
 			$key   .= "\0" . ( 'sub' === ( $row['level'] ?? 'top' ) ? 'sub' : 'top' ) . "\0" . ( '' === $parent ? '' : YSMenuRouter::slug_key( $parent ) );
 		}
 		return $key;
+	}
+
+	/**
+	 * v1.14.0：還沒有自己位置的選單，這次沒動過順序就照樣沒有位置（YSMenuRouter::is_unplaced_row()）：別的帳號左側選單上，它還在原本的地方。
+	 *   - 「誰看得到」把存檔的帳號自己也擋掉的（unplaced）：設定頁列在表格最後。不記順序值，不然看得到的帳號那裡會跟著跑到最後面。
+	 *   - 不在表格上、只有規則的列：第一次存下順序時補上 title_override 這一格，不然會被當成 0 排到最上面。
+	 *   - 「儀表板」例外：它前面沒有別的選單，沒有位置會掉到最後面。第一次存下順序時記在最前面。
+	 *
+	 * @param array<int|string, mixed> $rows    準備存的 wp_native 列。
+	 * @param array<string, mixed>     $before  存檔前的選單設定。
+	 * @param array<string, mixed>     $payload 這一頁送來的內容。
+	 * @return array<int|string, mixed>
+	 */
+	private static function keep_unplaced( array $rows, array $before, array $payload ): array {
+		$stored = (array) ( $before['wp_native']['items'] ?? [] );
+		$loose  = [];
+		foreach ( (array) ( $payload['wp_native']['items'] ?? [] ) as $row ) {
+			if ( is_array( $row ) && true === ( $row['unplaced'] ?? null ) && is_string( $row['slug'] ?? null ) ) {
+				$loose[ YSMenuRouter::slug_key( sanitize_text_field( $row['slug'] ) ) ] = true;
+			}
+		}
+		foreach ( $stored as $row ) {
+			if ( is_array( $row ) && isset( $row['order'] ) && is_string( $row['slug'] ?? null ) ) {
+				unset( $loose[ YSMenuRouter::slug_key( $row['slug'] ) ] );
+			}
+		}
+		foreach ( $rows as $i => $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && ! isset( $row['after'] ) && is_string( $row['slug'] ?? null ) && isset( $loose[ YSMenuRouter::slug_key( $row['slug'] ) ] ) ) {
+				unset( $rows[ $i ]['order'] );
+			}
+		}
+		if ( YSMenuRouter::has_saved_top_order( $before ) || ! YSMenuRouter::has_saved_top_order( [ 'wp_native' => [ 'items' => $rows ] ] ) ) {
+			return $rows;
+		}
+		$first = [ 'order' => (int) min( array_column( array_filter( $rows, static fn( $row ): bool => ! isset( $row['after'] ) ), 'order' ) ) - 1 ];
+		$is    = static fn( $row ): bool => is_array( $row ) && is_string( $row['slug'] ?? null ) && 'index.php' === YSMenuRouter::slug_key( $row['slug'] );
+		$home  = array_filter( $rows, $is );
+		if ( [] === $home && [] !== array_filter( (array) ( $before['ys_cart']['items'] ?? [] ), $is ) ) {
+			// 只在全部選單分頁有規則、不在這一頁上的（綁給別的帳號）：直接開網址看的是主選單分頁這一列，帳號要一起寫（YSTopOrder::placed_rows()）。
+			array_unshift( $rows, [ 'slug' => 'index.php', 'self_only_uid' => YSMenuRouter::url_self_only_uid( 'index.php', $before ) ] + $first );
+		} elseif ( [] !== $home && [] === array_column( $home, 'order' ) ) {
+			$rows[ array_key_last( $home ) ] += $first;
+		}
+		foreach ( $rows as $i => $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && ! isset( $row['order'] ) && ! isset( $row['after'] ) ) {
+				$rows[ $i ] += [ 'title_override' => null ];
+			}
+		}
+		return $rows;
+	}
+
+	/** v1.14.0：一列的規則欄位（「僅限本人」另外由 sync_self_only() 處理）。 */
+	public const RULE_FIELDS = [ 'roles' => 1, 'access' => 1, 'access_cascade' => 1, 'url_match' => 1, 'hide' => 1 ];
+
+	/**
+	 * v1.14.0：規則在這一頁沒動過的選單（頁面送 rules_same），規則照已存的，一條都不少。
+	 *
+	 * 同一個選單可能有好幾條規則一起生效，頁面只顯示得出一份：同一列同時存著 roles 與 access、頂層與它底下的第一個子選單同一個代稱各有一列、
+	 * 已移到主選單的項目在主選單分頁那一列設得跟子選單那一列不一樣。照頁面的存回去，其他幾條就不見了，或是寫到本來沒有的列上。
+	 *   - 已存的同一列：規則照已存的，其他欄位（名稱、順序）照頁面。
+	 *   - 已存的設定沒有這一列：不帶規則（頁面上顯示的是別的列的）。
+	 *   - 同一個選單其他已存的列：原樣放回去。主選單分頁同一個選單的第二列只留規則，不然左側選單會多出一個。
+	 * 規則動過的選單照頁面送來的，跟以前一樣。
+	 *
+	 * @param array<int|string, mixed> $rows    準備存的列。
+	 * @param array<int|string, mixed> $stored  存檔前的列。
+	 * @param array<int|string, mixed> $raw     這一頁送來的原始列。
+	 * @param string                   $section 'wp_native' | 'ys_cart'
+	 * @param bool                     $links   送來的是 top_rows：規則顯示的是「全部選單」分頁那一列的。
+	 * @return array<int, mixed>
+	 */
+	private static function keep_same_rules( array $rows, array $stored, array $raw, string $section, bool $links = false ): array {
+		$same = [];
+		foreach ( $raw as $row ) {
+			if ( is_array( $row ) && empty( $row['separator'] ) && is_scalar( $row['slug'] ?? null ) ) {
+				$key          = YSMenuRouter::slug_key( sanitize_text_field( (string) $row['slug'] ) );
+				$same[ $key ] = ( $same[ $key ] ?? true ) && true === ( $row['rules_same'] ?? null );
+			}
+		}
+		$key_of = static fn( $row ): string => is_array( $row ) && empty( $row['separator'] ) && is_string( $row['slug'] ?? null ) ? YSMenuRouter::slug_key( $row['slug'] ) : '';
+		$old    = []; // 選單 => [ 同一列的鍵 => 已存的列（存了兩次的取最後一次，跟設定頁顯示的一樣）]
+		$more   = []; // 選單 => 其他已存的列
+		$shown  = []; // 選單 => 最後一列的鍵（設定頁顯示它的規則）
+		foreach ( $stored as $row ) {
+			$key = $key_of( $row );
+			if ( empty( $same[ $key ] ) ) {
+				continue;
+			}
+			$id = self::row_identity( $row, $section );
+			if ( isset( $old[ $key ][ $id ] ) ) {
+				$more[ $key ][] = $old[ $key ][ $id ];
+			}
+			$old[ $key ][ $id ] = $row;
+			$shown[ $key ]      = $id;
+		}
+
+		$out  = [];
+		$last = []; // 選單 => 它在 $out 的最後一列
+		foreach ( $rows as $row ) {
+			$key = $key_of( $row );
+			if ( '' !== $key && ! empty( $same[ $key ] ) && ( $links || isset( $old[ $key ] ) ) ) {
+				$id   = self::row_identity( $row, $section );
+				$kept = array_intersect_key( $old[ $key ][ $id ] ?? [ 'roles' => [], 'hide' => false ], self::RULE_FIELDS );
+				$row  = array_replace( array_diff_key( $row, array_diff_key( self::RULE_FIELDS, $kept ) ), $kept );
+				unset( $old[ $key ][ $id ] );
+				$last[ $key ] = count( $out );
+			}
+			$out[] = $row;
+		}
+		$back = [];
+		foreach ( $last as $key => $at ) {
+			$at += isset( $old[ $key ][ $shown[ $key ] ?? '' ] ) ? 1 : 0; // 設定頁顯示的那一列還是排在最後。
+			foreach ( array_merge( $more[ $key ] ?? [], array_values( $old[ $key ] ?? [] ) ) as $row ) {
+				[ $row, $out[ $last[ $key ] ] ] = self::give_back_cascades( $row, $out[ $last[ $key ] ] );
+				if ( 'wp_native' === $section ) {
+					$row = YSTopOrder::rules_only( $row );
+				}
+				$back[ $at ][] = $row;
+			}
+		}
+		krsort( $back );
+		foreach ( $back as $at => $list ) {
+			array_splice( $out, $at, 0, $list );
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.14.0：keep_same_rules() 放回去的一列，移轉來的限制不帶：settle_access_also() 已經併到這次送來的那一列上，或照店家按的移除了。
+	 * 頂層列放回去、送來的是子選單列時，含子選單的那幾條還給頂層列：子選單列留不住（YSMenuRouter::strip_invalid_cascade()）。
+	 *
+	 * @param array<string, mixed> $back 放回去的列。
+	 * @param array<string, mixed> $sent 同一個選單這次送來的列。
+	 * @return array{0:array<string, mixed>,1:array<string, mixed>}
+	 */
+	private static function give_back_cascades( array $back, array $sent ): array {
+		$own = array_map( [ YSMenuRouter::class, 'access_also_key' ], YSMenuRouter::access_also_entries( $back['access_also'] ?? null ) );
+		unset( $back['access_also'] );
+		if ( [] === $own || 'sub' === ( $back['level'] ?? 'top' ) || 'sub' !== ( $sent['level'] ?? 'top' ) ) {
+			return [ $back, $sent ];
+		}
+		$rest = [];
+		foreach ( YSMenuRouter::access_also_entries( $sent['access_also'] ?? null ) as $entry ) {
+			if ( ! empty( $entry['cascade'] ) && in_array( YSMenuRouter::access_also_key( $entry ), $own, true ) ) {
+				$back['access_also'][] = $entry;
+			} else {
+				$rest[] = $entry;
+			}
+		}
+		if ( isset( $back['access_also'] ) ) {
+			unset( $sent['access_also'] );
+			$sent += [] === $rest ? [] : [ 'access_also' => $rest ];
+		}
+		return [ $back, $sent ];
 	}
 
 	/**
@@ -2250,7 +2497,7 @@ class YSPermissionController {
 			}
 			$class = self::readable_class( get_class( $e ) );
 			$words = self::firing_words( $for );
-			error_log( sprintf( '[YS Admin Menu] %1$s時其他外掛在 admin_menu 出錯：%2$s: %3$s in %4$s:%5$d', $words[0], $class, str_replace( "\0", '\0', $e->getMessage() ), $e->getFile(), $e->getLine() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 取代原本的致命錯誤紀錄。
+			\YangSheep\AdminMenu\YSErrorLog::write( sprintf( '[YS Admin Menu] %1$s時其他外掛在 admin_menu 出錯：%2$s: %3$s in %4$s:%5$d', $words[0], $class, str_replace( "\0", '\0', $e->getMessage() ), $e->getFile(), $e->getLine() ) ); // 取代原本的致命錯誤紀錄。
 			return sprintf(
 				'%1$s時，其他外掛在後台選單（admin_menu）階段出錯，這次%2$s。錯誤：%3$s：%4$s（%5$s:%6$d）',
 				$words[0],
@@ -2291,7 +2538,7 @@ class YSPermissionController {
 		$message = $words[0] . '時，其他外掛在後台選單（admin_menu）階段直接結束了這次請求，' . $words[1] . '。'
 			. ( '' === $running ? '' : '當時在跑的是 ' . $running . '。' );
 		$all     = self::running_menu_callbacks( 0 );
-		error_log( '[YS Admin Menu] ' . $words[0] . '時其他外掛在 admin_menu 結束了請求' . ( '' === $all ? '' : '：' . $all ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 補一筆紀錄（列出全部），方便查是哪個外掛。
+		\YangSheep\AdminMenu\YSErrorLog::write( '[YS Admin Menu] ' . $words[0] . '時其他外掛在 admin_menu 結束了請求' . ( '' === $all ? '' : '：' . $all ) ); // 補一筆紀錄（列出全部），方便查是哪個外掛。
 
 		header_remove( 'Location' );
 		status_header( 500 );
@@ -2793,6 +3040,12 @@ class YSPermissionController {
 				$item['after'] = sanitize_text_field( $row['after'] );
 			}
 
+			// v1.14.0：檔案裡沒有順序值的列（只有規則的、還原成建議排序之後的）照樣沒有，只留檔案裡有的欄位。補成 0 的話，匯入的站
+			// 會變成存過順序，全部擠在同一個數字。設定頁送來的列一定有自己的位置，不在這裡面。
+			if ( ! $from_page && ! array_key_exists( 'order', $row ) ) {
+				$item = array_intersect_key( $item, $row );
+			}
+
 			$out[] = self::with_row_extras( $item, $row, $from_page );
 		}
 		return $out;
@@ -2903,6 +3156,10 @@ class YSPermissionController {
 					if ( ! array_key_exists( 'after', $new ) && isset( $row['after'] ) && is_string( $row['after'] ) ) {
 						$new['after'] = $row['after'];
 					}
+					// v1.14.0：順序值與指定的位置都沒有的（還原成建議排序之後的列）照樣沒有；補成 0 會被當成存過順序。
+					if ( ! array_key_exists( 'order', $row ) && ! isset( $new['after'] ) ) {
+						unset( $new['order'] );
+					}
 					$out[]        = $new;
 					$seen[ $key ] = true;
 				}
@@ -2921,6 +3178,9 @@ class YSPermissionController {
 			}
 			$key = YSMenuRouter::slug_key( (string) $row['slug'] );
 			if ( empty( $seen[ $key ] ) ) {
+				if ( ! isset( $row['after'] ) ) {
+					unset( $row['order'] ); // v1.14.0：同上，沒有指定位置的不補成 0。
+				}
 				$out[]        = $row;
 				$seen[ $key ] = true;
 			}

@@ -17,6 +17,7 @@ use YangSheep\PluginHubClient\Http\YSHubApiClient;
 use YangSheep\PluginHubClient\Marketplace\YSMarketplaceInstaller;
 use YangSheep\PluginHubClient\Registry\YSEndpointRegistry;
 use YangSheep\PluginHubClient\Updater\YSUpdateChecker;
+use YangSheep\PluginHubClient\YSPluginHubClient;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -344,10 +345,11 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, $version );
 
         return self::success( array(
-            'message' => sprintf(
+            'message' => self::message(
                 /* translators: %s: 外掛 slug */
                 __( '外掛 %s 安裝成功', 'ys-plugin-hub-client' ),
-                $slug
+                '外掛 %s 安裝成功',
+                array( $slug )
             ),
             'plugin'  => $plugin_data,
         ) );
@@ -379,10 +381,11 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, $version );
 
         return self::success( array(
-            'message' => sprintf(
+            'message' => self::message(
                 /* translators: %s: 外掛 slug */
                 __( '外掛 %s 更新成功', 'ys-plugin-hub-client' ),
-                $slug
+                '外掛 %s 更新成功',
+                array( $slug )
             ),
             'plugin'  => $plugin_data,
         ) );
@@ -581,7 +584,14 @@ final class YSHubRestController {
         }
 
         if ( empty( $plugin_file ) ) {
-            return self::failure( array( 'message' => sprintf( __( '找不到外掛 %s', 'ys-plugin-hub-client' ), $slug ) ) );
+            return self::failure( array(
+                'message' => self::message(
+                    /* translators: %s: 外掛 slug */
+                    __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
+                    '找不到外掛 %s',
+                    array( $slug )
+                ),
+            ) );
         }
 
         $result = activate_plugin( $plugin_file );
@@ -596,7 +606,12 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, '' );
 
         return self::success( array(
-            'message' => sprintf( __( '外掛 %s 已啟用', 'ys-plugin-hub-client' ), $slug ),
+            'message' => self::message(
+                /* translators: %s: 外掛 slug */
+                __( '外掛 %s 已啟用', 'ys-plugin-hub-client' ),
+                '外掛 %s 已啟用',
+                array( $slug )
+            ),
             'plugin'  => $plugin_data,
         ) );
     }
@@ -626,7 +641,14 @@ final class YSHubRestController {
         }
 
         if ( empty( $plugin_file ) ) {
-            return self::failure( array( 'message' => sprintf( __( '找不到外掛 %s', 'ys-plugin-hub-client' ), $slug ) ) );
+            return self::failure( array(
+                'message' => self::message(
+                    /* translators: %s: 外掛 slug */
+                    __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
+                    '找不到外掛 %s',
+                    array( $slug )
+                ),
+            ) );
         }
 
         // 檢查是否為最後一個啟用的 YS 外掛（停用後市集會消失）
@@ -647,7 +669,12 @@ final class YSHubRestController {
         $plugin_data = self::get_updated_plugin_data( $slug, '' );
 
         return self::success( array(
-            'message'  => sprintf( __( '外掛 %s 已停用', 'ys-plugin-hub-client' ), $slug ),
+            'message'  => self::message(
+                /* translators: %s: 外掛 slug */
+                __( '外掛 %s 已停用', 'ys-plugin-hub-client' ),
+                '外掛 %s 已停用',
+                array( $slug )
+            ),
             'plugin'   => $plugin_data,
             'is_last'  => $is_last,
             'redirect' => $is_last ? admin_url( 'plugins.php' ) : '',
@@ -680,7 +707,14 @@ final class YSHubRestController {
         }
 
         if ( empty( $plugin_file ) ) {
-            return self::failure( array( 'message' => sprintf( __( '找不到外掛 %s', 'ys-plugin-hub-client' ), $slug ) ) );
+            return self::failure( array(
+                'message' => self::message(
+                    /* translators: %s: 外掛 slug */
+                    __( '找不到外掛 %s', 'ys-plugin-hub-client' ),
+                    '找不到外掛 %s',
+                    array( $slug )
+                ),
+            ) );
         }
 
         // 先停用
@@ -707,7 +741,12 @@ final class YSHubRestController {
         }
 
         return self::success( array(
-            'message'  => sprintf( __( '外掛 %s 已刪除', 'ys-plugin-hub-client' ), $slug ),
+            'message'  => self::message(
+                /* translators: %s: 外掛 slug */
+                __( '外掛 %s 已刪除', 'ys-plugin-hub-client' ),
+                '外掛 %s 已刪除',
+                array( $slug )
+            ),
             'redirect' => ( 0 === $remaining_ys ) ? admin_url( 'plugins.php' ) : '',
         ) );
     }
@@ -885,6 +924,7 @@ final class YSHubRestController {
         }
 
         $value = sanitize_text_field( $value );
+        $value = is_string( $value ) ? $value : '';
         if ( ! $allow_empty && '' === trim( $value ) ) {
             return self::invalid_param( $name, __( '缺少必要參數', 'ys-plugin-hub-client' ) );
         }
@@ -897,7 +937,7 @@ final class YSHubRestController {
         return self::string_param( $request, $name, false );
     }
 
-    private static function invalid_param( string $name, string $message ): WP_Error {
+    private static function invalid_param( string $name, $message ): WP_Error {
         return new WP_Error(
             'rest_invalid_param',
             $message,
@@ -928,10 +968,11 @@ final class YSHubRestController {
             'ys_hub_update_failed'              => __( '外掛更新未完成，請稍後再試或聯絡支援。', 'ys-plugin-hub-client' ),
             'incompatible_php_required_version' => __( '此外掛版本與目前的 PHP 版本不相容，更新未執行。', 'ys-plugin-hub-client' ),
             'incompatible_wp_required_version'  => __( '此外掛版本與目前的 WordPress 版本不相容，更新未執行。', 'ys-plugin-hub-client' ),
-            default => sprintf(
+            default => self::message(
                 /* translators: %s: Stable error code, never an upstream error message. */
                 __( '外掛更新未完成，請稍後再試或聯絡支援（錯誤碼：%s）。', 'ys-plugin-hub-client' ),
-                $code
+                '外掛更新未完成，請稍後再試或聯絡支援（錯誤碼：%s）。',
+                array( $code )
             ),
         };
         $payload = array( 'code' => $code, 'message' => $message, 'data' => null );
@@ -951,14 +992,41 @@ final class YSHubRestController {
             'current_version'  => $details['current_version'],
             'required_version' => $details['required_version'],
         );
-        $payload['message'] = sprintf(
+        $payload['message'] = self::message(
             /* translators: 1: PHP or WordPress, 2: Required version, 3: Current version. */
             __( '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。', 'ys-plugin-hub-client' ),
-            'php' === $platform ? 'PHP' : 'WordPress',
-            $payload['data']['required_version'],
-            $payload['data']['current_version']
+            '此外掛版本需要 %1$s %2$s 或更新版本；目前為 %1$s %3$s，更新未執行。',
+            array(
+                'php' === $platform ? 'PHP' : 'WordPress',
+                $payload['data']['required_version'],
+                $payload['data']['current_version'],
+            )
         );
         return $payload;
+    }
+
+    /**
+     * 組一句帶佔位符的訊息
+     *
+     * 更新外掛後的一兩秒，主類別可能還是更新前的舊檔，沒有 format_message()，這時用原文填值。
+     * 其他檔案也可能是舊的，所以這支留在本類別，不放到共用的地方。
+     *
+     * @param mixed              $translated 譯文；會經過別的外掛的篩選器，不是文字時用原文。
+     * @param string             $original   原文；佔位符只用 %s，或 %1$s 這種位置寫法。
+     * @param array<int, string> $values     依序填入的內容，不會再被解析。
+     * @return string
+     */
+    private static function message( $translated, string $original, array $values ): string {
+        if ( is_string( $translated ) && method_exists( YSPluginHubClient::class, 'format_message' ) ) {
+            return YSPluginHubClient::format_message( $translated, $original, $values );
+        }
+
+        $pairs = array( '%s' => $values[0] );
+        foreach ( $values as $index => $value ) {
+            $pairs[ '%' . ( $index + 1 ) . '$s' ] = $value;
+        }
+
+        return strtr( $original, $pairs );
     }
 
     private static function failure( array $data, int $status = 200 ): WP_REST_Response {

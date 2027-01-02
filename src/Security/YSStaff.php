@@ -39,16 +39,26 @@ final class YSStaff {
 		 * @param string[] $caps 有其中任何一個就算。
 		 */
 		$caps = apply_filters( 'ys_admin_menu_staff_caps', self::CAPS );
-		foreach ( is_array( $caps ) ? $caps : self::CAPS as $cap ) {
-			if ( is_string( $cap ) && '' !== $cap && user_can( $user, $cap ) ) {
-				return true;
-			}
-		}
-		return false;
+		return self::has_any( $user, is_array( $caps ) ? $caps : self::CAPS );
+	}
+
+	/** 只看內建的權限清單，不問別的外掛：is() 出錯時，用這個看得出大部分的後台帳號。 */
+	public static function has_default_caps( \WP_User $user ): bool {
+		return $user->ID > 0 && ( self::has_any( $user, self::CAPS ) || ( is_multisite() && is_super_admin( $user->ID ) ) );
 	}
 
 	/** 有沒有管理整個網站的權限（兩步驟的規則至少照管理員）。 */
 	public static function is_admin( \WP_User $user ): bool {
 		return $user->ID > 0 && ( user_can( $user, 'manage_options' ) || ( is_multisite() && is_super_admin( $user->ID ) ) );
+	}
+
+	/** @param mixed[] $caps */
+	private static function has_any( \WP_User $user, array $caps ): bool {
+		foreach ( $caps as $cap ) {
+			if ( is_string( $cap ) && '' !== $cap && user_can( $user, $cap ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

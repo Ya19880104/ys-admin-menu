@@ -81,7 +81,8 @@ final class YSMenuMovesMigrator {
 
 	/**
 	 * v1.12.0：合併匯入與還原寫成的次數（整數，autoload no；YSMenuConfigMerger 寫成之後加一，只增不減，不跟遷移紀錄一起輪替）。
-	 * page_token() 把它算進去：合併或還原之前就開著的設定頁存檔時回 409。沒合併過的站沒有這個 option。
+	 * page_token() 把它算進去：合併或還原之前就開著的設定頁存檔時回 409。v1.14.0：在設定頁匯入選單設定、還原成建議排序也加一。
+	 * 都沒做過的站沒有這個 option。
 	 */
 	public const IMPORT_SEQ_OPTION = 'ys_admin_menu_import_seq';
 
@@ -204,7 +205,7 @@ final class YSMenuMovesMigrator {
 		try {
 			self::migrate();
 		} catch ( \Throwable $e ) {
-			error_log( '[ys-admin-menu] 選單搬家遷移失敗：' . $e->getMessage() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 失敗時留紀錄，後台照常。
+			\YangSheep\AdminMenu\YSErrorLog::write( '[ys-admin-menu] 選單搬家遷移失敗：' . $e->getMessage() ); // 失敗時留紀錄，後台照常。
 		} finally {
 			self::$running = false;
 		}
@@ -382,7 +383,7 @@ final class YSMenuMovesMigrator {
 	}
 
 	/**
-	 * v1.12.0：合併匯入、還原寫成之後加一（YSMenuConfigMerger 呼叫；設定頁存檔不加）。
+	 * v1.12.0：合併匯入、還原寫成之後加一（YSMenuConfigMerger 呼叫；設定頁存檔不加）。v1.14.0：設定頁的匯入、還原成建議排序也呼叫。
 	 */
 	public static function bump_import_seq(): void {
 		wp_cache_delete( self::IMPORT_SEQ_OPTION, 'options' );

@@ -11,7 +11,7 @@
 namespace YangSheep\AdminMenu\History\Sources\WordPress;
 
 use YangSheep\AdminMenu\History\YSHistory;
-use YangSheep\AdminMenu\Security\YSStaff;
+use YangSheep\AdminMenu\History\YSHistoryContext;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -152,7 +152,7 @@ final class YSCommentHistory {
 	private static function is_ours( \WP_Comment $comment ): bool {
 		$user = (int) $comment->user_id > 0 ? get_userdata( (int) $comment->user_id ) : false;
 		$post = get_post( (int) $comment->comment_post_ID );
-		return $user instanceof \WP_User && YSStaff::is( $user ) && ! ( $post instanceof \WP_Post && YSCustomerPost::is( $post ) );
+		return $user instanceof \WP_User && YSHistoryContext::is_staff( $user ) && ! ( $post instanceof \WP_Post && YSCustomerPost::is( $post ) );
 	}
 
 	private static function status_name( string $status ): string {

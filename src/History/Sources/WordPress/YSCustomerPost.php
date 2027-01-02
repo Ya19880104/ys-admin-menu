@@ -15,7 +15,6 @@ namespace YangSheep\AdminMenu\History\Sources\WordPress;
 use YangSheep\AdminMenu\History\YSHistoryContext;
 use YangSheep\AdminMenu\History\YSHistoryDiff;
 use YangSheep\AdminMenu\History\YSHistoryStore;
-use YangSheep\AdminMenu\Security\YSStaff;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -199,7 +198,7 @@ final class YSCustomerPost {
 	/** 沒有記號的（裝這個外掛之前就有的）：看作者。 */
 	private static function is_from_them( \WP_Post $post ): bool {
 		$author = (int) $post->post_author > 0 ? get_userdata( (int) $post->post_author ) : false;
-		if ( $author instanceof \WP_User && YSStaff::is( $author ) ) {
+		if ( $author instanceof \WP_User && YSHistoryContext::is_staff( $author, true ) ) {
 			return false;
 		}
 		if ( 'attachment' !== $post->post_type ) {
@@ -227,6 +226,6 @@ final class YSCustomerPost {
 
 	/** 現在做事的是後台的人，或是排程、命令列。 */
 	private static function by_staff(): bool {
-		return YSHistoryContext::is_background() || YSHistoryContext::is_cli() || YSStaff::is( wp_get_current_user() );
+		return YSHistoryContext::is_background() || YSHistoryContext::is_cli() || YSHistoryContext::is_staff( wp_get_current_user(), true );
 	}
 }

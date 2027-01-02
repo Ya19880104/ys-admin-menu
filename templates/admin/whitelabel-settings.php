@@ -183,7 +183,7 @@ $log_labels = [
 			<div class="ys-admin-note ys-admin-note--info">
 				<p>
 					<strong>說明：</strong>
-					LOGO 會作為「YS 選單管理」頂層選單的圖示，也可以放在左側選單最上方；Footer 文字會取代 wp-admin 所有頁面右下角的頁尾文字。
+					LOGO 會作為「YS 選單管理」頂層選單的圖示，也可以放在左側選單最上方；Footer 文字會取代 wp-admin 所有頁面左下角的頁尾文字。
 					未設定時，頂層選單使用預設圖示，頁尾維持 WordPress 預設。
 				</p>
 			</div>
@@ -253,7 +253,7 @@ $log_labels = [
 				</div>
 				<div class="ysca-card__body">
 					<p class="ysca-field__hint">
-						顯示於 wp-admin 所有頁面右下角的頁尾，例如版權聲明、品牌標語。
+						顯示於 wp-admin 所有頁面左下角的頁尾，例如版權聲明、品牌標語。
 					</p>
 
 					<div class="ysca-field">
@@ -262,7 +262,7 @@ $log_labels = [
 							rows="4" class="ysca-textarea ys-admin-w-md"
 							placeholder="例如：&copy; 2026 Your Company Name. All rights reserved."><?php echo esc_textarea( $footer_text ); ?></textarea>
 						<p class="ysca-field__hint">
-							允許基本 HTML（&lt;a&gt;、&lt;strong&gt;、&lt;br&gt; 等）。留空則完全不顯示 Footer。
+							允許基本 HTML（&lt;a&gt;、&lt;strong&gt;、&lt;br&gt; 等）。留空會顯示 WordPress 原本的頁尾文字，後面接 YANGSHEEP CLOUD 的署名；要整列不顯示，請打開下面的「完全隱藏後台頁尾」。
 						</p>
 					</div>
 				</div>
@@ -400,7 +400,7 @@ $log_labels = [
 
 					<fieldset class="ysca-field ys-admin-fieldset">
 						<legend class="ysca-field__label">只讓這些角色在前台看到 Admin Bar</legend>
-						<div class="ys-admin-checks">
+						<div class="ys-admin-checks ys-am-checklist">
 							<?php foreach ( (array) ( $adminbar['role_names'] ?? [] ) as $role_slug => $role_name ) : ?>
 								<label class="ys-admin-check">
 									<input type="checkbox" name="frontend_adminbar_roles[]" value="<?php echo esc_attr( (string) $role_slug ); ?>"
@@ -489,7 +489,7 @@ $log_labels = [
 						</label>
 						<input type="text" id="ys-am-login-url-redirect" name="login_url_redirect" maxlength="200" class="ysca-input ys-admin-w-md"
 							value="<?php echo esc_attr( $lu_redirect ); ?>" placeholder="/" aria-label="轉到本站的這個路徑">
-						<p class="ysca-field__hint">已登入的人照常打開 wp-login.php 與後台。admin-ajax.php、admin-post.php、REST API、XML-RPC、WP-Cron、WP-CLI 不受影響；前台的文章密碼表單照常送到 wp-login.php。</p>
+						<p class="ysca-field__hint">已登入的人照常打開 wp-login.php 與後台。admin-ajax.php、admin-post.php 照常執行；沒登入的人在那裡被要求登入時，看到的跟打開 wp-login.php 一樣。授權連線的外掛，請先在同一個瀏覽器登入後台再連線（YS MCP 會顯示提示，登入後重新整理就會繼續）。REST API、XML-RPC、WP-Cron、WP-CLI 不受影響；前台的文章密碼表單照常送到 wp-login.php。</p>
 					</fieldset>
 
 					<div class="ys-admin-note ys-admin-note--info">

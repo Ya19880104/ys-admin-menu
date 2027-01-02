@@ -56,7 +56,7 @@ final class YSTwoFactorConfirm {
 	 * @return array<string,mixed> 狀態，存在 YSTwoFactorDraft 裡。
 	 */
 	public static function begin( \WP_User $user ): array {
-		if ( [] === YSTwoFactorPolicy::usable_methods( $user ) ) {
+		if ( [] === YSTwoFactorPolicy::usable_methods( $user, true ) ) {
 			return [ 'kind' => 'password', 'error' => '' ];
 		}
 		$started = YSTwoFactorLogin::begin( $user, [ 'purpose' => 'confirm' ] );

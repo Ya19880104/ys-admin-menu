@@ -11,7 +11,6 @@
 namespace YangSheep\AdminMenu\History\Sources\Shop;
 
 use YangSheep\AdminMenu\History\YSHistoryContext;
-use YangSheep\AdminMenu\Security\YSStaff;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -59,7 +58,7 @@ final class YSShopScope {
 	/** 目前登入的是不是後台帳號。 */
 	public static function staff(): bool {
 		$user = function_exists( 'wp_get_current_user' ) ? wp_get_current_user() : null;
-		return $user instanceof \WP_User && YSStaff::is( $user );
+		return $user instanceof \WP_User && YSHistoryContext::is_staff( $user, true );
 	}
 
 	/** 顧客這一側造成的改變算在誰頭上：訪客與付款通知沒有「人」，算系統；登入的顧客照記本人。 @return null|string */

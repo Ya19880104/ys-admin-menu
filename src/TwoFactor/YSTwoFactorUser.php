@@ -64,6 +64,36 @@ final class YSTwoFactorUser {
 	];
 
 	/**
+	 * 登入檢查問「這個人有沒有設定」之前，先確定他的資料真的讀到了。
+	 *
+	 * 讀使用者資料的查詢失敗時，WordPress 不丟例外，只把空的記進快取：這個人會變成沒有角色、什麼都沒設定，看起來就不需要
+	 * 第二步。所以看起來是空的時候重讀一次，還是空的就數資料庫裡到底有幾筆；真的沒有才算數。平常讀得到，不會多查。
+	 *
+	 * @throws \RuntimeException 讀不到。
+	 */
+	public static function ensure_loaded( \WP_User $user ): void {
+		global $wpdb;
+		$user_id = (int) $user->ID;
+		if ( empty( get_user_meta( $user_id ) ) ) {
+			wp_cache_delete( $user_id, 'user_meta' );
+			if ( empty( get_user_meta( $user_id ) ) ) {
+				$rows = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->usermeta} WHERE user_id = %d", $user_id ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery -- 核心的表名；就是要避開快取
+				if ( null === $rows || (int) $rows > 0 ) {
+					wp_cache_delete( $user_id, 'user_meta' ); // 有的站快取會留到下一個請求，不要讓空的留在裡面
+					throw new \RuntimeException( '讀不到使用者資料' );
+				}
+			}
+		}
+		// 角色是登入時建立 $user 那一刻讀的。那時讀失敗的話，現在讀得到，它也還是空的。連這個人都查不到時，也不算數。
+		if ( empty( $user->caps ) ) {
+			$now = get_userdata( $user_id );
+			if ( ! $now instanceof \WP_User || ! empty( $now->caps ) ) {
+				throw new \RuntimeException( '使用者的角色沒有讀到' );
+			}
+		}
+	}
+
+	/**
 	 * @return array{methods:array<string,int>,since:int}
 	 */
 	public static function get( int $user_id ): array {

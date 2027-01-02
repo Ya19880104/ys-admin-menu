@@ -222,6 +222,24 @@ final class YSGoogleAuth {
 		return YSRemoteErrors::make( 'server_busy', [ self::LABEL ] );
 	}
 
+	/** Google 說過用戶端 ID 或密鑰不對，之後還沒有問成功過。 */
+	public static function is_client_refused(): bool {
+		return 'lost' === self::status() && 'google_client' === ( YSRemoteSettings::state()['google_lost'] ?? '' );
+	}
+
+	/**
+	 * 要上傳之前：上次 Google 說用戶端 ID 或密鑰不對的，再問一次。店家可能已經換好，只是存的那一刻 Google 正在忙，沒有問到。
+	 *
+	 * @return null|\WP_Error 好了、或本來就不用問是 null。
+	 */
+	public static function recheck(): ?\WP_Error {
+		if ( ! self::is_client_refused() ) {
+			return null;
+		}
+		$token = self::token( true );
+		return is_wp_error( $token ) ? $token : null;
+	}
+
 	/** 忘掉這個請求記住的存取權杖。 */
 	public static function forget(): void {
 		self::$token = '';

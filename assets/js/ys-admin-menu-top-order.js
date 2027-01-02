@@ -39,6 +39,7 @@
 			return null;
 		}
 		var state      = table.getAttribute( 'data-top-state' ) || '';
+		var base       = JSON.parse( table.getAttribute( 'data-top-base' ) || 'null' ); // 開頁當下用的是建議排序：那一份先後，原樣送回去。
 		var seq        = 0;
 		var renumbered = 0; // 上次存成功之後，頂層的數字整串重編過（那一次的流水號）。
 		var shown      = [];
@@ -291,9 +292,11 @@
 				return prev ? prev.getAttribute( 'data-top' ) : '';
 			},
 			take: take,
+			/** 開頁（或上次存成功）時已存順序的指紋。 */
+			state: function () { return state; },
 			/** 存檔要送的 top_order。 */
 			payload: function ( sent ) {
-				return {
+				var data = {
 					state:      state,
 					renumbered: sent.renumbered > 0,
 					shown:      shown.map( plain ),
@@ -308,6 +311,8 @@
 						return out;
 					} )
 				};
+				if ( base ) { data.base = base; }
+				return data;
 			},
 			/** 存成功：送出的那一份是新的起點；送出之後又拖的照樣算動過。 */
 			saved: function ( sent, data ) {

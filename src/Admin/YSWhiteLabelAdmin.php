@@ -102,7 +102,7 @@ class YSWhiteLabelAdmin {
 			add_filter( 'update_footer', '__return_empty_string', 99 );
 			add_action( 'admin_head', [ self::class, 'print_hide_footer_style' ] );
 		} else {
-			// 否則：以 Footer 文字取代 wp-admin 所有頁面右下角頁尾。
+			// 否則：以 Footer 文字取代 wp-admin 所有頁面左下角的頁尾文字。
 			add_filter( 'admin_footer_text', [ self::class, 'filter_admin_footer_text' ] );
 		}
 

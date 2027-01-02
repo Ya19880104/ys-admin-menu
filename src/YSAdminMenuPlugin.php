@@ -47,6 +47,7 @@ use YangSheep\AdminMenu\Cli\YSClientIpCommand;
 use YangSheep\AdminMenu\Cli\YSLoginUrlCommand;
 use YangSheep\AdminMenu\Cli\YSHistoryCommand;
 use YangSheep\AdminMenu\Cli\YSImportCommand;
+use YangSheep\AdminMenu\Cli\YSSuggestedOrderCommand;
 use YangSheep\AdminMenu\Cli\YSTwoFactorCommand;
 use YangSheep\AdminMenu\History\YSHistory;
 use YangSheep\AdminMenu\History\YSHistoryPrivacy;
@@ -110,6 +111,8 @@ final class YSAdminMenuPlugin {
 			// v1.13.0：操作歷史（查詢、匯出、清理、上傳）與兩步驟登入的救援。
 			\WP_CLI::add_command( 'ys-admin-menu history', YSHistoryCommand::class );
 			\WP_CLI::add_command( 'ys-admin-menu two-factor', YSTwoFactorCommand::class );
+			// v1.14.0：左側選單用建議排序，還是原本的順序。
+			\WP_CLI::add_command( 'ys-admin-menu suggested-order', YSSuggestedOrderCommand::class );
 		}
 		// 輸出側欄前的最後整理：拿掉已提升子選單在原父層的那一列、沒有內容的分組標籤。
 		add_filter( 'parent_file', [ YSMenuRouter::class, 'prepare_menu_for_render' ], 9 );

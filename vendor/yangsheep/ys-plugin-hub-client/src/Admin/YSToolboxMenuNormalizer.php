@@ -99,16 +99,21 @@ final class YSToolboxMenuNormalizer {
         global $menu, $submenu;
 
         // 父選單不存在時，不建立孤兒 submenu 或無父頁的 page hook。
-        $parent_exists = false;
+        $capability = null;
         if ( is_array( $menu ) ) {
             foreach ( $menu as $item ) {
                 if ( isset( $item[2] ) && self::PARENT_SLUG === $item[2] ) {
-                    $parent_exists = true;
+                    $capability = $item[1] ?? null;
                     break;
                 }
             }
         }
-        if ( ! $parent_exists ) {
+
+        /*
+         * 目前的人沒有父選單要的能力（看實際登記的那一筆）時什麼都不補：WordPress 只收掉「沒有權限、而且子選單是空的」
+         * 頂層選單，補一筆進去，整組就會留在編輯、投稿者的左側。別的外掛開給他看的子頁不動。
+         */
+        if ( null === $capability || ! current_user_can( $capability ) ) {
             return;
         }
 

@@ -287,11 +287,6 @@
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__sum::-webkit-details-marker {
     display: none;
 }
-.ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__sum::after {
-    content: "\25BE";
-    font-size: 10px;
-    color: #6b7280;
-}
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles[open] > .ys-ec-roles__sum {
     border-color: #2563eb;
     color: #1d4ed8;
@@ -316,7 +311,7 @@
     padding: 8px 10px;
     border: 1px solid #d1d5db;
     border-radius: 8px;
-    background: #fff;
+    background: var(--ysca-bg, #f8f9fb);
     box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
 }
 /* v1.12.3：面板放在 .role-cb-group 裡，上面那條給表格並排角色勾選用的不換行也套進來，最長的勾選（「底下的子選單也照這個設定…」）
@@ -570,40 +565,34 @@
 }
 
 .ys-ec-permission-admin .ys-ec-user-override-card details {
-    background: #fafbfc;
-    border: 1px solid #e5e7eb;
-    border-radius: 4px;
     margin-top: 8px;
-    padding: 8px 12px;
-}
-
-.ys-ec-permission-admin .ys-ec-user-override-card details summary {
-    color: #4b5563;
-    cursor: pointer;
-    font-size: 13px;
-    font-weight: 600;
-    padding: 4px 0;
-}
-
-.ys-ec-permission-admin .ys-ec-user-override-card details[open] summary {
-    border-bottom: 1px solid #e5e7eb;
-    margin-bottom: 8px;
 }
 
 .ys-ec-permission-admin .ys-ec-user-override-card .slug-grid {
     display: grid;
-    gap: 6px 12px;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    margin-top: 4px;
+    gap: 0 16px;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
 }
 
 .ys-ec-permission-admin .ys-ec-user-override-card .slug-grid label {
-    align-items: center;
+    align-items: flex-start;
     color: #374151;
     cursor: pointer;
     display: flex;
     font-size: 13px;
-    gap: 4px;
+    gap: 8px;
+    line-height: 1.6;
+    padding: 4px 0;
+}
+
+.ys-ec-permission-admin .ys-ec-user-override-card .slug-grid input {
+    margin: 2px 0 0;
+}
+
+/* v1.14.0：名稱跟網址在同一格裡接著排，太長就在自己那一格換行，不會蓋到隔壁欄的勾選方塊 */
+.ys-ec-permission-admin .ys-ec-user-override-card .slug-grid label span {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .ys-ec-permission-admin .ys-ec-user-override-card .slug-grid label code {
@@ -638,6 +627,10 @@
     }
     .ys-ec-permission-admin .ys-ec-user-override-card .slug-grid {
         grid-template-columns: 1fr;
+    }
+    /* 手機的勾選方塊是 25px，名稱往下移到跟它同一條中線 */
+    .ys-ec-permission-admin .ys-ec-user-override-card .slug-grid label span {
+        padding-top: 4px;
     }
 }
 
@@ -856,6 +849,11 @@
     font-size: 13px;
 }
 
+/* v1.14.0：選單的原名固定自己一行，每一列都在同一個位置 */
+.ys-ec-permission-admin .ys-ec-original-name {
+    flex: 0 0 100%;
+}
+
 /* 主選單分頁：從子選單複製來的頂層項 */
 .ys-ec-permission-admin .ys-ec-permission-table tbody tr.ys-ec-copy-top-row > td {
     background: #f7fefc;
@@ -993,7 +991,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 32px;
+    height: 36px;
     padding: 0;
     color: #334155;
     background: #f8fafc;
@@ -1102,25 +1100,8 @@
     opacity: 0.6;
 }
 
-/* v1.7.0：「外掛使用權限」分頁 */
-.ys-am-access .ys-am-access__users {
-    display: grid;
-    gap: 4px;
-    max-height: 320px;
-    overflow-y: auto;
-    padding: 10px 12px;
-    border: 1px solid var(--ysca-line-card, #eef2f7);
-    border-radius: var(--ysca-radius-input, 8px);
-    background: #fff;
-}
-.ys-am-access .ys-am-access__user {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 2px;
-}
-/* v1.11.0：帳號旁的說明不再縮成 12px，照中央樣式的欄位說明（13px、內文色） */
+/* v1.7.0：「外掛使用權限」分頁
+ * v1.11.0：帳號旁的說明不再縮成 12px，照中央樣式的欄位說明（13px、內文色） */
 .ys-am-access .ys-am-access__form code {
     font-size: 13px;
 }
@@ -1138,6 +1119,7 @@
     min-width: 250px;
     max-width: 320px;
     max-height: 380px;
+    background: #fff;
 }
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-access__modes {
     display: flex;
@@ -1159,6 +1141,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0 8px;
+    padding: 2px 8px;
 }
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-access__users {
     position: relative;
@@ -1189,8 +1172,8 @@
     overflow-wrap: anywhere;
 }
 .ys-ec-permission-admin .ys-ec-user-chip__x {
-    min-width: 22px;
-    min-height: 22px;
+    min-width: 24px;
+    min-height: 24px;
     padding: 0;
     border: 0;
     border-radius: 999px;
@@ -1393,17 +1376,17 @@
     color: #9a3412;
 }
 
-/* v1.7.0：面板摘要的文字太長時省略（inline-flex 時文字是匿名項目，省略號不會出現；▾ 改成貼在右側，不被擠出去） */
+/* v1.7.0：面板摘要的文字太長時省略（inline-flex 時文字是匿名項目，省略號不會出現；箭頭貼在右側，不被擠出去） */
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__sum {
     position: relative;
     display: inline-block;
     max-width: 170px;
-    padding-right: 20px;
+    padding-right: 22px;
     vertical-align: middle;
 }
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__sum::after {
     position: absolute;
-    top: 50%;
-    right: 7px;
-    transform: translateY(-50%);
+    top: calc(50% - 8px);
+    right: 4px;
+    font-size: 12px;
 }

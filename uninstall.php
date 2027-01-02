@@ -209,6 +209,8 @@ $ys_admin_menu_options = [
 	'ys_admin_menu_history',
 	'ys_admin_menu_history_remote',
 	'ys_admin_menu_2fa',
+	// v1.14.0：左側選單用不用建議排序。
+	'ys_admin_menu_suggested_order',
 ];
 
 // ys_ec_menu_config 是給 YS CART 接手用的設定副本。站上沒有 YS CART 時它只是本外掛留下的複本，一起刪；

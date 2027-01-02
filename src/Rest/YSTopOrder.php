@@ -14,6 +14,7 @@
  *   shown       開頁（或上次存成功）時由上到下：{ slug, order } 或標籤 { title, order }。
  *   items       現在由上到下：{ slug, order, moved?, pinned? } 或標籤 { title, order, was, moved? }。
  *               was＝它是 shown 的第幾個（新加的是 null）；moved＝這一頁拖過；pinned＝複製／移到主選單的項目（可以指定接在誰後面）。
+ *   base        v1.14.0：開頁當下左側選單正在用建議排序時的那一份先後（base()；沒在用就不帶）。
  *
  * @package YangSheep\AdminMenu\Rest
  * @since   1.13.0
@@ -22,6 +23,7 @@
 namespace YangSheep\AdminMenu\Rest;
 
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSuggestedOrder;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -42,6 +44,75 @@ final class YSTopOrder {
 			}
 		}
 		return [] === $out ? 'none' : md5( (string) wp_json_encode( $out ) );
+	}
+
+	/**
+	 * v1.14.0：建議排序的先後，放在頁面上、存檔時帶回來：{ slug, order } 或標籤 { title, order }。
+	 *
+	 * 存檔的請求沒有左側選單，不知道這個站登記了哪些頂層；沒列在這一頁上的（別的帳號才看得到的）也要記得原本排在哪一組。
+	 *
+	 * @param array<int, array<string, mixed>> $rows YSMenuRouter::suggested_rows()。
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function base( array $rows ): array {
+		$out = [];
+		foreach ( $rows as $row ) {
+			if ( isset( $row['order'] ) && ! isset( $row['after'] ) ) {
+				$out[] = array_intersect_key( $row, empty( $row['separator'] ) ? [ 'slug' => 1, 'order' => 1 ] : [ 'title' => 1, 'order' => 1 ] );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.14.0：存頂層順序時的底。開頁當下用的是建議排序、店家還沒存過順序：建議的先後加上已存的規則；其他時候就是已存的列。
+	 *
+	 * 只給順序用。權限、隱藏、畫面是不是過期，一律照已存的列。
+	 *
+	 * 「僅限本人」要一起寫：直接開網址看的是這個選單的第一列（YSMenuRouter::url_self_only_uid()），綁給別人的選單只在全部選單分頁有列時，
+	 * 這裡新加的列沒帶那個帳號的話，網址就變成每個人都進得去。所以新加的列帶網址現在看的那個帳號（不是側欄生效的那個：同一個選單有好幾列、
+	 * 綁得不一樣時，兩個不同）；主選單分頁已經有列的，網址看的就是那一列，照原樣。
+	 *
+	 * @param array<int|string, mixed> $stored wp_native.items[]
+	 * @param array<string, mixed>     $sent   payload 的 top_order。
+	 * @param array<string, mixed>     $config 看「僅限本人」的選單設定：主選單分頁是存檔前的；全部選單分頁是已經套用這次修改的。
+	 * @return array<int|string, mixed>
+	 */
+	public static function placed_rows( array $stored, array $sent, array $config ): array {
+		if ( ! is_array( $sent['base'] ?? null ) || self::has_order( $stored ) ) {
+			return $stored;
+		}
+		$known = self::keyed( $stored );
+		$list  = [];
+		foreach ( self::read( [ 'items' => $sent['base'] ] )['items'] as $row ) {
+			if ( isset( $row['title'] ) ) {
+				$list[] = self::label( $row );
+				continue;
+			}
+			$new = self::menu_row( [], $row );
+			if ( ! isset( $known[ YSMenuRouter::slug_key( $row['slug'] ) ] ) ) {
+				$new['self_only_uid'] = YSMenuRouter::url_self_only_uid( $row['slug'], $config );
+			}
+			$list[] = $new;
+		}
+		self::$fixed_from = YSSuggestedOrder::lay( $stored, $list );
+		return self::$fixed_from;
+	}
+
+	/**
+	 * v1.14.0：這次請求存檔時的底是建議排序：那一份列；不是就是 null。操作歷史拿它分辨哪些分組標籤本來就在左側選單上。
+	 *
+	 * @var array<int|string, mixed>|null
+	 */
+	private static ?array $fixed_from = null;
+
+	/**
+	 * 見 $fixed_from。
+	 *
+	 * @return array<int|string, mixed>|null
+	 */
+	public static function fixed_from(): ?array {
+		return self::$fixed_from;
 	}
 
 	/**
@@ -72,9 +143,83 @@ final class YSTopOrder {
 	 * @param array<int|string, mixed> $stored
 	 * @param array<string, mixed>     $sent   payload 的 top_order。
 	 * @param bool                     $stale  is_stale()（要用存檔前的設定算）。
+	 * @param array<int|string, mixed> $placed placed_rows()。
 	 * @return array<int, mixed>
 	 */
-	public static function save( array $stored, array $sent, bool $stale ): array {
+	public static function save( array $stored, array $sent, bool $stale, array $placed ): array {
+		$rows = self::settled( $stored, $sent, $stale );
+		// v1.14.0：這次才從建議排序固定下來的，以建議的先後為底；沒動順序的還是照已存的，不寫。
+		if ( $placed !== $stored && ( self::has_order( $rows ) || self::crosses_label( self::read( $sent ) ) ) ) {
+			$rows = self::settled( $placed, $sent, $stale );
+		}
+		return self::with_twins( $rows, $stored, [] );
+	}
+
+	/**
+	 * v1.14.0：設定裡同一個選單有好幾列（手動寫入、匯入的）時，排順序只留得下一列。其他幾列的規則一樣有效，放回它前面，不然沒動過的選單會變成
+	 * 原本看不到的人也看得到。
+	 *
+	 * @param array<int, mixed>        $rows   排好、準備存的列。
+	 * @param array<int|string, mixed> $stored
+	 * @param array<string, mixed>     $skip   這一頁送來的、移除的選單：照這一頁的（YSPermissionController::keep_same_rules()）。
+	 * @return array<int, mixed>
+	 */
+	private static function with_twins( array $rows, array $stored, array $skip ): array {
+		$all = [];
+		foreach ( $stored as $row ) {
+			$key = is_array( $row ) ? self::key( $row ) : '';
+			if ( '' !== $key && ! isset( $skip[ $key ] ) ) {
+				$all[ $key ][] = $row;
+			}
+		}
+		$have = array_count_values( array_map( static fn( $row ): string => is_array( $row ) ? self::key( $row ) : '', $rows ) );
+		$out  = [];
+		foreach ( $rows as $row ) {
+			$key = is_array( $row ) ? self::key( $row ) : '';
+			if ( 1 === ( $have[ $key ] ?? 0 ) ) {
+				array_push( $out, ...array_map( [ self::class, 'rules_only' ], array_slice( $all[ $key ] ?? [], 0, -1 ) ) );
+			}
+			$out[] = $row;
+		}
+		return $out;
+	}
+
+	/**
+	 * v1.14.0：同一個選單的第二列：只留規則。沒有順序值、有 title_override 這一格的列不排進左側選單（YSMenuRouter::is_unplaced_row()），不會多出一個。
+	 *
+	 * @param array<string, mixed> $row
+	 * @return array<string, mixed>
+	 */
+	public static function rules_only( array $row ): array {
+		return [ 'title_override' => null ] + array_diff_key( $row, [ 'title_override' => 1, 'order' => 1, 'after' => 1, 'icon' => 1, 'color' => 1, 'target' => 1 ] );
+	}
+
+	/**
+	 * v1.14.0：複製／移到主選單的項目在分組標籤底下的先後變了（拖到標籤底下、標籤拖過它）。這種項目平常只記「接在哪個選單後面」（pin()），
+	 * 標籤不是選單，記不下來，會跑到標籤上面；要整個順序一起存。
+	 */
+	private static function crosses_label( array $page ): bool {
+		$above = static function ( array $list ): array { // 項目 => 它上面那一列是不是標籤；連在一起的幾個照第一個。
+			$out   = [];
+			$label = false;
+			foreach ( $list as $id => $row ) {
+				$out[ $id ] = $label;
+				$label      = isset( $row['title'] ) || ( $row['pinned'] && $label );
+			}
+			return $out;
+		};
+		$was   = $above( $page['shown'] );
+		foreach ( $above( $page['items'] ) as $id => $label ) {
+			$row = $page['items'][ $id ];
+			if ( $row['pinned'] && ( $label ? $row['moved'] || false === ( $was[ $id ] ?? true ) : ! $row['moved'] && ( $was[ $id ] ?? false ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** save() 的一種底：照這一頁動過的寫。 */
+	private static function settled( array $stored, array $sent, bool $stale ): array {
 		$page = self::read( $sent );
 		if ( ! self::has_order( $stored ) ) {
 			$list = $stale ? self::merge( $stored, $page ) : [];
@@ -117,6 +262,7 @@ final class YSTopOrder {
 		}
 
 		$mine = self::keyed( $submitted );
+		$seen = $mine;
 		$gone = [];
 		foreach ( is_array( $rendered ) ? $rendered : [] as $slug ) {
 			$gone[ is_string( $slug ) ? YSMenuRouter::slug_key( $slug ) : '' ] = true;
@@ -133,7 +279,7 @@ final class YSTopOrder {
 			$out[] = self::placed( $mine[ $key ], $row );
 			unset( $mine[ $key ] );
 		}
-		return array_merge( $out, array_values( $mine ) );
+		return self::with_twins( array_merge( $out, array_values( $mine ) ), $stored, $seen + $gone );
 	}
 
 	// ─────────────────────────────────────────────

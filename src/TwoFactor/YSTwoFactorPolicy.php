@@ -52,7 +52,8 @@ final class YSTwoFactorPolicy {
 		if ( YSStaff::is_admin( $user ) ) {
 			$best = self::stricter( $best, (string) ( $rules['administrator'] ?? 'off' ) );
 		}
-		if ( 'off' === $best && ( $settings['woocommerce'] || $settings['yscart'] ) && ! YSStaff::is( $user ) ) {
+		// 管理員先認出來：算不算後台帳號要問別的外掛，它出錯時不可以讓管理員整個後台進不去。
+		if ( 'off' === $best && ( $settings['woocommerce'] || $settings['yscart'] ) && ! YSStaff::is_admin( $user ) && ! YSStaff::is( $user ) ) {
 			$best = 'optional';
 		}
 		return $best;
@@ -116,8 +117,14 @@ final class YSTwoFactorPolicy {
 		return max( $start + $settings['grace_days'] * DAY_IN_SECONDS, YSTwoFactorUser::extension( (int) $user->ID ) );
 	}
 
-	/** 登入時要不要第二步：'' 不用、verify 要驗證、setup 要先確認身分再設定。不看裝置與一次放行，那兩件由登入檢查處理。 */
+	/**
+	 * 登入時要不要第二步：'' 不用、verify 要驗證、setup 要先確認身分再設定。不看裝置與一次放行，那兩件由登入檢查處理。
+	 * 問不出來時（別的外掛出錯、使用者資料讀不到）丟例外，由登入檢查擋下。
+	 */
 	public static function demand( \WP_User $user ): string {
+		if ( $user->ID > 0 && YSTwoFactor::is_active() ) {
+			YSTwoFactorUser::ensure_loaded( $user );
+		}
 		$status = self::status( $user );
 		if ( in_array( $status['state'], [ self::EXPIRED, self::RECOVER ], true ) ) {
 			return 'setup';
@@ -127,17 +134,19 @@ final class YSTwoFactorPolicy {
 
 	/**
 	 * 這個人可以設定哪些方式（精靈與管理畫面用）。後台帳號不允許只用 Email 時，Email 排在最後，由畫面說明。
+	 * 問不出來時（別的外掛出錯）照後台帳號算：不給 Email，其他的照樣可以設定。
 	 *
 	 * @return string[]
 	 */
 	public static function allowed_methods( \WP_User $user ): array {
-		if ( 'off' === self::rule( $user ) ) {
+		if ( 'off' === YSTwoFactorTrouble::attempt( static fn(): string => self::rule( $user ), 'optional' ) ) {
 			return [];
 		}
+		$email   = static fn(): bool => self::email_alone_ok( $user );
 		$allowed = [];
 		foreach ( YSTwoFactorSettings::get()['methods'] as $method ) {
 			$class = YSTwoFactorMethods::get( $method );
-			if ( null !== $class && $class::available() && ( 'email' !== $method || self::email_alone_ok( $user ) ) ) {
+			if ( null !== $class && $class::available() && ( 'email' !== $method || YSTwoFactorTrouble::attempt( $email, false ) ) ) {
 				$allowed[] = $method;
 			}
 		}
@@ -148,9 +157,11 @@ final class YSTwoFactorPolicy {
 	 * 這個人現在登入時能用的方式。後台帳號不允許只用 Email 時，有別的方式就不列 Email；只剩 Email 時照樣列，
 	 * 有驗總比不驗好。
 	 *
+	 * @param bool $careful 問不出算不算後台帳號時（別的外掛出錯）：true 照後台帳號算，給第二步頁、精靈與自己的設定用，那裡寧可嚴一點；
+	 *                      false 丟例外，由登入檢查擋下。
 	 * @return string[]
 	 */
-	public static function usable_methods( \WP_User $user ): array {
+	public static function usable_methods( \WP_User $user, bool $careful = false ): array {
 		$usable = [];
 		foreach ( YSTwoFactorUser::methods( (int) $user->ID ) as $method ) {
 			$class = YSTwoFactorMethods::get( $method );
@@ -158,8 +169,11 @@ final class YSTwoFactorPolicy {
 				$usable[] = $method;
 			}
 		}
-		if ( count( $usable ) > 1 && ! self::email_alone_ok( $user ) ) {
-			$usable = array_values( array_diff( $usable, [ 'email' ] ) );
+		if ( count( $usable ) > 1 ) {
+			$email = static fn(): bool => self::email_alone_ok( $user );
+			if ( ! ( $careful ? YSTwoFactorTrouble::attempt( $email, false ) : $email() ) ) {
+				$usable = array_values( array_diff( $usable, [ 'email' ] ) );
+			}
 		}
 		return $usable;
 	}
@@ -189,23 +203,29 @@ final class YSTwoFactorPolicy {
 	 * set_user_role／add_user_role／remove_user_role：變成「必須」的角色時記下時間，緩衝從這時候起算；
 	 * 不再是「必須」時拿掉，之後再變回來重新起算。
 	 *
+	 * 註冊、結帳時建立帳號也會跑到。問不出來（別的外掛出錯）就不記，那件事照常做完；沒記到只會讓期限早一點到。
+	 *
 	 * @param mixed $user_id
 	 */
 	public static function on_role_change( $user_id ): void {
-		$user = get_userdata( (int) $user_id );
-		if ( ! $user instanceof \WP_User ) {
-			return;
-		}
-		$since = YSTwoFactorUser::since( (int) $user->ID );
-		if ( 'required' !== self::rule( $user ) ) {
-			if ( $since > 0 ) {
-				delete_user_meta( (int) $user->ID, YSTwoFactorUser::META_SINCE );
+		YSTwoFactorTrouble::attempt(
+			static function () use ( $user_id ): void {
+				$user = get_userdata( (int) $user_id );
+				if ( ! $user instanceof \WP_User ) {
+					return;
+				}
+				$since = YSTwoFactorUser::since( (int) $user->ID );
+				if ( 'required' !== self::rule( $user ) ) {
+					if ( $since > 0 ) {
+						delete_user_meta( (int) $user->ID, YSTwoFactorUser::META_SINCE );
+					}
+					return;
+				}
+				if ( $since < 1 ) {
+					YSTwoFactorUser::mark_since( (int) $user->ID, time() );
+				}
 			}
-			return;
-		}
-		if ( $since < 1 ) {
-			YSTwoFactorUser::mark_since( (int) $user->ID, time() );
-		}
+		);
 	}
 
 	private static function stricter( string $a, string $b ): string {

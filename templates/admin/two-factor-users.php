@@ -16,7 +16,7 @@ defined( 'ABSPATH' ) || exit;
 /** @var bool $active 功能開著。 */
 /** @var array{state:string,role:string,s:string,paged:int} $filters */
 /** @var array{rows:array<int,array<string,mixed>>,total:int,page:int,pages:int} $list */
-/** @var array<string,array{name:string,staff:bool,admin:bool}> $roles */
+/** @var array<string,array{name:string,staff:bool,admin:bool,unsure:bool}> $roles */
 /** @var array<int,array{key:string,label:string,username:string,until:int}> $locked */
 
 $ys_am_state_names = [
@@ -27,6 +27,7 @@ $ys_am_state_names = [
 	'optional'   => __( '還沒設定', 'ys-admin-menu' ),
 	'none'       => __( '不需要', 'ys-admin-menu' ),
 	'recover'    => __( '需要重新設定', 'ys-admin-menu' ),
+	'unknown'    => __( '暫時問不出來', 'ys-admin-menu' ),
 ];
 
 /** 狀態旁邊的一句補充。 */
@@ -43,6 +44,7 @@ $ys_am_state_note = static function ( array $row ): string {
 	$notes = [
 		'expired' => __( '下次登入要先設定', 'ys-admin-menu' ),
 		'recover' => __( '原本的方式都不能用了', 'ys-admin-menu' ),
+		'unknown' => __( '別的外掛出錯了，原因在網站的錯誤紀錄', 'ys-admin-menu' ),
 	];
 	return $notes[ $row['state'] ] ?? '';
 };

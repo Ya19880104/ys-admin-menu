@@ -134,18 +134,22 @@ class YSCircuitBreaker {
      * @return string
      */
     public static function get_state_label(): string {
-        $state = self::get_state();
-
-        switch ( $state ) {
+        switch ( self::get_state() ) {
             case 'closed':
-                return __( '正常', 'ys-plugin-hub-client' );
+                $label = __( '正常', 'ys-plugin-hub-client' );
+                break;
             case 'open':
-                return __( '熔斷中', 'ys-plugin-hub-client' );
+                $label = __( '熔斷中', 'ys-plugin-hub-client' );
+                break;
             case 'half_open':
-                return __( '嘗試恢復', 'ys-plugin-hub-client' );
+                $label = __( '嘗試恢復', 'ys-plugin-hub-client' );
+                break;
             default:
-                return __( '未知', 'ys-plugin-hub-client' );
+                $label = __( '未知', 'ys-plugin-hub-client' );
         }
+
+        // 譯文會經過別的外掛的篩選器，不一定是文字。
+        return is_string( $label ) ? $label : '';
     }
 
     /**

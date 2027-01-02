@@ -74,6 +74,9 @@ final class YSToolboxLabelPass {
         }
 
         $label = esc_html__( 'YS 工具箱', 'ys-plugin-hub-client' );
+        if ( ! is_string( $label ) ) {
+            return; // 文字會經過別的外掛的篩選器，拿不到名稱就不改。
+        }
 
         foreach ( $menu as $key => $item ) {
             if ( ! is_array( $item ) || self::PARENT_SLUG !== ( $item[2] ?? '' ) ) {

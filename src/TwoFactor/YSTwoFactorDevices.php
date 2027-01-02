@@ -64,7 +64,7 @@ final class YSTwoFactorDevices {
 		}
 		self::trim( $user_id );
 		YSTwoFactorRequest::set_cookie( self::cookie_name( $user_id ), $selector . '.' . $secret, $now + $days * DAY_IN_SECONDS );
-		YSTwoFactor::log( '2fa_device_trusted', $user, [ 'args' => [ 'device' => $name ], 'merge' => false ] );
+		YSTwoFactor::log( '2fa_device_trusted', $user, [ 'actor' => $user, 'args' => [ 'device' => $name ], 'merge' => false ] );
 	}
 
 	/** 目前這台是不是這個人信任的裝置。 */

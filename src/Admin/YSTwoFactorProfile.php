@@ -9,6 +9,8 @@
  *
  * 對象一律是目前登入的人，網址與表單改不了。沒開功能時什麼都不掛。
  *
+ * 這裡只決定顯示什麼。別的外掛掛在我們的 filter 上的程式出錯時，不放入口、不提醒，頁面照常；登入檢查照樣擋，那在 YSTwoFactorGate。
+ *
  * @package YangSheep\AdminMenu\Admin
  * @since   1.13.0
  */
@@ -21,6 +23,7 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactorAssets;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPanel;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPolicy;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorUser;
 
 defined( 'ABSPATH' ) || exit;
@@ -88,7 +91,7 @@ final class YSTwoFactorProfile {
 			self::PAGE_SLUG,
 			[ self::class, 'render' ]
 		);
-		if ( 'off' === YSTwoFactorPolicy::rule( wp_get_current_user() ) ) {
+		if ( ! self::applies() ) {
 			// 不適用的帳號不多一列選單；網址照樣開得到，頁面會說明不需要。
 			remove_submenu_page( 'profile.php', self::PAGE_SLUG );
 		}
@@ -114,7 +117,7 @@ final class YSTwoFactorProfile {
 	/** 上方工具列右上角的個人選單，放在「登出」前面。 */
 	public static function add_toolbar_link(): void {
 		$bar = $GLOBALS['wp_admin_bar'] ?? null;
-		if ( ! is_object( $bar ) || ! method_exists( $bar, 'add_node' ) || 'off' === YSTwoFactorPolicy::rule( wp_get_current_user() ) || ! self::can_open_admin() ) {
+		if ( ! is_object( $bar ) || ! method_exists( $bar, 'add_node' ) || ! self::applies() || ! self::can_open_admin() ) {
 			return;
 		}
 		$logout = $bar->get_node( 'logout' );
@@ -135,9 +138,15 @@ final class YSTwoFactorProfile {
 	}
 
 	public static function render(): void {
-		$user   = wp_get_current_user();
-		$status = YSTwoFactorPolicy::status( $user );
-		$panel  = 'off' === $status['rule'] ? '' : YSTwoFactorPanel::render( $user, 'admin' );
+		[ $text, $panel ] = YSTwoFactorTrouble::attempt(
+			static function (): array {
+				$user   = wp_get_current_user();
+				$status = YSTwoFactorPolicy::status( $user );
+				return 'off' === $status['rule']
+					? [ __( '你的帳號目前不需要兩步驟登入。', 'ys-admin-menu' ), '' ]
+					: [ self::deadline_text( $status, true ), YSTwoFactorPanel::render( $user, 'admin' ) ];
+			}
+		) ?? [ YSTwoFactorTrouble::message(), '' ];
 		include YS_ADMIN_MENU_PLUGIN_DIR . 'templates/admin/two-factor-own.php';
 	}
 
@@ -175,7 +184,7 @@ final class YSTwoFactorProfile {
 	/* ─────────────────────────── 緩衝中的設定精靈 ─────────────────────────── */
 
 	/**
-	 * 這一頁要不要提醒目前的人。
+	 * 這一頁要不要提醒目前的人。問不出來（別的外掛出錯）就不提醒：每一個後台頁面都會問。
 	 *
 	 * @return array{mode:string,status:array<string,mixed>} mode：''（不用）、dialog（跳出精靈）、line（只留一行灰字）。
 	 */
@@ -185,16 +194,21 @@ final class YSTwoFactorProfile {
 		if ( self::PAGE_SLUG === $page || defined( 'IFRAME_REQUEST' ) || ! is_user_logged_in() ) {
 			return $none;
 		}
-		$status = YSTwoFactorPolicy::status( wp_get_current_user() );
-		if ( YSTwoFactorPolicy::GRACE !== $status['state'] ) {
-			return $none;
-		}
-		$session = \WP_Session_Tokens::get_instance( get_current_user_id() )->get( wp_get_session_token() );
-		$later   = ! is_array( $session ) || ! empty( $session[ self::SESSION_LATER ] );
-		$screen  = get_current_screen();
-		$editing = $screen && ( ! empty( $screen->is_block_editor ) || 'post' === ( $screen->base ?? '' ) );
-		// 正在寫文章、改商品時不跳出來，換到別的頁面才跳。
-		return [ 'mode' => $later || $editing ? 'line' : 'dialog', 'status' => $status ];
+		return YSTwoFactorTrouble::attempt(
+			static function () use ( $none ): array {
+				$status = YSTwoFactorPolicy::status( wp_get_current_user() );
+				if ( YSTwoFactorPolicy::GRACE !== $status['state'] ) {
+					return $none;
+				}
+				$session = \WP_Session_Tokens::get_instance( get_current_user_id() )->get( wp_get_session_token() );
+				$later   = ! is_array( $session ) || ! empty( $session[ self::SESSION_LATER ] );
+				$screen  = get_current_screen();
+				$editing = $screen && ( ! empty( $screen->is_block_editor ) || 'post' === ( $screen->base ?? '' ) );
+				// 正在寫文章、改商品時不跳出來，換到別的頁面才跳。
+				return [ 'mode' => $later || $editing ? 'line' : 'dialog', 'status' => $status ];
+			},
+			$none
+		);
 	}
 
 	public static function enqueue(): void {
@@ -252,7 +266,7 @@ final class YSTwoFactorProfile {
 
 	/** 設定精靈的內容（不含外框）。還有幾天、「稍後再設」由外框放，精靈裡不重複。畫不出來時是空字串，外框改放連結。 */
 	public static function wizard( \WP_User $user ): string {
-		return is_callable( [ YSTwoFactorPanel::class, 'wizard' ] ) ? (string) YSTwoFactorPanel::wizard( $user, 'admin', [ 'later' => false ] ) : '';
+		return YSTwoFactorTrouble::attempt( static fn(): string => YSTwoFactorPanel::wizard( $user, 'admin', [ 'later' => false ] ), '' );
 	}
 
 	/** 「稍後再設」：在自己目前這一個登入狀態記一下。admin-ajax 回 JSON；沒有 JavaScript 時走 admin-post，回到原本的頁面。 */
@@ -365,10 +379,10 @@ final class YSTwoFactorProfile {
 	 */
 	public static function send_reminder( \WP_User $user, array $status ): bool {
 		$id     = (int) $user->ID;
+		$link   = self::setup_url( $user ); // 會問別的外掛，問不出來時不可以已經記成寄過
 		$before = get_user_meta( $id, YSTwoFactorUser::META_REMINDED, true );
 		update_user_meta( $id, YSTwoFactorUser::META_REMINDED, $status['deadline'] );
 		$site = wp_specialchars_decode( (string) get_option( 'blogname', '' ), ENT_QUOTES );
-		$link = self::setup_url( $user );
 		if ( YSTwoFactorPolicy::GRACE === $status['state'] ) {
 			/* translators: 1: site name, 2: days left */
 			$subject = sprintf( __( '[%1$s] 還有 %2$d 天，請設定兩步驟登入', 'ys-admin-menu' ), $site, $status['days_left'] );
@@ -418,8 +432,13 @@ final class YSTwoFactorProfile {
 		return (string) apply_filters( 'ys_admin_menu_2fa_setup_url', $url, $user );
 	}
 
-	/** 這個人進不進得了後台（WooCommerce 會把一般顧客擋在外面，給了連結也開不了）。 */
+	/** 要不要給目前的人這個功能的入口；問不出來就不給。 */
+	private static function applies(): bool {
+		return YSTwoFactorTrouble::attempt( static fn(): bool => 'off' !== YSTwoFactorPolicy::rule( wp_get_current_user() ), false );
+	}
+
+	/** 這個人進不進得了後台（WooCommerce 會把一般顧客擋在外面，給了連結也開不了）；問不出來就當作進不了。 */
 	private static function can_open_admin(): bool {
-		return is_admin() || YSStaff::is( wp_get_current_user() );
+		return is_admin() || YSTwoFactorTrouble::attempt( static fn(): bool => YSStaff::is( wp_get_current_user() ), false );
 	}
 }

@@ -17,7 +17,7 @@ use YangSheep\AdminMenu\History\YSHistoryContext;
 use YangSheep\AdminMenu\History\YSHistorySettings;
 use YangSheep\AdminMenu\Login\YSTurnstile;
 use YangSheep\AdminMenu\Security\YSLoginGuard;
-use YangSheep\AdminMenu\Security\YSStaff;
+use YangSheep\AdminMenu\TwoFactor\Methods\YSPasskeyLogin;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorGate;
 
 defined( 'ABSPATH' ) || exit;
@@ -108,14 +108,28 @@ final class YSLoginHistory {
 		if ( ! self::watches( $user ) ) {
 			return;
 		}
-		$how = YSTwoFactorGate::granted( $user->ID );
+		$how    = YSTwoFactorGate::granted( $user->ID );
+		$direct = 'passkey' === $how && YSPasskeyLogin::was_used_by( $user->ID ); // 直接用通行密鑰登入，沒有第二步。
 		YSHistory::record(
 			self::person( $user, 'login' ) + [
 				'actor' => $user, // 目前使用者還沒換過來。
-				'args'  => '' === $how ? [] : [ 'method' => $how ],
-				'merge' => 'login|' . $user->ID . '|' . $how . '|' . YSHistoryContext::ip(),
+				'args'  => '' === $how ? [] : [ 'method' => $how ] + ( $direct ? [ 'direct' => true ] : [] ),
+				'merge' => 'login|' . $user->ID . '|' . ( $direct ? 'direct-' : '' ) . $how . '|' . YSHistoryContext::ip(),
 			]
 		);
+	}
+
+	/**
+	 * 剛註冊就順便登入：註冊那一筆就夠，不另外記登入。使用者的來源關著時沒有那一筆，登入照記。
+	 * WordPress 6.9 起新增使用者也會先通知 wp_set_password，更早的不會；那不是改密碼，一起抵銷。
+	 *
+	 * @param mixed $id
+	 */
+	public static function registered( $id ): void {
+		unset( self::$renewed[ (int) $id ] );
+		if ( YSHistorySettings::source_enabled( 'wordpress' ) ) {
+			self::$told[ (int) $id ] = true;
+		}
 	}
 
 	/** @param mixed $password @param mixed $id */
@@ -143,7 +157,7 @@ final class YSLoginHistory {
 
 	/** 後台帳號一律記；一般會員要在設定裡打開才記。 */
 	private static function watches( \WP_User $user ): bool {
-		return YSStaff::is( $user ) || YSHistorySettings::member_logins();
+		return YSHistoryContext::is_staff( $user, true ) || YSHistorySettings::member_logins();
 	}
 
 	/* ---------- 登入失敗與鎖定 ---------- */
@@ -178,7 +192,7 @@ final class YSLoginHistory {
 			'merge_window' => self::WINDOW,
 			'merge_list'   => [ 'ips' => YSHistoryContext::ip() ],
 		];
-		if ( $user instanceof \WP_User && YSStaff::is( $user ) ) {
+		if ( $user instanceof \WP_User && YSHistoryContext::is_staff( $user ) ) {
 			$event = self::person( $user, 'login_failed' ) + $event + [ 'level' => 'notice', 'merge' => 'fail|user|' . $user->ID, 'args' => [ 'who' => 'staff' ] + ( $app ? [ 'app' => true ] : [] ) ];
 		} elseif ( $user instanceof \WP_User ) {
 			$event += [ 'merge' => 'fail|members', 'args' => [ 'who' => 'members' ] ];
@@ -198,9 +212,10 @@ final class YSLoginHistory {
 		return ! $user && is_email( $name ) ? get_user_by( 'email', $name ) : $user;
 	}
 
-	/** 太多次失敗被鎖住。 @param mixed $info */
+	/** 太多次失敗被鎖住。鎖多久不一樣的分開記，才看得到每一種。 @param mixed $info */
 	public static function locked( $info ): void {
-		$info = is_array( $info ) ? $info : [];
+		$info    = is_array( $info ) ? $info : [];
+		$minutes = max( 1, (int) ceil( ( (int) ( $info['until'] ?? 0 ) - time() ) / 60 ) );
 		YSHistory::record(
 			[
 				'source'       => 'security',
@@ -208,12 +223,19 @@ final class YSLoginHistory {
 				'level'        => 'warning',
 				'actor'        => 'guest',
 				'people'       => 'staff',
-				'args'         => [ 'minutes' => max( 1, (int) ceil( ( (int) ( $info['until'] ?? 0 ) - time() ) / 60 ) ) ],
-				'merge'        => 'locked',
+				'args'         => [ 'minutes' => $minutes ],
+				'merge'        => 'locked|' . $minutes,
 				'merge_window' => self::WINDOW,
 				'merge_list'   => [ 'ips' => (string) ( $info['ip'] ?? '' ) ],
 			]
 		);
+	}
+
+	/** 管理員解除鎖定。 @param mixed $key 哪一個位址；空字串＝全部。 @param mixed $rows 解除了幾個。 */
+	public static function unlocked( $key, $rows = 1 ): void {
+		if ( is_string( $key ) ) {
+			YSHistory::record( [ 'source' => 'security', 'event' => 'login_unlocked', 'level' => 'notice', 'people' => 'staff', 'args' => [ 'target' => $key, 'rows' => (int) $rows ] ] ); // 欄位不可以叫 key：會被當成金鑰遮掉。
+		}
 	}
 
 	/* ---------- 重設密碼、登出其他裝置 ---------- */
@@ -240,7 +262,7 @@ final class YSLoginHistory {
 	/** 用信裡的連結改了密碼。 @param mixed $user */
 	public static function password_reset( $user ): void {
 		if ( $user instanceof \WP_User && self::watches_password_of( $user ) ) {
-			YSHistory::record( self::person( $user, 'password_reset' ) + [ 'level' => YSStaff::is( $user ) ? 'notice' : 'info' ] );
+			YSHistory::record( self::person( $user, 'password_reset' ) + [ 'level' => YSHistoryContext::is_staff( $user, true ) ? 'notice' : 'info' ] );
 		}
 	}
 
@@ -308,7 +330,7 @@ final class YSLoginHistory {
 
 	/** @return array<string,mixed> */
 	private static function person( \WP_User $user, string $event ): array {
-		$staff = YSStaff::is( $user );
+		$staff = YSHistoryContext::is_staff( $user );
 		/* translators: %d: user ID */
 		$label = did_action( 'after_setup_theme' ) ? __( '會員 #%d', 'ys-admin-menu' ) : '會員 #%d'; // 一鍵登入外掛在 plugins_loaded 就登入，那時還不能翻譯。
 		return [

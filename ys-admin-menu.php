@@ -3,7 +3,7 @@
  * Plugin Name: YS Admin Menu
  * Plugin URI:  https://yangsheep.com.tw
  * Description: 後台選單管理工具 — wp-admin 原生選單的拖拉排序、隱藏、重新命名、改色、角色權限、個別使用者覆寫、直接網址防護，外加原生選單樣式美化與白牌、關閉留言、隱藏控制台小工具、限定可使用本外掛的帳號。從 YS CART 抽離的獨立工具。
- * Version:     1.13.0
+ * Version:     1.14.0
  * Author:      YANGSHEEP DESIGN
  * Author URI:  https://yangsheep.com.tw
  * License:     GPL-2.0-or-later
@@ -20,7 +20,7 @@ defined( 'ABSPATH' ) || exit;
 /* ──────────────────────────────────────────────
  * 常數定義
  * ────────────────────────────────────────────── */
-define( 'YS_ADMIN_MENU_VERSION', '1.13.0' );
+define( 'YS_ADMIN_MENU_VERSION', '1.14.0' );
 define( 'YS_ADMIN_MENU_PLUGIN_FILE', __FILE__ );
 define( 'YS_ADMIN_MENU_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'YS_ADMIN_MENU_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -103,8 +103,9 @@ register_deactivation_hook( __FILE__, [ \YangSheep\AdminMenu\TwoFactor\YSTwoFact
 register_activation_hook( __FILE__, [ \YangSheep\AdminMenu\History\YSHistory::class, 'activate' ] );
 register_deactivation_hook( __FILE__, [ \YangSheep\AdminMenu\History\YSHistory::class, 'deactivate' ] );
 // 一鍵登入這類外掛在 plugins_loaded 就登入並結束請求，等不到下面的初始化：有人登入時先開始記錄。
-// 都要：有的只發登入 cookie、不通知 wp_login，有的反過來；先知道剛改過密碼，才分得出重發的登入狀態不是登入。
-foreach ( [ 'wp_set_password', 'profile_update' ] as $ys_admin_menu_hook ) {
+// 都要：有的只發登入 cookie、不通知 wp_login，有的反過來；先知道剛改過密碼，才分得出重發的登入狀態不是登入；
+// 重設密碼要從頭聽，才不會記成一般的改密碼；剛註冊的人，註冊那一筆就夠，不另外記登入。
+foreach ( [ 'wp_set_password', 'profile_update', 'password_reset', 'user_register' ] as $ys_admin_menu_hook ) {
 	add_action( $ys_admin_menu_hook, [ \YangSheep\AdminMenu\History\YSHistory::class, 'register' ], -1, 0 );
 }
 unset( $ys_admin_menu_hook );

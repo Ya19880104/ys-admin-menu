@@ -22,6 +22,7 @@ use YangSheep\AdminMenu\History\Sources\YSWooCommerceHistory;
 use YangSheep\AdminMenu\History\Sources\YSWordPressHistory;
 use YangSheep\AdminMenu\History\Sources\WordPress\YSCustomerPost;
 use YangSheep\AdminMenu\Remote\YSRemoteBackup;
+use YangSheep\AdminMenu\YSErrorLog;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -56,6 +57,9 @@ final class YSHistory {
 
 	/** 合成的那一筆裡已經算過的對象：同一個對象存好幾次只算一筆（最多記兩萬個，不佔太多記憶體）。 @var array<string,true> */
 	private static array $counted = [];
+
+	/** 這個請求寫過錯誤紀錄的地方（檔案:行號）。 @var array<string,true> */
+	private static array $noted = [];
 
 	private static bool $registered = false;
 	private static bool $busy       = false;
@@ -143,7 +147,16 @@ final class YSHistory {
 		try {
 			self::accept( $event );
 		} catch ( \Throwable $e ) {
-			return; // 記錄失敗不可以影響使用者正在做的事。
+			self::note_trouble( $e ); // 記錄失敗不可以影響使用者正在做的事。
+		}
+	}
+
+	/** 記錄途中出錯：寫一行到網站的錯誤紀錄，站長才知道少了什麼。同一個地方一個請求只寫一次；不寫例外的訊息，裡面可能有個人資料。 */
+	public static function note_trouble( \Throwable $e ): void {
+		$where = $e->getFile() . ':' . $e->getLine();
+		if ( ! isset( self::$noted[ $where ] ) ) {
+			self::$noted[ $where ] = true;
+			YSErrorLog::write( sprintf( '[YS Admin Menu] 操作歷史記錄時出錯：%1$s（%2$s）', (string) strtok( get_class( $e ), "\0" ), $where ) );
 		}
 	}
 
@@ -269,6 +282,7 @@ final class YSHistory {
 		self::$seen       = [];
 		self::$bulk       = [];
 		self::$counted    = [];
+		self::$noted      = [];
 		self::$registered = false;
 		self::$busy       = false;
 		self::$paused     = 0;
@@ -481,7 +495,7 @@ final class YSHistory {
 				}
 			}
 		} catch ( \Throwable $e ) {
-			unset( $e ); // 同 record()：不影響使用者的操作。
+			self::note_trouble( $e ); // 同 record()：不影響使用者的操作。
 		} finally {
 			if ( $commit ) {
 				YSHistoryStore::commit();

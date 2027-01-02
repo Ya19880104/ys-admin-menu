@@ -14,7 +14,6 @@
 }
 
 .ys-am-remote__targets legend {
-	margin-bottom: var(--ysca-space-2, 8px);
 	padding: 0;
 }
 
@@ -68,11 +67,6 @@
 
 .ys-am-remote__panel {
 	max-width: 880px;
-}
-
-/* 同一列有一格多一行說明時，另一格的標題不要跟著往下移 */
-.ys-am-remote__panel .ys-admin-grid-2 {
-	align-items: start;
 }
 
 .ys-am-remote__panel .ysca-select,
@@ -158,13 +152,8 @@
 	line-height: 1.8;
 }
 
-.ys-am-google-help summary {
-	width: fit-content;
-	cursor: pointer;
-}
-
 .ys-am-google-help ol {
-	margin: 8px 0 0;
+	margin: 0;
 	padding-left: 1.6em;
 }
 

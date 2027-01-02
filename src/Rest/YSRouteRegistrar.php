@@ -19,5 +19,6 @@ final class YSRouteRegistrar {
 
 	public static function register_routes(): void {
 		YSPermissionController::register_routes();
+		YSSuggestedOrderController::register_routes();
 	}
 }

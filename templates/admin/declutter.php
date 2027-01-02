@@ -45,7 +45,7 @@ echo YSMenuPage::page_open( '後台精簡', '關閉留言與隨機文章網址�
 					<label><input type="radio" name="comments[mode]" value="everywhere" <?php checked( 'everywhere', $comments['mode'] ); ?>> 全站關閉留言</label>
 					<label><input type="radio" name="comments[mode]" value="post_types" <?php checked( 'post_types', $comments['mode'] ); ?>> 只關閉下面勾選的文章類型</label>
 				</fieldset>
-				<div class="ys-am-declutter__types" role="group" aria-label="關閉留言的文章類型">
+				<div class="ys-am-declutter__types ys-am-checklist" role="group" aria-label="關閉留言的文章類型">
 					<?php if ( [] === $types ) : ?>
 						<p class="ysca-field__hint">目前沒有支援留言的文章類型。</p>
 					<?php endif; ?>
@@ -144,7 +144,7 @@ echo YSMenuPage::page_open( '後台精簡', '關閉留言與隨機文章網址�
 				<?php if ( [] === $seen['items'] && [] === $ys_am_missing ) : ?>
 					<div class="ys-admin-note ys-admin-note--info"><p>目前沒有讀到任何控制台小工具。剛裝了外掛的話請重新整理這一頁；仍然是空的，可以<a href="<?php echo esc_url( admin_url( 'index.php' ) ); ?>">打開一次控制台</a>再回來。</p></div>
 				<?php endif; ?>
-				<div class="ys-am-declutter__widgets" role="group" aria-label="要隱藏的控制台小工具">
+				<div class="ys-am-declutter__widgets ys-am-checklist" role="group" aria-label="要隱藏的控制台小工具">
 					<?php foreach ( $seen['items'] as $ys_am_id => $ys_am_row ) : ?>
 						<label class="ys-admin-check"><input type="checkbox" name="dashboard[hidden][]" value="<?php echo esc_attr( $ys_am_id ); ?>" <?php checked( in_array( $ys_am_id, $dashboard['hidden'], true ) ); ?>>
 							<?php echo esc_html( $ys_am_row['title'] ); ?>

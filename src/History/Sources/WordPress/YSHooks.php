@@ -3,7 +3,7 @@
  * 掛 hook 的統一入口（v1.13.0）：WordPress 與登入安全兩個來源都用這裡掛。
  *
  * - 類別用到時才載入：前台訪客瀏覽時只登記，不讀那十幾個檔案。
- * - 每一個都包起來：記錄途中出任何錯，都不可以讓使用者正在做的事失敗。
+ * - 每一個都包起來：記錄途中出任何錯，都不可以讓使用者正在做的事失敗，只寫一行錯誤紀錄。
  * - 掛在 filter 上時一律把原本的值傳回去，只看不改。
  *
  * @package YangSheep\AdminMenu\History\Sources\WordPress
@@ -11,6 +11,8 @@
  */
 
 namespace YangSheep\AdminMenu\History\Sources\WordPress;
+
+use YangSheep\AdminMenu\History\YSHistory;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -29,7 +31,7 @@ final class YSHooks {
 					try {
 						$class::$method( ...$args );
 					} catch ( \Throwable $e ) {
-						unset( $e );
+						YSHistory::note_trouble( $e );
 					}
 					return $args[0] ?? null;
 				},

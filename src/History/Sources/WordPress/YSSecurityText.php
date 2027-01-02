@@ -11,6 +11,7 @@
 namespace YangSheep\AdminMenu\History\Sources\WordPress;
 
 use YangSheep\AdminMenu\History\YSHistorySettings;
+use YangSheep\AdminMenu\Security\YSLoginGuardNotices;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -20,7 +21,7 @@ final class YSSecurityText {
 	public static function groups(): array {
 		return [
 			'login'    => [ __( '登入與登出', 'ys-admin-menu' ), [ 'login', 'logout', 'sessions_destroyed' ] ],
-			'failed'   => [ __( '登入失敗與鎖定', 'ys-admin-menu' ), [ 'login_failed', 'login_locked' ] ],
+			'failed'   => [ __( '登入失敗與鎖定', 'ys-admin-menu' ), [ 'login_failed', 'login_locked', 'login_unlocked' ] ],
 			'password' => [ __( '重設密碼與應用程式密碼', 'ys-admin-menu' ), [ 'password_reset_requested', 'password_reset', 'app_password_created', 'app_password_updated', 'app_password_deleted' ] ],
 			'2fa'      => [
 				__( '兩步驟登入', 'ys-admin-menu' ),
@@ -68,6 +69,10 @@ final class YSSecurityText {
 		switch ( $event ) {
 			case 'login':
 				$how = self::method( (string) YSSentence::arg( $row, 'method' ) );
+				if ( '' !== $how && YSSentence::arg( $row, 'direct' ) ) {
+					/* translators: %s: method */
+					return sprintf( __( '登入（%s）', 'ys-admin-menu' ), $how );
+				}
 				/* translators: %s: method */
 				return __( '登入', 'ys-admin-menu' ) . ( '' === $how ? '' : sprintf( __( '（第二步：%s）', 'ys-admin-menu' ), $how ) );
 			case 'logout':
@@ -88,6 +93,13 @@ final class YSSecurityText {
 			case 'login_locked':
 				/* translators: %d: minutes */
 				return sprintf( __( '登入失敗太多次，暫時不讓它登入（%d 分鐘）', 'ys-admin-menu' ), (int) YSSentence::arg( $row, 'minutes', 0 ) );
+			case 'login_unlocked':
+				$key = (string) YSSentence::arg( $row, 'target', '' );
+				return '' === $key
+					/* translators: %d: number of addresses */
+					? sprintf( __( '解除全部的登入鎖定（%d 個）', 'ys-admin-menu' ), (int) YSSentence::arg( $row, 'rows', 0 ) )
+					/* translators: %s: address */
+					: sprintf( __( '解除登入鎖定：%s', 'ys-admin-menu' ), YSLoginGuardNotices::describe_key( $key ) );
 			case 'password_reset_requested':
 				/* translators: %s: user */
 				return sprintf( __( '要求重設帳號%s的密碼，已寄出連結', 'ys-admin-menu' ), $name );
@@ -107,7 +119,12 @@ final class YSSecurityText {
 			case 'plugin_settings':
 				return YSSentence::edited( self::page_name( (string) ( $row['object_id'] ?? '' ) ), $row, $labels );
 			case 'menu_config_updated':
-				return ( YSSentence::arg( $row, 'first' ) ? __( '第一次儲存選單與權限', 'ys-admin-menu' ) : __( '修改選單與權限', 'ys-admin-menu' ) ) . self::menu_summary( $row );
+				$summary = self::menu_summary( $row );
+				$order   = self::menu_order( (string) YSSentence::arg( $row, 'order', '' ) );
+				if ( '' !== $order && '' === $summary && ! YSSentence::arg( $row, 'other' ) && ! YSSentence::arg( $row, 'first' ) ) {
+					return $order; // 只換了左側選單用的順序。
+				}
+				return ( YSSentence::arg( $row, 'first' ) ? __( '第一次儲存選單與權限', 'ys-admin-menu' ) : __( '修改選單與權限', 'ys-admin-menu' ) ) . $summary . ( '' === $order ? '' : '；' . $order );
 			case 'history_cleared':
 				return __( '清空操作歷史', 'ys-admin-menu' );
 			case 'history_exported':
@@ -255,7 +272,21 @@ final class YSSecurityText {
 		if ( YSSentence::arg( $row, 'moved' ) ) {
 			$parts[] = __( '調整順序', 'ys-admin-menu' );
 		}
+		if ( YSSentence::arg( $row, 'fixed' ) ) {
+			$parts[] = __( '把目前的順序固定下來', 'ys-admin-menu' );
+		}
 		return [] === $parts ? '' : '：' . implode( '、', $parts );
+	}
+
+	/** 左側選單換成哪一份順序（YSOwnSettings::order_change()）；沒換是空字串。 */
+	private static function menu_order( string $order ): string {
+		$names = [
+			'on'      => __( '左側選單套用內建的建議排序', 'ys-admin-menu' ),
+			'off'     => __( '左側選單改用原本的順序', 'ys-admin-menu' ),
+			'restore' => __( '左側選單還原成內建的建議排序', 'ys-admin-menu' ),
+			'auto'    => __( '左側選單的順序改成自動', 'ys-admin-menu' ),
+		];
+		return $names[ $order ] ?? '';
 	}
 
 	/** 自己對自己做的。 @param array<string,mixed> $row */

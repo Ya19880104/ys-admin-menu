@@ -145,7 +145,7 @@ final class YSTwoFactorLogin {
 
 	/** 這一次可以用哪些方式。確認身分（setup）時 Email 一律可以用：他可能什麼都還沒設定。 @return string[] */
 	private static function methods( YSTwoFactorChallenge $challenge, \WP_User $user ): array {
-		$methods = YSTwoFactorPolicy::usable_methods( $user );
+		$methods = YSTwoFactorPolicy::usable_methods( $user, true );
 		if ( 'setup' === $challenge->purpose() && ! in_array( 'email', $methods, true ) && YSEmailCode::available() && is_email( (string) $user->user_email ) ) {
 			$methods[] = 'email';
 		}
@@ -264,7 +264,7 @@ final class YSTwoFactorLogin {
 		}
 		if ( in_array( $challenge->purpose(), [ 'login', 'session' ], true ) ) {
 			if ( ! empty( $input['remember'] ) && 'cookie' === $challenge->transport() ) {
-				YSTwoFactorDevices::remember( $user );
+				YSTwoFactorTrouble::attempt( static fn() => YSTwoFactorDevices::remember( $user ) ); // 驗證碼已經對了，這台沒記住只是下次再問。
 			}
 			YSTwoFactorGate::grant( $user_id, $method );
 		}
@@ -401,7 +401,7 @@ final class YSTwoFactorLogin {
 		$passed = self::attempt( $challenge, $user, $input );
 		if ( is_wp_error( $passed ) ) {
 			if ( self::RESTART === $passed->get_error_code() && null === YSTwoFactorChallenge::from_cookie() ) {
-				self::ended( $shell, $passed->get_error_message(), (bool) $challenge->get( 'interim', false ) );
+				self::ended( $shell, $passed->get_error_message(), (bool) $challenge->get( 'interim', false ), self::data( $challenge, $user, '' ) );
 			}
 			if ( 'passkey' === $input['method'] ) {
 				self::ready( $challenge, $user, 'passkey' ); // 同一個通行密鑰的挑戰不給第二次。
@@ -443,7 +443,7 @@ final class YSTwoFactorLogin {
 		);
 		if ( is_wp_error( $result ) ) {
 			if ( null === YSTwoFactorChallenge::from_cookie() ) {
-				self::ended( $shell, $result->get_error_message(), (bool) $challenge->get( 'interim', false ) );
+				self::ended( $shell, $result->get_error_message(), (bool) $challenge->get( 'interim', false ), self::data( $challenge, $user, '' ) );
 			}
 			return $result->get_error_message();
 		}
@@ -494,7 +494,7 @@ final class YSTwoFactorLogin {
 			'method'        => $method,
 			'client'        => (array) ( $clients[ $method ] ?? [] ),
 			'error'         => $error,
-			'remember_days' => YSTwoFactorPolicy::remember_days( $user ),
+			'remember_days' => YSTwoFactorTrouble::attempt( static fn(): int => YSTwoFactorPolicy::remember_days( $user ), 0 ),
 			'account'       => self::mask( (string) $user->user_login ),
 			'interim'       => $interim,
 			'cancel_to'     => (string) $challenge->get( 'cancel_to', '' ),
@@ -524,7 +524,7 @@ final class YSTwoFactorLogin {
 		 */
 		$result = apply_filters( 'ys_admin_menu_2fa_finish', null, $user, (string) $data['method'], $data );
 		if ( is_wp_error( $result ) ) {
-			self::ended( $shell, $result->get_error_message(), (bool) $data['interim'] );
+			self::ended( $shell, $result->get_error_message(), (bool) $data['interim'], $data );
 		}
 		if ( is_array( $result ) ) {
 			self::go( (string) ( $result['redirect'] ?? '' ), self::home_of( $user ) );
@@ -621,16 +621,30 @@ final class YSTwoFactorLogin {
 
 	/**
 	 * 沒有進行中的挑戰：過期、次數用完、換了瀏覽器、已經在另一個分頁做完。
-	 * 每一條路最多轉一次，最後停在一個有按鈕的頁面。
+	 * 每一條路最多轉一次，最後停在一個有按鈕的頁面。檢查出錯、問不出他還欠不欠第二步時也一樣。
 	 */
 	private static function missing( string $shell ): void {
-		$user = YSTwoFactorGate::session_user();
-		if ( null !== $user && ! YSTwoFactorGate::session_owes( $user ) ) {
+		// phpcs:disable WordPress.Security.NonceVerification -- 只看有沒有
+		$again   = isset( $_GET[ self::AGAIN ] );
+		$user    = null;
+		$owes    = false;
+		$started = null;
+		$failed  = false;
+		try {
+			$user    = YSTwoFactorGate::session_user();
+			$owes    = null !== $user && YSTwoFactorGate::session_owes( $user );
+			$started = $owes && ! $again ? YSTwoFactorGate::start_session( $user, $shell ) : null;
+		} catch ( \Throwable $e ) {
+			YSTwoFactorTrouble::note( $e );
+			$failed = true;
+		}
+		if ( $failed ) {
+			self::ended( $shell, YSTwoFactorTrouble::message(), isset( $_REQUEST['interim-login'] ) );
+		}
+		if ( null !== $user && ! $owes ) {
 			self::go( '', self::home_of( $user ) ); // 另一個分頁已經做完了。
 		}
-		// phpcs:disable WordPress.Security.NonceVerification -- 只看有沒有
-		if ( null !== $user && ! isset( $_GET[ self::AGAIN ] ) ) {
-			$started = YSTwoFactorGate::start_session( $user, $shell );
+		if ( null !== $user && ! $again ) {
 			if ( null === $started ) {
 				self::ended( $shell, YSTwoFactorGate::unavailable_message(), false );
 			}
@@ -645,17 +659,17 @@ final class YSTwoFactorLogin {
 		self::ended( $shell, self::restart_error()->get_error_message(), $interim );
 	}
 
-	/** 這次登入沒辦法繼續：說明原因，給一顆重新登入的按鈕。不自動轉頁，不會繞圈。 */
-	private static function ended( string $shell, string $message, bool $interim ): void {
-		$url  = self::restart_url( $shell, $interim, '' );
+	/** 這次登入沒辦法繼續：說明原因，給一顆重新登入的按鈕。不自動轉頁，不會繞圈。 @param array<string,mixed> $login 見 restart_url()。 */
+	private static function ended( string $shell, string $message, bool $interim, array $login = [] ): void {
+		$url  = self::restart_url( $shell, $interim, '', $login );
 		$body = '<div class="ys2fa ys2fa--' . esc_attr( $shell ) . ' ys2fa--ended"><p class="ys2fa-lead" role="alert">' . esc_html( $message ) . '</p>'
 			. '<p class="ys2fa-submit"><a class="' . ( 'login' === $shell ? 'button button-primary button-large' : 'ys2fa-btn ys2fa-btn--primary' ) . '" href="' . esc_url( $url ) . '">' . esc_html__( '重新登入', 'ys-admin-menu' ) . '</a></p></div>';
 		YSTwoFactorScreen::page( $shell, $body, [ 'title' => YSTwoFactorScreen::title_for( 'login' ), 'interim' => $interim ] );
 		exit;
 	}
 
-	/** 重新登入要去哪裡。前台不可以給後台登入網址。 */
-	private static function restart_url( string $shell, bool $interim, string $wanted ): string {
+	/** 重新登入要去哪裡。前台不可以給後台登入網址。 @param array<string,mixed> $login 這次登入開始時的資料（data()）；不知道是哪一次就是空的。 */
+	private static function restart_url( string $shell, bool $interim, string $wanted, array $login = [] ): string {
 		if ( 'login' === $shell ) {
 			$url = site_url( 'wp-login.php', 'login' );
 			$url = '' !== $wanted ? add_query_arg( 'redirect_to', rawurlencode( $wanted ), $url ) : $url;
@@ -666,8 +680,9 @@ final class YSTwoFactorLogin {
 		 *
 		 * @param string $url   預設首頁。
 		 * @param string $shell 一律是 front。
+		 * @param array  $login v1.14.0：這次登入開始時的資料（redirect_to、context 等，見 verify()）；不知道是哪一次就是空陣列。
 		 */
-		$url = apply_filters( 'ys_admin_menu_2fa_restart_url', home_url( '/' ), $shell );
+		$url = apply_filters( 'ys_admin_menu_2fa_restart_url', home_url( '/' ), $shell, $login );
 		return is_string( $url ) && '' !== $url ? $url : home_url( '/' );
 	}
 
@@ -678,8 +693,9 @@ final class YSTwoFactorLogin {
 		return in_array( $challenge->purpose(), [ 'session', 'confirm' ], true ) || 'session' === $challenge->get( 'next' );
 	}
 
+	/** 沒有別的地方可以去時回哪裡；分不出來就回首頁。 */
 	private static function home_of( \WP_User $user ): string {
-		return YSStaff::is( $user ) ? admin_url() : home_url( '/' );
+		return YSTwoFactorTrouble::attempt( static fn(): bool => YSStaff::is( $user ), false ) ? admin_url() : home_url( '/' );
 	}
 
 	/** 遮過的帳號名稱：確認「是哪一個帳號」就好，旁邊的人看不到全名。 */

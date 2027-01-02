@@ -21,6 +21,9 @@ use YangSheep\AdminMenu\History\YSHistoryDiff;
 use YangSheep\AdminMenu\Login\YSLoginPage;
 use YangSheep\AdminMenu\Menu\YSMenuConfigBridge;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSuggestedOrder;
+use YangSheep\AdminMenu\Menu\YSSuggestedOrderChoice;
+use YangSheep\AdminMenu\Rest\YSTopOrder;
 use YangSheep\AdminMenu\Theme\YSAdminThemeRenderer;
 
 defined( 'ABSPATH' ) || exit;
@@ -96,6 +99,9 @@ final class YSOwnSettings {
 	/** 選單設定的原值。 @var null|array<string,mixed> */
 	private static ?array $menu = null;
 
+	/** 左側選單用不用建議排序的原值（沒有這個設定是空字串）；null＝這次沒有改。 */
+	private static ?string $order = null;
+
 	/** @param mixed $option @param mixed $value */
 	public static function added( $option, $value ): void {
 		self::updated( $option, null, $value );
@@ -130,6 +136,10 @@ final class YSOwnSettings {
 		switch ( $option ) {
 			case YSMenuRouter::OPTION_KEY:
 				self::menu_changing( $old );
+				return;
+			case YSSuggestedOrder::OPTION: // 還原成建議排序會接著改選單設定，合成一筆。
+				self::menu_changing( get_option( YSMenuRouter::OPTION_KEY, [] ) );
+				self::$order ??= is_string( $old ) ? $old : '';
 				return;
 			case YSAdminThemeRenderer::OPTION_KEY:
 				self::whole( 'ys-admin-menu-theme', YSAdminThemeRenderer::default_config(), $old, $new );
@@ -294,10 +304,19 @@ final class YSOwnSettings {
 
 	/** @return array<int,array<string,mixed>> */
 	public static function settle_menu(): array {
-		$old        = self::$menu ?? [];
-		self::$menu = null;
-		$new        = YSMenuRouter::decode_config( get_option( YSMenuRouter::OPTION_KEY, [] ) ) ?? [];
-		$count      = [ 'changed' => 0, 'added' => 0, 'removed' => 0 ];
+		$old         = self::$menu ?? [];
+		$was         = self::$order;
+		self::$menu  = null;
+		self::$order = null;
+		$new         = YSMenuRouter::decode_config( get_option( YSMenuRouter::OPTION_KEY, [] ) ) ?? [];
+		$order       = self::order_change( $old, $new, $was );
+		if ( 'restore' === $order ) { // 順序與分組標籤是一起清掉的，不算成移除了幾個。
+			$old = YSSuggestedOrderChoice::without_order( $old );
+		}
+		$bare  = (array) ( $old['wp_native']['items'] ?? [] );
+		$base  = YSTopOrder::fixed_from() ?? $bare;
+		$fixed = [] !== $base && ! YSMenuRouter::has_saved_top_order( $old ) && YSMenuRouter::has_saved_top_order( $new );
+		$count = [ 'changed' => 0, 'added' => 0, 'removed' => 0 ];
 		$moved      = false;
 		$had        = false;
 		$has        = false;
@@ -306,6 +325,12 @@ final class YSOwnSettings {
 			$after  = self::by_key( (array) ( $new[ $part ]['items'] ?? [] ) );
 			$had    = $had || [] !== $before['rows'];
 			$has    = $has || [] !== $after['rows'];
+			if ( $fixed && 'wp_native' === $part ) { // 存檔之前左側選單就是建議排序：跟它比，原本就看得到的分組標籤不是新增的。
+				$before = self::by_key( $base );
+				if ( $base === $bare ) {
+					$before['order'] = []; // 用的是原本的順序：設定裡沒有先後可以比，不算調整過。
+				}
+			}
 			foreach ( [ 'added' => array_diff_key( $after['rows'], $before['rows'] ), 'removed' => array_diff_key( $before['rows'], $after['rows'] ) ] as $what => $rows ) {
 				foreach ( $rows as $row ) {
 					if ( ! empty( $row['separator'] ) || ! in_array( $part, [ 'wp_native', 'ys_cart' ], true ) ) {
@@ -325,12 +350,13 @@ final class YSOwnSettings {
 			foreach ( [ 'wp_native', 'ys_cart', 'user_overrides', 'top_copies', 'custom_items' ] as $part ) {
 				unset( $config[ $part ]['items'] );
 			}
-			unset( $config['_meta'], $config['schema_version'] );
+			unset( $config['_meta'], $config['schema_version'], $config['wp_native'][ YSSuggestedOrder::FROM ] ); // 記號跟著順序走，不是另外改的設定。
 			return array_filter( $config );
 		};
 		$other = $rest( $old ) != $rest( $new ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseNotEqual
 		$first = ! $had && $has; // 之前沒存過：就算沒改任何一項，順序也從這一刻起固定下來。
-		if ( 0 === array_sum( $count ) && ! $moved && ! $other && ! $first ) {
+		$fixed = $fixed && ! $first && 0 === array_sum( $count ) && ! $moved; // 之前存過別的設定，這次只把順序固定下來。
+		if ( 0 === array_sum( $count ) && ! $moved && ! $other && ! $first && ! $fixed && '' === $order ) {
 			return [];
 		}
 		return [
@@ -340,11 +366,27 @@ final class YSOwnSettings {
 				'level'       => 'info',
 				'object_type' => 'ys_settings',
 				'object_id'   => 'ys-admin-menu',
-				'args'        => array_filter( $count + [ 'first' => $first, 'moved' => $moved, 'other' => $other && 0 === array_sum( $count ) ] ),
+				'args'        => array_filter( $count + [ 'first' => $first, 'moved' => $moved, 'fixed' => $fixed, 'order' => $order, 'other' => $other && 0 === array_sum( $count ) ] ),
 				'people'      => 'none',
 				'merge'       => false,
 			],
 		];
+	}
+
+	/**
+	 * 左側選單用哪一份順序有沒有換：on（建議排序）、off（原本的順序）、restore（清掉自己的順序，還原成建議排序）、auto（回到沒選過）；空字串＝沒換。
+	 *
+	 * @param array<string,mixed> $old
+	 * @param array<string,mixed> $new
+	 * @param string|null         $was 原本的選擇；null＝這次沒有改那個設定。
+	 */
+	private static function order_change( array $old, array $new, ?string $was ): string {
+		$now  = YSSuggestedOrderChoice::choice();
+		$rows = static fn( array $config ): array => (array) ( $config['wp_native']['items'] ?? [] );
+		if ( 'on' === $now && YSMenuRouter::has_saved_top_order( $old ) && $rows( YSSuggestedOrderChoice::without_order( $old ) ) === $rows( $new ) ) {
+			return 'restore';
+		}
+		return null === $was || ( '' === $was ? 'auto' : $was ) === $now ? '' : $now;
 	}
 
 	/** @param array<mixed> $items @return array{rows:array<string,array<mixed>>,order:string[]} */

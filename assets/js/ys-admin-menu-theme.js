@@ -231,6 +231,47 @@
 	}
 
 	/**
+	 * v1.14.0：左側選單滑過與聚焦（淡色底）的字色，跟 YSAdminThemeRenderer::soft_hover_text() 同一套算法。
+	 * 預覽一律輸出這個變數，才蓋得掉上次存檔印的那一份。
+	 *
+	 * @param {Object} c
+	 * @returns {string}
+	 */
+	function softHoverText( c ) {
+		var over = rgb( c.menu_hover_bg );
+		var back = rgb( c.menu_bg ).map( function ( v, i ) {
+			return Math.round( v + ( over[ i ] - v ) * 0.22 );
+		} );
+		var now = contrast( rgb( c.menu_hover_text_color ), back );
+		return now < 4.5 && contrast( rgb( c.menu_text_color ), back ) > now ? c.menu_text_color : c.menu_hover_text_color;
+	}
+
+	/**
+	 * 色碼（3 碼或 6 碼）轉成 [ r, g, b ]
+	 */
+	function rgb( hex ) {
+		var h = hex.replace( '#', '' );
+		h = 3 === h.length ? h.replace( /./g, '$&$&' ) : h;
+		return [ 0, 2, 4 ].map( function ( i ) {
+			return parseInt( h.substr( i, 2 ), 16 );
+		} );
+	}
+
+	/**
+	 * 兩個顏色的對比（WCAG 2）
+	 */
+	function contrast( a, b ) {
+		var light = [ a, b ].map( function ( c ) {
+			var v = c.map( function ( n ) {
+				n = n / 255;
+				return n <= 0.04045 ? n / 12.92 : Math.pow( ( n + 0.055 ) / 1.055, 2.4 );
+			} );
+			return 0.2126 * v[ 0 ] + 0.7152 * v[ 1 ] + 0.0722 * v[ 2 ];
+		} );
+		return ( Math.max( light[ 0 ], light[ 1 ] ) + 0.05 ) / ( Math.min( light[ 0 ], light[ 1 ] ) + 0.05 );
+	}
+
+	/**
 	 * 從設定 cfg 建構 CSS 文字（與 PHP renderer 1:1 對齊）
 	 *
 	 * v2.45.x：只輸出 :root CSS variables，無 cascade override。
@@ -252,6 +293,7 @@
 			'    --ys-theme-submenu-text: ' + c.submenu_text_color + ';',
 			'    --ys-theme-hover-bg: ' + c.menu_hover_bg + ';',
 			'    --ys-theme-hover-text: ' + c.menu_hover_text_color + ';',
+			'    --ys-theme-hover-soft-text: ' + softHoverText( c ) + ';',
 			'    --ys-theme-menu-font-size: ' + c.menu_font_size + 'px;',
 			'    --ys-theme-menu-line-height: ' + c.menu_line_height + ';',
 			'    --ys-theme-submenu-font-size: ' + c.submenu_font_size + 'px;',

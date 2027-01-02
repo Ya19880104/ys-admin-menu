@@ -82,7 +82,7 @@ final class YSDeferred {
 						YSHistory::record( $event + $item['who'] );
 					}
 				} catch ( \Throwable $e ) {
-					unset( $e ); // 一件算不出來，不影響其他件。
+					YSHistory::note_trouble( $e ); // 一件算不出來，不影響其他件。
 				}
 				if ( $switch ) {
 					restore_current_blog();

@@ -17,7 +17,6 @@ namespace YangSheep\AdminMenu\History\Sources\WordPress;
 
 use YangSheep\AdminMenu\History\YSHistory;
 use YangSheep\AdminMenu\History\YSHistoryContext;
-use YangSheep\AdminMenu\Security\YSStaff;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -181,7 +180,7 @@ final class YSUserHistory {
 		$old_caps = $was['caps'];
 		$now_caps = array_filter( (array) $user->caps );
 		$is_admin = ! empty( $user->allcaps['manage_options'] );
-		$staff    = YSStaff::is( $user ) || ( ! $was['created'] && null !== $old_caps && self::reaches( $old_caps, [ 'manage_options', 'edit_posts', 'list_users', 'manage_woocommerce' ] ) );
+		$staff    = YSHistoryContext::is_staff( $user ) || ( ! $was['created'] && null !== $old_caps && self::reaches( $old_caps, [ 'manage_options', 'edit_posts', 'list_users', 'manage_woocommerce' ] ) );
 		$base     = [
 			'source'       => 'wordpress',
 			'object_type'  => 'user',
@@ -191,14 +190,16 @@ final class YSUserHistory {
 		];
 
 		if ( $was['created'] ) {
-			if ( $was['self'] && ! $staff ) {
+			// 分不出來時照內建的權限清單：自己註冊成管理員或編輯的，不可以混進會員的人數裡。名字還是只寫編號。
+			$powerful = $staff || YSHistoryContext::is_staff( $user, true );
+			if ( $was['self'] && ! $powerful ) {
 				// 訪客自己註冊：使用者列表就看得到是誰，這裡每小時合成一筆寫人數。
 				return [ [ 'object_type' => '', 'object_id' => '', 'object_label' => '', 'event' => 'user_registered', 'merge' => 'registered', 'merge_window' => 3600 ] + $base ];
 			}
 			return [
 				$base + [
 					'event'   => 'user_created',
-					'level'   => $is_admin ? 'warning' : ( $staff ? 'notice' : 'info' ),
+					'level'   => $is_admin ? 'warning' : ( $powerful ? 'notice' : 'info' ),
 					'changes' => [ 'role' => [ null, YSReadable::roles( array_values( $user->roles ) ) ] ],
 				],
 			];
@@ -298,8 +299,9 @@ final class YSUserHistory {
 	}
 
 	private static function label( \WP_User $user, bool $staff ): string {
+		// 有外掛在 plugins_loaded 就改會員資料，那時還不能翻譯。
 		/* translators: %d: user ID */
-		return $staff ? (string) $user->user_login : sprintf( __( '會員 #%d', 'ys-admin-menu' ), $user->ID );
+		return $staff ? (string) $user->user_login : sprintf( did_action( 'after_setup_theme' ) ? __( '會員 #%d', 'ys-admin-menu' ) : '會員 #%d', $user->ID );
 	}
 
 	/* ---------- 刪除、多站 ---------- */
@@ -308,7 +310,7 @@ final class YSUserHistory {
 	public static function delete_begin( $id ): void {
 		$user = get_userdata( (int) $id );
 		if ( $user instanceof \WP_User ) {
-			$staff                      = YSStaff::is( $user );
+			$staff                      = YSHistoryContext::is_staff( $user );
 			self::$leaving[ $user->ID ] = [ 'label' => self::label( $user, $staff ), 'role' => YSReadable::roles( array_values( $user->roles ) ), 'staff' => $staff ];
 		}
 	}

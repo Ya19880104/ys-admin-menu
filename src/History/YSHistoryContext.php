@@ -4,6 +4,7 @@
  *
  * - 排程與背景工作一律算系統，不會掛在剛好登入的人名下：有人打開網頁時順便觸發的排程，不是那個人做的。
  * - 一般會員只存編號，不存帳號名稱：很多站的會員帳號就是 Email。後台帳號存帳號名稱，刪除之後仍看得到是誰。
+ *   分不出是哪一種時（別的外掛出錯）當成會員，這一筆照樣記。
  *
  * @package YangSheep\AdminMenu\History
  * @since   1.13.0
@@ -102,9 +103,24 @@ final class YSHistoryContext {
 		return [ 'type' => self::is_cli() ? 'system' : 'guest', 'id' => 0, 'label' => '', 'role' => '' ];
 	}
 
+	/**
+	 * 這個人算不算後台帳號；每一個來源都問這裡。分不出來時（別的外掛出錯）記一行，這一筆照樣記得到。
+	 *
+	 * @param bool $by_caps 分不出來時怎麼算。false 當成會員，用在名字：只寫編號。true 看內建的權限清單，用在要不要記、
+	 *                      內容是誰的：都當成會員的話，後台帳號的登入不會記，店家寫的文章會一直被當成顧客送的。
+	 */
+	public static function is_staff( \WP_User $user, bool $by_caps = false ): bool {
+		try {
+			return YSStaff::is( $user );
+		} catch ( \Throwable $e ) {
+			YSHistory::note_trouble( $e );
+			return $by_caps && YSStaff::has_default_caps( $user );
+		}
+	}
+
 	/** @return array{type:string,id:int,label:string,role:string} */
 	private static function person( \WP_User $user ): array {
-		$staff = YSStaff::is( $user );
+		$staff = self::is_staff( $user );
 		$roles = array_values( array_filter( (array) $user->roles, 'is_string' ) );
 		return [
 			'type'  => 'user',

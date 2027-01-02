@@ -20,6 +20,8 @@ use YangSheep\AdminMenu\TwoFactor\YSTwoFactorGate;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPanel;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPolicy;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorSettings;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
+use YangSheep\AdminMenu\YSErrorLog;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -38,7 +40,7 @@ final class YSCartTwoFactor {
 			return;
 		}
 		add_filter( 'ys_admin_menu_2fa_finish', [ self::class, 'finish' ], 10, 4 );
-		add_filter( 'ys_admin_menu_2fa_restart_url', [ self::class, 'restart_url' ], 10, 2 );
+		add_filter( 'ys_admin_menu_2fa_restart_url', [ self::class, 'restart_url' ], 10, 3 );
 		add_action( 'ys_admin_menu_2fa_sessions_revoked', [ self::class, 'revoke_tokens' ] );
 
 		if ( YSCartLogin::contract() < 2 ) {
@@ -98,7 +100,7 @@ final class YSCartTwoFactor {
 				$done = call_user_func( [ $class, 'complete' ], $user, (string) ( $data['channel'] ?? '' ), $context );
 			}
 		} catch ( \Throwable $e ) {
-			error_log( sprintf( '[YS Admin Menu] YS CART 收尾登入時出錯：%1$s（%2$s:%3$d）', get_class( $e ), $e->getFile(), $e->getLine() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- 顧客只看得到通用訊息，原因要留給站長查。
+			YSErrorLog::write( sprintf( '[YS Admin Menu] YS CART 收尾登入時出錯：%1$s（%2$s:%3$d）', get_class( $e ), $e->getFile(), $e->getLine() ) ); // 顧客只看得到通用訊息，原因要留給站長查。
 		}
 		if ( ! is_array( $done ) ) {
 			// 每一種失敗都沒有發登入狀態，能做的只有重新登入；原因不告訴瀏覽器。
@@ -117,9 +119,24 @@ final class YSCartTwoFactor {
 		return [ 'redirect' => wp_validate_redirect( $to, self::page( 'dashboard_url' ) ) ];
 	}
 
-	/** 挑戰已經不在時，「重新登入」去 YS CART 的登入頁。 @param mixed $url @param mixed $shell @return mixed */
-	public static function restart_url( $url, $shell = 'front' ) {
-		return 'front' === $shell ? self::page( 'login_url' ) : $url;
+	/** 挑戰已經不在時，「重新登入」去 YS CART 的登入頁；本來就從那裡登入的，網址上的情境（例如從結帳來的）留著。 @param mixed $url @param mixed $shell @param mixed $login @return mixed */
+	public static function restart_url( $url, $shell = 'front', $login = [] ) {
+		if ( 'front' !== $shell ) {
+			return $url;
+		}
+		$from = is_array( $login ) ? $login['redirect_to'] ?? '' : '';
+		return self::is_login_page( $from ) ? $from : self::page( 'login_url' );
+	}
+
+	/** 這次登入是不是從 YS CART 開始的。 @param array<string,mixed> $login */
+	public static function is_from_cart( array $login ): bool {
+		return YSCartLogin::active() && ( ! empty( $login['context']['mark'] ) || self::is_login_page( $login['redirect_to'] ?? '' ) );
+	}
+
+	/** YS CART 的登入頁，網址可以多帶參數。 @param mixed $url */
+	private static function is_login_page( $url ): bool {
+		$page = self::page( 'login_url' );
+		return is_string( $url ) && ( $url === $page || str_starts_with( $url, $page . ( str_contains( $page, '?' ) ? '&' : '?' ) ) );
 	}
 
 	/**
@@ -132,7 +149,7 @@ final class YSCartTwoFactor {
 			return;
 		}
 		if ( false === call_user_func( [ self::TOKENS, 'get_instance' ] )->revoke_all_for_user( (int) $user_id ) ) {
-			error_log( sprintf( '[YS Admin Menu] 使用者 %d 的 YS CART 權杖沒有作廢成功，請再重設一次。', (int) $user_id ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+			YSErrorLog::write( sprintf( '[YS Admin Menu] 使用者 %d 的 YS CART 權杖沒有作廢成功，請再重設一次。', (int) $user_id ) );
 		}
 	}
 
@@ -141,6 +158,8 @@ final class YSCartTwoFactor {
 	 * ────────────────────────────────────────────── */
 
 	/**
+	 * 問不出這個人能不能設定時（別的外掛出錯）不放：會員中心每一頁都有這些分頁，不可以整頁壞掉。
+	 *
 	 * @param mixed $tabs
 	 * @param mixed $customer
 	 * @param mixed $user
@@ -148,7 +167,7 @@ final class YSCartTwoFactor {
 	 */
 	public static function tabs( $tabs, $customer = null, $user = null ) {
 		$user = $user instanceof \WP_User ? $user : wp_get_current_user();
-		if ( is_array( $tabs ) && 'off' !== YSTwoFactorPolicy::rule( $user ) ) {
+		if ( is_array( $tabs ) && YSTwoFactorTrouble::attempt( static fn(): bool => 'off' !== YSTwoFactorPolicy::rule( $user ), false ) ) {
 			$tabs[ self::TAB ] = [ 'label' => __( '兩步驟驗證', 'ys-admin-menu' ), 'icon' => 'dashicons-shield' ];
 		}
 		return $tabs;
@@ -157,7 +176,8 @@ final class YSCartTwoFactor {
 	/** @param mixed $tab */
 	public static function render_tab( $tab ): void {
 		if ( self::TAB === $tab && is_user_logged_in() ) {
-			echo YSTwoFactorPanel::render( wp_get_current_user(), 'front' ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 畫面自己跳脫過。
+			$html = YSTwoFactorTrouble::attempt( static fn(): string => YSTwoFactorPanel::render( wp_get_current_user(), 'front' ) );
+			echo $html ?? '<p>' . esc_html( YSTwoFactorTrouble::message() ) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- 畫面自己跳脫過。
 		}
 	}
 

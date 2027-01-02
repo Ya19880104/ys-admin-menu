@@ -109,7 +109,7 @@ final class YSAccessAdmin {
 						<label><input type="radio" name="mode" value="capability" <?php checked( 'users' !== $saved['mode'] ); ?>> 所有能管理網站的管理員（預設）</label>
 						<label><input type="radio" name="mode" value="users" <?php checked( 'users' === $saved['mode'] ); ?>> 只有下面勾選的帳號</label>
 					</fieldset>
-					<div class="ys-am-access__users" role="group" aria-label="可以使用 YS 選單管理的帳號">
+					<div class="ys-am-access__users ys-am-checklist" role="group" aria-label="可以使用 YS 選單管理的帳號">
 						<?php foreach ( $admins as $u ) :
 							$uid = (int) $u->ID;
 							?>

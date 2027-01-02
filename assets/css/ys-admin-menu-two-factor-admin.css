@@ -27,14 +27,8 @@ body.ys-admin-screen:has(.ys-am-2fa) #wpcontent {
 	border: 0;
 }
 
-.ys-am-2fa-methods {
-	flex-direction: column;
-	align-items: flex-start;
-}
-
 .ys-am-2fa-choice > legend,
 .ys-am-2fa-methods > legend {
-	margin: 0 0 8px;
 	padding: 0;
 }
 
@@ -43,6 +37,7 @@ body.ys-admin-screen:has(.ys-am-2fa) #wpcontent {
 }
 
 .ys-am-2fa-methods .ysca-field__error {
+	flex: 1 0 100%;
 	margin: 0;
 }
 
@@ -53,8 +48,13 @@ body.ys-admin-screen:has(.ys-am-2fa) #wpcontent {
 	color: var(--ysca-text-body, #4c505b);
 }
 
-.ys-am-2fa-roles {
+.ys-am-2fa-roles,
+.ysca-field__hint.ys-am-2fa-unsure {
 	max-width: 760px;
+}
+
+.ysca-field__hint.ys-am-2fa-unsure {
+	margin: 0 0 8px;
 }
 
 .ys-am-2fa-roles thead th {

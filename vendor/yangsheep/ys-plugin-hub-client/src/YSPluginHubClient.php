@@ -147,6 +147,9 @@ final class YSPluginHubClient {
 
         $filter_level  = sanitize_key( $_GET['level'] ?? '' );
         $filter_action = sanitize_key( $_GET['action_filter'] ?? '' );
+        // sanitize_key() 的結果會經過別的外掛的篩選器，不一定是文字；下面的查詢只收文字。
+        $filter_level  = is_string( $filter_level ) ? $filter_level : '';
+        $filter_action = is_string( $filter_action ) ? $filter_action : '';
         $page          = max( 1, absint( $_GET['paged'] ?? 1 ) );
 
         $args = array(
@@ -175,7 +178,8 @@ final class YSPluginHubClient {
     /**
      * WP admin footer 加入 YANGSHEEP CLOUD 標示
      *
-     * 有些外掛改頁尾時只印出文字、沒有回傳，這裡會收到 null；參數不可寫死型別，否則後台頁會停在頁尾。
+     * 別的外掛掛在同一個篩選器、只印出文字沒有回傳時，這裡收到的是 null。參數不可以寫死型別，
+     * 否則後台頁會停在頁尾並回應 500；收到的不是文字或是空字串時只顯示署名。
      *
      * @param mixed $text 原始 footer 文字
      * @return string
@@ -189,9 +193,7 @@ final class YSPluginHubClient {
      * 「由 YANGSHEEP CLOUD 開發與維護」署名行
      *
      * WP 後台頁尾、系統資訊頁與市集頁共用。譯文只當文字：先 esc_html 跳脫，
-     * 再把唯一的佔位符換成程式自建、已跳脫的連結；不把譯文交給 sprintf／printf
-     * 當格式字串，避免 %.2s 這類精度格式截斷連結、或 %2$s、單獨 % 讓頁面拋例外。
-     * 譯文格式不合時退回原文。
+     * 再由 format_message() 把唯一的佔位符換成程式自建、已跳脫的連結，譯文格式不合時退回原文。
      *
      * @param string $context footer＝WP 後台頁尾；hero＝外掛中心自己頁面的標題列。
      * @return string 可直接輸出的 HTML
@@ -206,49 +208,73 @@ final class YSPluginHubClient {
 
         /* translators: %s: YANGSHEEP CLOUD link */
         $translated = esc_html__( '由 %s 開發與維護', 'ys-plugin-hub-client' );
-        $credit     = self::fill_credit_placeholder( $translated, $credit_link );
-        if ( null === $credit ) {
-            $credit = self::fill_credit_placeholder( esc_html( '由 %s 開發與維護' ), $credit_link ) ?? $credit_link;
-        }
 
-        return $credit;
+        return self::format_message( $translated, '由 %s 開發與維護', array( $credit_link ) );
     }
 
     /**
-     * 把已跳脫譯文裡的佔位符換成連結
+     * 組一句帶佔位符的訊息；譯文格式不合時退回原文
      *
-     * 只接受恰好一個 %s 或 %1$s；%% 輸出字面 %。其他以 % 開頭的寫法
-     * （精度、寬度、%2$s 以後的位置、其他轉換字元、單獨 %）一律視為不合格。
+     * 不把譯文交給 sprintf 當格式字串：譯文多一個 %、寫成 %2$s 或 %S 時 PHP 8 會丟例外，
+     * 已經做完的安裝、更新、啟用、停用、刪除就會被回報成失敗；%.2s 會截斷內容。
      *
-     * @param string $escaped 已跳脫的譯文
-     * @param string $link    程式自建、已跳脫的連結 HTML
+     * @param mixed                  $translated 譯文；要輸出成 HTML 時須先跳脫。譯文會經過別的外掛的篩選器，不是文字時用原文。
+     * @param string                 $original   原文（msgid），跳脫方式與譯文相同。
+     * @param array<int, string|int> $values     依序填入的內容，不會再被解析。
+     * @return string
+     */
+    public static function format_message( $translated, string $original, array $values ): string {
+        return ( is_string( $translated ) ? self::fill_placeholders( $translated, $values ) : null )
+            ?? self::fill_placeholders( $original, $values )
+            ?? $original;
+    }
+
+    /**
+     * 把文字裡的佔位符換成指定內容
+     *
+     * 只接受 %s、%1$s 這類位置寫法，值是整數時也接受 %d；%% 輸出字面 %。其他以 % 開頭的寫法
+     * （精度、寬度、超出範圍的位置、其他轉換字元、單獨 %）一律視為不合格。
+     * 每個值都要用到；只有一個值時恰好用一次。
+     *
+     * @param string                 $text   文字
+     * @param array<int, string|int> $values 依序填入的內容
      * @return string|null 不合格時回傳 null
      */
-    private static function fill_credit_placeholder( string $escaped, string $link ): ?string {
-        $parts = preg_split( '/(%%|%1\$s|%s)/', $escaped, -1, PREG_SPLIT_DELIM_CAPTURE );
+    private static function fill_placeholders( string $text, array $values ): ?string {
+        $parts = preg_split( '/(%(?:%|(?:[1-9]\d?\$)?[sd]))/', $text, -1, PREG_SPLIT_DELIM_CAPTURE );
         if ( false === $parts ) {
             return null;
         }
 
-        $output       = '';
-        $placeholders = 0;
+        $output = '';
+        $next   = 0;
+        $used   = array();
         foreach ( $parts as $index => $part ) {
-            if ( 1 === $index % 2 ) {
-                if ( '%%' === $part ) {
-                    $output .= '%';
-                } else {
-                    ++$placeholders;
-                    $output .= $link;
+            if ( 0 === $index % 2 ) {
+                if ( false !== strpos( $part, '%' ) ) {
+                    return null;
                 }
+                $output .= $part;
                 continue;
             }
-            if ( false !== strpos( $part, '%' ) ) {
+            if ( '%%' === $part ) {
+                $output .= '%';
+                continue;
+            }
+
+            $position = false === strpos( $part, '$' ) ? $next++ : (int) substr( $part, 1 ) - 1;
+            if ( ! array_key_exists( $position, $values ) || ( 'd' === substr( $part, -1 ) && ! is_int( $values[ $position ] ) ) ) {
                 return null;
             }
-            $output .= $part;
+            $used[]  = $position;
+            $output .= $values[ $position ];
         }
 
-        return 1 === $placeholders ? $output : null;
+        if ( count( array_unique( $used ) ) !== count( $values ) || ( 1 === count( $values ) && 1 !== count( $used ) ) ) {
+            return null;
+        }
+
+        return $output;
     }
 
     /**

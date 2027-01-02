@@ -108,6 +108,8 @@ $ys_am_days = static function ( string $name, string $label, int $value ) use ( 
 	<?php
 };
 
+$ys_am_unsure = array_column( $view['roles'], 'unsure' ); // 每個角色：算不算後台帳號，是不是問不出來
+
 $ys_am_rules = [
 	'off'      => __( '不開放', 'ys-admin-menu' ),
 	'optional' => __( '可選', 'ys-admin-menu' ),
@@ -139,28 +141,37 @@ $ys_am_form( YSTwoFactorAdmin::ACTION_SAVE, ' class="ys-am-2fa-form"' );
 			);
 			?>
 
-			<div class="ys-admin-table-frame ys-am-2fa-roles" data-ys-am-2fa-roles<?php echo 'custom' === $ys_am_v['scope'] ? '' : ' hidden'; ?>>
-				<table class="ysca-table ys-admin-table--compact">
-					<thead><tr>
-						<th scope="col"><?php esc_html_e( '角色', 'ys-admin-menu' ); ?></th>
-						<th scope="col"><?php esc_html_e( '人數', 'ys-admin-menu' ); ?></th>
-						<th scope="col"><?php esc_html_e( '兩步驟登入', 'ys-admin-menu' ); ?></th>
-					</tr></thead>
-					<tbody>
-						<?php foreach ( $view['roles'] as $ys_am_slug => $ys_am_role ) : ?>
-							<tr>
-								<th scope="row"><?php echo esc_html( $ys_am_role['name'] ); ?></th>
-								<td><?php echo esc_html( number_format_i18n( $ys_am_role['count'] ) ); ?></td>
-								<td>
-									<?php $ys_am_choice( '[roles][' . $ys_am_slug . ']', $ys_am_role['name'], $ys_am_rules, $ys_am_role['rule'], true ); ?>
-									<?php if ( ! $ys_am_role['staff'] ) : ?>
-										<p class="ysca-field__hint" data-ys-am-2fa-member-hint<?php echo 'required' === $ys_am_role['rule'] ? '' : ' hidden'; ?>><?php esc_html_e( '顧客沒設定好就不能登入，可能影響購物。', 'ys-admin-menu' ); ?></p>
-									<?php endif; ?>
-								</td>
-							</tr>
-						<?php endforeach; ?>
-					</tbody>
-				</table>
+			<div data-ys-am-2fa-roles<?php echo 'custom' === $ys_am_v['scope'] ? '' : ' hidden'; ?>>
+				<?php if ( in_array( true, $ys_am_unsure, true ) ) : ?>
+					<p class="ysca-field__hint ys-am-2fa-unsure"><?php esc_html_e( '角色算不算後台帳號，暫時問不出來：別的外掛出錯了，原因在網站的錯誤紀錄。存檔時先都當成後台帳號來檢查。', 'ys-admin-menu' ); ?></p>
+				<?php endif; ?>
+				<div class="ys-admin-table-frame ys-am-2fa-roles">
+					<table class="ysca-table ys-admin-table--compact">
+						<thead><tr>
+							<th scope="col"><?php esc_html_e( '角色', 'ys-admin-menu' ); ?></th>
+							<th scope="col"><?php esc_html_e( '人數', 'ys-admin-menu' ); ?></th>
+							<th scope="col"><?php esc_html_e( '兩步驟登入', 'ys-admin-menu' ); ?></th>
+						</tr></thead>
+						<tbody>
+							<?php foreach ( $view['roles'] as $ys_am_slug => $ys_am_role ) : ?>
+								<tr>
+									<th scope="row"><?php echo esc_html( $ys_am_role['name'] ); ?></th>
+									<td><?php echo esc_html( number_format_i18n( $ys_am_role['count'] ) ); ?></td>
+									<td>
+										<?php $ys_am_choice( '[roles][' . $ys_am_slug . ']', $ys_am_role['name'], $ys_am_rules, $ys_am_role['rule'], true ); ?>
+										<?php if ( ! empty( $ys_am_role['unsure'] ) ) : ?>
+											<?php if ( in_array( false, $ys_am_unsure, true ) ) : ?>
+												<p class="ysca-field__hint"><?php esc_html_e( '暫時問不出來', 'ys-admin-menu' ); ?></p>
+											<?php endif; ?>
+										<?php elseif ( ! $ys_am_role['staff'] ) : ?>
+											<p class="ysca-field__hint" data-ys-am-2fa-member-hint<?php echo 'required' === $ys_am_role['rule'] ? '' : ' hidden'; ?>><?php esc_html_e( '顧客沒設定好就不能登入，可能影響購物。', 'ys-admin-menu' ); ?></p>
+										<?php endif; ?>
+									</td>
+								</tr>
+							<?php endforeach; ?>
+						</tbody>
+					</table>
+				</div>
 			</div>
 
 			<?php $ys_am_days( 'grace_days', __( '必須設定的人，有幾天可以準備', 'ys-admin-menu' ), $ys_am_v['grace_days'] ); ?>
@@ -221,7 +232,7 @@ $ys_am_form( YSTwoFactorAdmin::ACTION_SAVE, ' class="ys-am-2fa-form"' );
 	<section class="ysca-card">
 		<div class="ysca-card__head"><div>
 			<h2 class="ysca-card__title"><?php esc_html_e( '會員', 'ys-admin-menu' ); ?></h2>
-			<p class="ysca-card__sub"><?php esc_html_e( '打開之後，會員可以在自己的帳號頁設定，不會被要求。', 'ys-admin-menu' ); ?></p>
+			<p class="ysca-card__sub"><?php esc_html_e( '打開之後，會員可以在自己的帳號頁設定，不會被要求；「自訂角色」選「不開放」的顧客也一樣。', 'ys-admin-menu' ); ?></p>
 		</div></div>
 		<div class="ysca-card__body">
 			<?php $ys_am_switch( 'woocommerce', __( 'WooCommerce 我的帳號', 'ys-admin-menu' ), $ys_am_v['woocommerce'], $view['woocommerce'], '' !== $view['woocommerce'] ); ?>

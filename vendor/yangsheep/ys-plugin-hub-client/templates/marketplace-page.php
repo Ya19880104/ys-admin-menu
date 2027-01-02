@@ -25,7 +25,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 			<div class="ys-hero-subtitle">
 				<?php
 				// 共用署名行：譯文已跳脫且不當格式字串，連結由程式自建。
-				echo \YangSheep\PluginHubClient\YSPluginHubClient::developer_credit_html( 'hero' );
+				// 更新外掛後的一兩秒主類別可能還是舊檔，沒有這支方法，這時只印文字。
+				echo method_exists( \YangSheep\PluginHubClient\YSPluginHubClient::class, 'developer_credit_html' )
+					? \YangSheep\PluginHubClient\YSPluginHubClient::developer_credit_html( 'hero' )
+					: esc_html( '由 YANGSHEEP CLOUD 開發與維護' );
 				?>
 			</div>
 		</div>

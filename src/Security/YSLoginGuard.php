@@ -8,6 +8,7 @@
  * - authenticate 1：跨站送來的瀏覽器請求（§4.13.1）與被鎖的鍵（§4.4），用跟 Turnstile 共用的閘門擋下：
  *   這一次請求暫停核心的帳密檢查（含應用程式密碼），最後一關一律回同一個錯誤，猜對猜錯、帳號存不存在都一樣。
  * - wp_login_failed 10：計數、到門檻建立鎖定；帳號存在時另記「這個鍵＋這個帳號」（§4.4.2）。
+ * - wp_login_failed 最後：這一次建立了鎖定，交回去的錯誤就換成鎖定訊息，不等下一次才說。
  * - wp_login 10：只原諒這個帳號自己在這次的鍵上的失敗。
  * - determine_current_user 19、rest_authentication_errors 80：REST 的應用程式密碼只執行鎖定、不計數。
  * - 這次記在哪個鍵（§4.4.1）：分不出訪客是誰的請求記到共用桶（via: 開頭），照常計數、照常鎖、不逐次加長。
@@ -74,6 +75,9 @@ final class YSLoginGuard {
 	 */
 	private static bool $blocked = false;
 
+	/** 這個請求建立的鎖定到什麼時候（0＝沒有建立）。 */
+	private static int $locked_until = 0;
+
 	/* ─────────────────────────── 啟動 ─────────────────────────── */
 
 	/**
@@ -111,17 +115,19 @@ final class YSLoginGuard {
 
 	/** 清掉請求內的狀態。 */
 	public static function reset(): void {
-		self::$counted   = false;
-		self::$decision  = null;
-		self::$lock      = null;
-		self::$rest_flag = null;
-		self::$origins   = null;
-		self::$blocked   = false;
+		self::$counted      = false;
+		self::$decision     = null;
+		self::$lock         = null;
+		self::$rest_flag    = null;
+		self::$origins      = null;
+		self::$blocked      = false;
+		self::$locked_until = 0;
 	}
 
 	public static function register(): void {
 		add_filter( 'authenticate', [ self::class, 'check' ], 1, 3 );
 		add_action( 'wp_login_failed', [ self::class, 'on_failed' ], 10, 2 );
+		add_action( 'wp_login_failed', [ self::class, 'say_locked' ], PHP_INT_MAX, 2 );
 		add_action( 'wp_login', [ self::class, 'on_login' ], 10, 2 );
 		add_filter( 'determine_current_user', [ self::class, 'rest_pre_auth' ], 19 );
 		add_filter( 'rest_authentication_errors', [ self::class, 'rest_errors' ], 80 );
@@ -492,7 +498,8 @@ final class YSLoginGuard {
 		if ( null === $until ) {
 			return;
 		}
-		self::$lock = null;
+		self::$lock         = null;
+		self::$locked_until = max( self::$locked_until, $until );
 		YSLoginGuardStore::log_event(
 			YSLoginGuardStore::EVENT_LOCKOUT,
 			[
@@ -522,6 +529,26 @@ final class YSLoginGuard {
 				'count'  => (int) $target['count'],
 			]
 		);
+	}
+
+	/**
+	 * wp_login_failed 最後：這一次建立了鎖定，就把 wp_authenticate() 要交回去的同一個錯誤換成鎖定訊息。
+	 * 原本的代碼、文字、附的資料全部拿掉：帳號存不存在，看到的都一樣，跟下一次被擋下時也一樣。
+	 * 放在最後，紀錄與別的外掛照樣看得到原本的錯誤。
+	 *
+	 * @param mixed $username
+	 * @param mixed $error
+	 */
+	public static function say_locked( $username, $error = null ): void {
+		if ( self::$locked_until < 1 || ! $error instanceof \WP_Error || in_array( $error->get_error_code(), self::NOT_COUNTED, true ) ) {
+			return;
+		}
+		$locked = self::locked_error( self::$locked_until - time() );
+		foreach ( $error->get_error_codes() as $code ) {
+			$error->remove( $code );
+		}
+		$error->add( self::ERROR_LOCKED, $locked->get_error_message() );
+		self::$blocked = true;
 	}
 
 	/** 健康統計：記到共用桶、外站 Worker、從標頭取到內部或 CDN 位址（只在發生時寫，§4.7.2）。 */

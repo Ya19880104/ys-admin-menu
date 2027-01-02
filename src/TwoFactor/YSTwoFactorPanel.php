@@ -93,7 +93,7 @@ final class YSTwoFactorPanel {
 	private static function methods( \WP_User $user, array $view ): string {
 		$user_id = (int) $user->ID;
 		$set     = YSTwoFactorUser::get( $user_id )['methods'];
-		$usable  = YSTwoFactorPolicy::usable_methods( $user );
+		$usable  = YSTwoFactorPolicy::usable_methods( $user, true );
 		$allowed = YSTwoFactorPolicy::allowed_methods( $user );
 		$rows    = '';
 		foreach ( YSTwoFactorSettings::METHODS as $method ) {
@@ -129,7 +129,7 @@ final class YSTwoFactorPanel {
 		if ( ! $works ) {
 			return __( '不能用了（網站換過網域或金鑰），請重新設定', 'ys-admin-menu' );
 		}
-		if ( 'email' === $method && ! YSTwoFactorPolicy::email_alone_ok( $user ) ) {
+		if ( 'email' === $method && ! YSTwoFactorTrouble::attempt( static fn(): bool => YSTwoFactorPolicy::email_alone_ok( $user ), false ) ) {
 			return __( '後台帳號不能只靠 Email，請再加上面的一種', 'ys-admin-menu' );
 		}
 		/* translators: %s: date */

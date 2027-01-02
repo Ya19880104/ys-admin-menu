@@ -913,7 +913,7 @@ final class YSTurnstile {
 		);
 		update_option( self::OPTION_LOG, array_slice( $log, 0, self::LOG_MAX ), false );
 
-		error_log( sprintf( '[YS Admin Menu] Turnstile %1$s: %2$s (%3$s, %4$s mode)', $context, $outcome, $reason, self::get_mode() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		\YangSheep\AdminMenu\YSErrorLog::write( sprintf( '[YS Admin Menu] Turnstile %1$s: %2$s (%3$s, %4$s mode)', $context, $outcome, $reason, self::get_mode() ) );
 	}
 
 	/**

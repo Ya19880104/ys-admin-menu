@@ -9,7 +9,9 @@
  * - 換權杖：在密碼比對的結果上擋；續期：發出來的那一組馬上作廢。
  * - 社群登入：告訴登入檢查這次是社群登入，以及登入後要回哪一頁、購物車是哪一台。
  *
- * 只在那幾個網址的請求裡才掛監聽，其他請求什麼都不做。
+ * 登入檢查自己出錯時也一樣：密碼真的對過才說「檢查暫時有問題」；換權杖不發，續期發出來的不交出去。
+ *
+ * 只在那幾個網址、還有送出 YS CART 登入頁的請求裡才掛監聽，其他請求什麼都不做。
  *
  * @package YangSheep\AdminMenu\TwoFactor\Integrations
  * @since   1.13.0
@@ -19,6 +21,7 @@ namespace YangSheep\AdminMenu\TwoFactor\Integrations;
 
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorGate;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactorPolicy;
+use YangSheep\AdminMenu\TwoFactor\YSTwoFactorTrouble;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -50,10 +53,16 @@ final class YSCartLegacyLogin {
 	private const LIMITER      = '\YangSheep\Ecommerce\Security\YSRateLimiter';
 	private const SOCIAL_STATE = 'ys_ec_oauth_state_';
 
+	/** YS CART 登入頁的短碼，還有它不管什麼原因都印的那一句。 */
+	private const PAGE_TAG   = 'ys_ec_login';
+	private const PAGE_WRONG = '帳號或密碼錯誤，請重新輸入。';
+
 	/**
-	 * 正在處理的請求。內部轉呼叫會一層包一層，所以是堆疊。
+	 * 正在處理的請求。內部轉呼叫會一層包一層，所以是堆疊。登入頁（換頁送出）不是 REST 請求，request 是 null。
 	 *
-	 * @var array<int,array{request:\WP_REST_Request,kind:string,matched:array<int,true>,refused:array<int,true>,redirect:string,social:array<string,string>}>
+	 * refused 是換權杖不給的人、code 是登入為什麼沒過：都是登入檢查的代碼（REQUIRED、UNAVAILABLE）。
+	 *
+	 * @var array<int,array{request:null|\WP_REST_Request,kind:string,matched:array<int,true>,refused:array<int,string>,code:string,redirect:string,social:array<string,string>}>
 	 */
 	private static array $stack = [];
 
@@ -65,6 +74,10 @@ final class YSCartLegacyLogin {
 		add_filter( 'rest_request_after_callbacks', [ self::class, 'after' ], PHP_INT_MAX, 3 );
 		add_filter( 'ys_admin_menu_2fa_start_args', [ self::class, 'start_args' ] );
 		add_filter( 'ys_admin_menu_2fa_channel', [ self::class, 'channel' ] );
+		// 這兩個欄位是 YS CART 分辨登入表單與註冊表單用的；這裡只看有沒有，不用裡面的內容。
+		if ( isset( $_POST['ys_ec_login_nonce'] ) && ! isset( $_POST['ys_ec_register_nonce'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Missing
+			self::push( null, 'page' );
+		}
 	}
 
 	/* ──────────────────────────────────────────────
@@ -79,9 +92,15 @@ final class YSCartLegacyLogin {
 	 */
 	public static function before( $response, $handler = null, $request = null ) {
 		$kind = $request instanceof \WP_REST_Request ? self::kind( $request, $handler ) : '';
-		if ( '' === $kind ) {
-			return $response;
+		if ( '' !== $kind ) {
+			// 當初記下的資料讀不到時就當成沒有：登入後回會員中心。
+			self::push( $request, $kind, 'social' === $kind ? YSTwoFactorTrouble::attempt( static fn(): array => self::social_state( $request ), [] ) : [] );
 		}
+		return $response;
+	}
+
+	/** @param array<string,string> $social */
+	private static function push( ?\WP_REST_Request $request, string $kind, array $social = [] ): void {
 		if ( [] === self::$stack ) {
 			add_filter( 'check_password', [ self::class, 'on_password' ], PHP_INT_MAX, 4 );
 			add_action( 'wp_login_failed', [ self::class, 'on_login_failed' ], 10, 2 );
@@ -91,10 +110,10 @@ final class YSCartLegacyLogin {
 			'kind'     => $kind,
 			'matched'  => [],
 			'refused'  => [],
+			'code'     => '',
 			'redirect' => '',
-			'social'   => 'social' === $kind ? self::social_state( $request ) : [],
+			'social'   => $social,
 		];
-		return $response;
 	}
 
 	/**
@@ -105,7 +124,7 @@ final class YSCartLegacyLogin {
 	 */
 	public static function after( $response, $handler = null, $request = null ) {
 		$now = end( self::$stack );
-		if ( false === $now || $now['request'] !== $request ) {
+		if ( false === $now || null === $now['request'] || $now['request'] !== $request ) {
 			return $response;
 		}
 		array_pop( self::$stack );
@@ -116,12 +135,14 @@ final class YSCartLegacyLogin {
 		if ( ! $response instanceof \WP_REST_Response ) {
 			return $response;
 		}
-		if ( 'login' === $now['kind'] && '' !== $now['redirect'] ) {
-			return self::required( $response, $now['redirect'], 'login' );
+		if ( 'login' === $now['kind'] ) {
+			return self::after_login( $response, $now['code'], $now['redirect'] );
 		}
 		if ( 'token' === $now['kind'] && [] !== $now['refused'] ) {
 			// 呼叫的多半是別的程式，沒有瀏覽器可以轉頁：給登入頁，本人用瀏覽器登入。
-			return self::required( $response, YSCartTwoFactor::page( 'login_url' ), 'token_auth' );
+			return in_array( YSTwoFactorGate::UNAVAILABLE, $now['refused'], true )
+				? self::refuse( $response, YSTwoFactorGate::UNAVAILABLE, '', 'token_auth' )
+				: self::refuse( $response, YSTwoFactorGate::REQUIRED, self::login_page(), 'token_auth' );
 		}
 		return 'refresh' === $now['kind'] ? self::after_refresh( $response ) : $response;
 	}
@@ -151,7 +172,8 @@ final class YSCartLegacyLogin {
 			return self::ROUTES[ $path ] ?? '';
 		}
 		// 登入介面有版本之後，社群登入自己帶著這些資料（YSCartLogin::current()），不用去翻它存的東西。
-		return 0 === YSCartLogin::contract() && 1 === preg_match( '#^social/[a-z0-9_-]+/callback$#D', $path ) ? 'social' : '';
+		// 版本問不出來就當成不是：這裡只用來記得登入後回哪一頁，要不要擋由登入檢查決定。
+		return 1 === preg_match( '#^social/[a-z0-9_-]+/callback$#D', $path ) && 0 === YSTwoFactorTrouble::attempt( static fn(): int => YSCartLogin::contract() ) ? 'social' : '';
 	}
 
 	/* ──────────────────────────────────────────────
@@ -177,12 +199,27 @@ final class YSCartLegacyLogin {
 		if ( 'token' !== self::$stack[ $at ]['kind'] ) {
 			return $matches;
 		}
-		$user = get_userdata( $id );
-		if ( isset( self::$stack[ $at ]['refused'][ $id ] ) || ( $user instanceof \WP_User && '' !== YSTwoFactorGate::ask( $user, 'token' ) ) ) {
-			self::$stack[ $at ]['refused'][ $id ] = true;
-			return false;
+		$why = self::$stack[ $at ]['refused'][ $id ] ?? self::refusal( $id );
+		if ( '' === $why ) {
+			return $matches;
 		}
-		return $matches;
+		self::$stack[ $at ]['refused'][ $id ] = $why;
+		return false;
+	}
+
+	/** 密碼對了，這個人為什麼還不能換權杖；可以換就是空字串。查不到這個人、問不出來就不給。 */
+	private static function refusal( int $user_id ): string {
+		return YSTwoFactorTrouble::attempt(
+			static function () use ( $user_id ): string {
+				$user = get_userdata( $user_id );
+				if ( ! $user instanceof \WP_User ) {
+					// 密碼才剛對過，一定有這個人。查不到就是出錯了（多半是資料庫），不可以當成「不需要第二步」。
+					throw new \UnexpectedValueException( '查不到要換權杖的人' );
+				}
+				return '' !== YSTwoFactorGate::ask( $user, 'token' ) ? YSTwoFactorGate::REQUIRED : '';
+			},
+			YSTwoFactorGate::UNAVAILABLE
+		);
 	}
 
 	/**
@@ -192,32 +229,79 @@ final class YSCartLegacyLogin {
 	 * @param mixed $error
 	 */
 	public static function on_login_failed( $username, $error = null ): void {
-		$at = array_key_last( self::$stack );
-		if ( null === $at || 'login' !== self::$stack[ $at ]['kind'] || ! is_wp_error( $error ) || YSTwoFactorGate::REQUIRED !== $error->get_error_code() ) {
+		$at   = array_key_last( self::$stack );
+		$code = is_wp_error( $error ) ? $error->get_error_code() : '';
+		if ( null === $at || ! in_array( self::$stack[ $at ]['kind'], [ 'login', 'page' ], true ) || ! in_array( $code, [ YSTwoFactorGate::REQUIRED, YSTwoFactorGate::UNAVAILABLE ], true ) ) {
 			return;
 		}
-		// 別的外掛也可以不靠密碼就認出一個人；要這個人的密碼在這個請求裡真的對過，才可以說「只差第二步」。
-		$asked = array_filter( array_keys( self::$stack[ $at ]['matched'] ), [ YSTwoFactorGate::class, 'was_asked' ] );
-		if ( [] === $asked ) {
+		// 別的外掛也可以不靠密碼就認出一個人；要這個人的密碼在這個請求裡真的對過，才可以說是第二步的事。
+		$his = array_filter(
+			array_keys( self::$stack[ $at ]['matched'] ),
+			static fn( int $id ): bool => YSTwoFactorGate::was_asked( $id ) || YSTwoFactorGate::failed( $id )
+		);
+		if ( [] === $his ) {
+			return;
+		}
+		if ( 'page' === self::$stack[ $at ]['kind'] ) {
+			// 只差第二步的已經換頁去第二步了。登入頁那個欄位誰都可以多帶、送到別的網址；真的是 YS CART 在處理，才有算過這一次。
+			if ( YSTwoFactorGate::UNAVAILABLE === $code && YSSocialLogins::inside( self::LOGIN_FORM, 'handle_login' ) ) {
+				self::refund_page( 'login' );
+				add_filter( 'do_shortcode_tag', [ self::class, 'page_says' ], 10, 2 );
+			}
 			return;
 		}
 		$data = $error->get_error_data();
 		$to   = is_array( $data ) && is_string( $data['redirect_to'] ?? null ) ? $data['redirect_to'] : '';
 
-		self::$stack[ $at ]['redirect'] = '' !== $to ? $to : YSCartTwoFactor::page( 'login_url' );
+		self::$stack[ $at ]['code']     = $code;
+		self::$stack[ $at ]['redirect'] = '' === $to && YSTwoFactorGate::REQUIRED === $code ? self::login_page() : $to;
 	}
 
-	/** 狀態碼（401）、標頭、時間戳都留著原本的，只換代碼、訊息與資料。 @param string $counted YS CART 把這次算在哪一種次數。 */
-	private static function required( \WP_REST_Response $response, string $redirect_to, string $counted ): \WP_REST_Response {
+	/** YS CART 的登入頁對每一種失敗都印「帳號或密碼錯誤」；密碼其實是對的，換成真正的原因。 @param mixed $html @param mixed $tag @return mixed */
+	public static function page_says( $html, $tag = '' ) {
+		return self::PAGE_TAG === $tag && is_string( $html ) ? str_replace( esc_html( self::PAGE_WRONG ), esc_html( YSTwoFactorTrouble::message() ), $html ) : $html;
+	}
+
+	/** YS CART 的登入頁；問不到就給首頁。 */
+	private static function login_page(): string {
+		return YSTwoFactorTrouble::attempt( static fn(): string => YSCartTwoFactor::page( 'login_url' ) ) ?? home_url( '/' );
+	}
+
+	/** @param string $code 登入檢查為什麼沒讓他過；空字串＝不是登入檢查擋的，或密碼沒對過。 */
+	private static function after_login( \WP_REST_Response $response, string $code, string $redirect ): \WP_REST_Response {
+		$body = $response->get_data();
+		if ( is_array( $body ) && ! empty( $body['success'] ) ) {
+			// 密碼那一關過了、發登入狀態時檢查才出錯：cookie 沒有送出去，YS CART 不知道，還是回登入成功。
+			$user_id = is_array( $body['data'] ?? null ) ? ( $body['data']['user_id'] ?? 0 ) : 0;
+			if ( ! is_numeric( $user_id ) || ! YSTwoFactorGate::failed( (int) $user_id ) ) {
+				return $response;
+			}
+			$response->set_data( [ 'success' => false ] + $body );
+			$response->set_status( 401 );
+			return self::refuse( $response, YSTwoFactorGate::UNAVAILABLE, '', '' ); // 次數 YS CART 自己退過了
+		}
+		return '' === $code ? $response : self::refuse( $response, $code, $redirect, 'login' );
+	}
+
+	/**
+	 * 失敗的回應換成真正的原因。狀態碼（401）、標頭、時間戳都留著原本的，只換代碼、訊息與資料。
+	 *
+	 * @param string $counted YS CART 把這次算在哪一種次數；空字串＝不用退。
+	 */
+	private static function refuse( \WP_REST_Response $response, string $code, string $redirect_to, string $counted ): \WP_REST_Response {
 		$body = $response->get_data();
 		if ( ! is_array( $body ) || ! empty( $body['success'] ) ) {
 			return $response;
 		}
-		$body['code']    = YSTwoFactorGate::REQUIRED;
-		$body['message'] = __( '這個帳號開了兩步驟登入，請從網站的登入頁登入。', 'ys-admin-menu' );
-		$body['data']    = [ 'redirect_to' => $redirect_to ];
+		$text = YSTwoFactorGate::REQUIRED === $code ? YSTwoFactorTrouble::attempt( static fn(): string => YSTwoFactorGate::message() ) : null;
+
+		$body['code']    = null === $text ? YSTwoFactorGate::UNAVAILABLE : $code;
+		$body['message'] = $text ?? YSTwoFactorTrouble::message();
+		$body['data']    = null === $text ? null : [ 'redirect_to' => $redirect_to ];
 		$response->set_data( $body );
-		self::refund( $counted );
+		if ( '' !== $counted ) {
+			self::refund( $counted );
+		}
 		return $response;
 	}
 
@@ -257,14 +341,27 @@ final class YSCartLegacyLogin {
 		if ( '' === $access || ! is_callable( [ self::TOKENS, 'get_instance' ] ) ) {
 			return $response;
 		}
-		$store = call_user_func( [ self::TOKENS, 'get_instance' ] );
-		$user  = get_userdata( (int) $store->validate( $access ) );
-		if ( ! $user instanceof \WP_User || '' === YSTwoFactorPolicy::demand( $user ) ) {
+		$store = static fn() => call_user_func( [ self::TOKENS, 'get_instance' ] );
+		$owes  = YSTwoFactorTrouble::attempt(
+			static function () use ( $store, $access ): bool {
+				$owner = $store()->validate( $access );
+				$user  = is_numeric( $owner ) ? get_userdata( (int) $owner ) : false;
+				if ( ! $user instanceof \WP_User ) {
+					// 剛發出來的權杖一定有主人。查不到就是出錯了（多半是資料庫），不可以當成「不需要第二步」。
+					throw new \UnexpectedValueException( '查不出新權杖是誰的' );
+				}
+				return '' !== YSTwoFactorPolicy::demand( $user );
+			},
+			true // 問不出是誰的、要不要第二步：不給
+		);
+		if ( ! $owes ) {
 			return $response;
 		}
-		$store->revoke( $access );
-		if ( is_string( $tokens['refresh_token'] ?? null ) ) {
-			$store->revoke( $tokens['refresh_token'] );
+		// 作廢不了的也不交出去：沒有人拿到，就沒有人能用。
+		foreach ( [ $access, $tokens['refresh_token'] ?? null ] as $token ) {
+			if ( is_string( $token ) ) {
+				YSTwoFactorTrouble::attempt( static fn() => $store()->revoke( $token ) );
+			}
 		}
 		$body['success'] = false;
 		$body['code']    = 'invalid_refresh_token';

@@ -10,6 +10,8 @@
 
 namespace YangSheep\AdminMenu\Theme;
 
+use YangSheep\AdminMenu\Login\YSLoginStyle;
+
 defined( 'ABSPATH' ) || exit;
 
 class YSAdminThemeRenderer {
@@ -95,7 +97,7 @@ class YSAdminThemeRenderer {
 			update_option( $option_key, $version, false );
 		}
 
-		error_log( '[YS Admin Menu] Theme renderer stood down because YS CART owns the admin theme runtime. Version: ' . $version ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log
+		\YangSheep\AdminMenu\YSErrorLog::write( '[YS Admin Menu] Theme renderer stood down because YS CART owns the admin theme runtime. Version: ' . $version );
 	}
 
 	/**
@@ -138,6 +140,7 @@ class YSAdminThemeRenderer {
 		$sub_hover = self::sanitize_color_or_empty( $cfg['submenu_hover_bg'] ?? '' );
 		$opensub_bg = self::sanitize_color_or_empty( $cfg['opensub_bg'] ?? '' );
 		$current_bg = self::sanitize_color_or_empty( $cfg['current_bg'] ?? '' );
+		$soft_text  = self::soft_hover_text( $hover_color, $hover_bg, $menu_bg, $menu_color );
 		?>
 <style id="ys-admin-menu-theme">
 :root {
@@ -153,6 +156,9 @@ class YSAdminThemeRenderer {
     --ys-theme-opensub-bg: <?php echo esc_attr( '' !== $opensub_bg ? $opensub_bg : $hover_bg ); ?>;
     --ys-theme-current-bg: <?php echo esc_attr( '' !== $current_bg ? $current_bg : $hover_bg ); ?>;
     --ys-theme-hover-text: <?php echo esc_attr( $hover_color ); ?>;
+<?php if ( $soft_text !== $hover_color ) : // 一樣時不印，runtime CSS 會用 Hover 文字顏色。 ?>
+    --ys-theme-hover-soft-text: <?php echo esc_attr( $soft_text ); ?>;
+<?php endif; ?>
     --ys-theme-menu-font-size: <?php echo esc_attr( (string) $m_size ); ?>px;
     --ys-theme-menu-line-height: <?php echo esc_attr( (string) $m_lh ); ?>;
     --ys-theme-submenu-font-size: <?php echo esc_attr( (string) $s_size ); ?>px;
@@ -177,6 +183,19 @@ class YSAdminThemeRenderer {
 }
 </style>
 		<?php
+	}
+
+	/**
+	 * v1.14.0：左側選單滑過與聚焦那一列的字色。底色是 Hover 背景色的 22% 疊在選單背景上，選單設成淺底時也是淺的，
+	 * 「Hover 文字顏色」（預設白色）會看不清楚：對比不到 4.5、而選單文字比較清楚時，改用選單文字顏色。
+	 * 設定頁的即時預覽（ys-admin-menu-theme.js 的 softHoverText()）是同一套算法。
+	 */
+	private static function soft_hover_text( string $hover_text, string $hover_bg, string $menu_bg, string $menu_text ): string {
+		$rgb  = static fn( string $hex ): array => YSLoginStyle::rgb( 4 === strlen( $hex ) ? (string) preg_replace( '/[^#]/', '$0$0', $hex ) : $hex );
+		$back = YSLoginStyle::mix( $rgb( $menu_bg ), $rgb( $hover_bg ), 0.22 );
+		$now  = YSLoginStyle::contrast( $rgb( $hover_text ), $back );
+
+		return $now < 4.5 && YSLoginStyle::contrast( $rgb( $menu_text ), $back ) > $now ? $menu_text : $hover_text;
 	}
 
 	/**

@@ -187,12 +187,24 @@ final class YSTwoFactorSettings {
 		return [ 'administrator' => 'admins_required' === $settings['scope'] ? 'required' : 'optional' ];
 	}
 
-	/** 沒存過就補一份預設值（外掛啟用時、管理員打開後台時）。 */
+	/**
+	 * 沒存過就補一份預設值（外掛啟用時、每個請求載入時）。
+	 *
+	 * 資料庫剛好讀失敗時，get_option() 也說沒有，還會記住「沒有這個選項」，接著 add_option() 就直接蓋掉原本的設定，
+	 * 兩步驟等於被關掉。所以先直接問資料庫，確定沒有才寫；有存過、或連有沒有都問不出來，就忘掉剛才的結果重讀。
+	 */
 	public static function ensure_stored(): void {
-		if ( null === get_option( self::OPTION, null ) ) {
-			add_option( self::OPTION, self::defaults(), '', true );
-			self::$cache = null;
+		global $wpdb;
+		if ( null !== get_option( self::OPTION, null ) ) {
+			return;
 		}
+		self::$cache = null;
+		$rows        = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$wpdb->options} WHERE option_name = %s", self::OPTION ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- 要問的就是資料庫，不是快取
+		if ( '0' === (string) $rows ) {
+			add_option( self::OPTION, self::defaults(), '', true );
+			return;
+		}
+		wp_cache_delete( 'notoptions', 'options' );
 	}
 
 	/** 驗證器 App 上顯示的網站名稱。 */
