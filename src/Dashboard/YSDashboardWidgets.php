@@ -20,6 +20,7 @@
 namespace YangSheep\AdminMenu\Dashboard;
 
 use YangSheep\AdminMenu\Access\YSAccess;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -71,10 +72,15 @@ final class YSDashboardWidgets {
 
 	/**
 	 * 已存的設定。沒存過（不在 alloptions 裡）＝預設，不多查資料庫（存檔一律 autoload）。
+	 * v1.15.0：從 Admin Menu Editor 搬過來、它還沒停用時，是搬之前的（YSSettingsInUse）。
 	 *
 	 * @return array{version:int,hidden:string[],hide_welcome:bool}
 	 */
 	public static function settings(): array {
+		$before = class_exists( 'WPMenuEditor', false ) ? YSSettingsInUse::before() : null;
+		if ( null !== $before ) {
+			return self::sanitize( $before[ self::OPTION ] ?? [] );
+		}
 		if ( function_exists( 'wp_load_alloptions' ) && ! array_key_exists( self::OPTION, (array) wp_load_alloptions() ) ) {
 			return self::defaults();
 		}

@@ -26,6 +26,8 @@
 
 namespace YangSheep\AdminMenu\Access;
 
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSAccess {
@@ -157,11 +159,26 @@ final class YSAccess {
 	}
 
 	/**
-	 * 已存的設定（清理過）。
+	 * 現在照的設定（清理過）。v1.15.0：從 Admin Menu Editor 搬過來、它還沒停用時，是搬之前的（YSSettingsInUse）；其他時候就是存著的。
 	 *
 	 * @return array{mode:string,user_ids:int[],hide_plugin_row:bool}
 	 */
 	public static function get(): array {
+		$before = class_exists( 'WPMenuEditor', false ) ? YSSettingsInUse::before() : null;
+		if ( null === $before ) {
+			return self::stored();
+		}
+		$old = self::sanitize( $before[ self::OPTION ] ?? [] );
+		$new = self::stored();
+		if ( 'users' !== $old['mode'] || ( 'users' === $new['mode'] && [] === array_diff( $new['user_ids'], $old['user_ids'] ) ) ) {
+			return $old;
+		}
+		// 搬來的不會比搬之前寬；比較寬就是店家之後自己開放的。照他的，不然正在改回去的人會進不來。
+		return 'users' === $new['mode'] ? [ 'user_ids' => array_values( array_unique( array_merge( $old['user_ids'], $new['user_ids'] ) ) ) ] + $old : $new;
+	}
+
+	/** 已存的設定（清理過）。 @return array{mode:string,user_ids:int[],hide_plugin_row:bool} */
+	private static function stored(): array {
 		// 沒存過（大多數站）就不查資料庫：這個選項存檔時一律 autoload，不在 alloptions 裡＝沒存過＝預設。
 		// 直接 get_option() 不存在的選項，沒有常駐物件快取的站每個後台請求都會多查一次資料庫（v150 NOTE-3 量的就是這個）。
 		if ( function_exists( 'wp_load_alloptions' ) && ! array_key_exists( self::OPTION, (array) wp_load_alloptions() ) ) {
@@ -174,10 +191,11 @@ final class YSAccess {
 	 * 實際生效的設定。「只有指定帳號」時：常數要求重設、或清單裡沒有任何還存在而且有 manage_options 的帳號，
 	 * 就當成 capability（fallback＝true）。清單只留有效的帳號。
 	 *
+	 * @param array{mode:string,user_ids:int[],hide_plugin_row:bool}|null $cfg 要看哪一份；null＝現在照的（get()）。
 	 * @return array{mode:string,user_ids:int[],hide_plugin_row:bool,fallback:bool,reset_constant:bool}
 	 */
-	public static function effective(): array {
-		$cfg                   = self::get();
+	public static function effective( ?array $cfg = null ): array {
+		$cfg                 ??= self::get();
 		$cfg['fallback']       = false;
 		$cfg['reset_constant'] = defined( self::RESET_CONSTANT ) && (bool) constant( self::RESET_CONSTANT );
 		if ( 'users' !== $cfg['mode'] ) {

@@ -7,12 +7,15 @@
  *   - 外掛主檔載入時呼叫 bootstrap()。關著時只看一眼已經載入的 alloptions（不查資料庫），一個 hook 都不掛，跟 1.8.0 完全一樣。
  *   - wp-config.php 把 YS_ADMIN_MENU_LOGIN_URL_DISABLED 定義成 true、多站網路、WPS Hide Login 也在作用、存的代稱不合法時一律不作用
  *     （登入回到 wp-login.php）。
- *   - 存檔時驗代稱：小寫英文、數字、連字號，3～50 個字；不能是 WordPress 保留的路徑或查詢變數，也不能跟現有的頁面、文章、
- *     文章類型或分類的網址一樣。每個請求還會再驗一次格式與保留字（用別的工具直接改設定時，不合法就當成關）。
+ *   - 存檔時驗新填的代稱：小寫英文、數字、連字號與底線，3～200 個字；不能是 WordPress 保留的路徑或查詢變數，也不能跟現有的頁面、
+ *     文章、文章類型或分類的網址一樣。沒有改的不重驗。
+ *   - 已經存著的、從別的登入網址外掛搬過來的（adopt()）只擋真的會壞的（見 usable_problem()），好猜的照用：換掉等於大家的書籤失效。
+ *     每個請求也驗這一種；用別的工具直接改成會壞的值時當成關。
  *
  * 作用中：
  *   - 新網址（/代稱/，結尾斜線照固定網址設定；沒用固定網址時是 /?代稱）載入 wp-login.php：登入、登出、忘記密碼、重設密碼、註冊、
  *     文章密碼、隱私請求確認、管理員信箱確認、後台逾時跳出的登入小視窗（interim-login），都照 WordPress 原本的流程。
+ *     固定網址是 /index.php/… 時新網址是 /index.php/代稱/；沒有 /index.php 的 /代稱/（WPS Hide Login 給的是這一種）也認得，會轉過去。
  *     wp-login.php 的最上層變數照原樣宣告成全域；$pagenow＝wp-login.php、SCRIPT_NAME 換成新網址的路徑（is_login() 為真），
  *     本外掛的自訂登入頁、Turnstile、登入次數限制與其他外掛掛在登入頁的功能照常作用。
  *   - site_url、network_site_url、login_url、logout_url、lostpassword_url、register_url 與 wp_redirect 裡指向本站 wp-login.php 的網址
@@ -56,13 +59,19 @@ final class YSLoginUrl {
 	public const FILTER_ALLOW = 'ys_admin_menu_login_url_allow_request';
 
 	public const SLUG_MIN     = 3;
-	public const SLUG_MAX     = 50;
+	public const SLUG_MAX     = 200;
 	public const REDIRECT_MAX = 200;
 
 	/** 存檔被擋下時帶回設定頁的代碼。 */
 	public const ERROR_CODES = [ 'login_url_format', 'login_url_reserved', 'login_url_exists', 'login_url_redirect' ];
 
-	/** 代稱不能用的字：WordPress 自己的路徑與捷徑（查詢變數、wp- 開頭另外比）。 */
+	/** 真的會壞的代稱：WordPress 自己的資料夾、檔案與網址（訂閱、內嵌的網址印在每一頁或別人的網站上，放登入頁等於公開它）。 */
+	private const BROKEN = [
+		'wp-admin', 'wp-content', 'wp-includes', 'wp-login', 'wp-signup', 'wp-activate', 'wp-register',
+		'feed', 'rss', 'rss2', 'rdf', 'atom', 'embed',
+	];
+
+	/** 新填的代稱另外不能用的字：好猜的、WordPress 的捷徑（查詢變數、wp- 開頭另外比）。 */
 	private const RESERVED = [
 		'wp', 'admin', 'login', 'logout', 'dashboard', 'register', 'signup', 'activate', 'feed', 'rss', 'rss2', 'rdf', 'atom',
 		'comments', 'trackback', 'embed', 'page', 'search', 'author', 'category', 'tag', 'type', 'attachment', 'index',
@@ -151,7 +160,7 @@ final class YSLoginUrl {
 			return;
 		}
 		self::$entry = isset( $GLOBALS['pagenow'] ) && is_string( $GLOBALS['pagenow'] ) ? $GLOBALS['pagenow'] : '';
-		self::$kind  = self::classify();
+		self::$kind  = self::match_url( self::request_path(), self::request_part( PHP_URL_QUERY ) );
 		if ( '' !== self::$kind ) {
 			// 跟真的打開 wp-login.php 一樣：語言（wp_lang）、復原模式的保護、工具列、is_login() 都照登入頁判斷。
 			$GLOBALS['pagenow'] = 'wp-login.php';
@@ -227,7 +236,7 @@ final class YSLoginUrl {
 			$state = 'multisite';
 		} elseif ( self::other_plugin_active() ) {
 			$state = 'conflict';
-		} elseif ( '' !== self::slug_problem( $saved['slug'] ) ) {
+		} elseif ( '' !== self::usable_problem( $saved['slug'] ) ) {
 			$state = 'invalid';
 		} else {
 			$state = 'active';
@@ -281,22 +290,41 @@ final class YSLoginUrl {
 	}
 
 	/**
-	 * 代稱的格式與保留字（不查資料庫，每個請求也會跑）。空字串＝可以用；否則 format、reserved。
+	 * 已經存著的代稱能不能用（不查資料庫，每個請求也會跑）：只擋真的會壞的。空字串＝可以用；否則 format、reserved。
+	 */
+	public static function usable_problem( string $slug ): string {
+		if ( strlen( $slug ) > self::SLUG_MAX || 1 !== preg_match( '/^[a-z0-9_-]+$/D', $slug ) ) {
+			return 'format';
+		}
+		if ( in_array( $slug, self::BROKEN, true ) || ( function_exists( 'rest_get_url_prefix' ) && strtolower( (string) rest_get_url_prefix() ) === $slug ) ) {
+			return 'reserved';
+		}
+		// 沒用固定網址時代稱是網址參數：wp-login.php 看到這兩個就換成別的畫面，沒有登入表單。
+		return ! self::pretty() && in_array( $slug, [ 'key', 'checkemail' ], true ) ? 'reserved' : '';
+	}
+
+	/**
+	 * 店家新填的代稱的格式與保留字（不查資料庫）。空字串＝可以用；否則 format、reserved。
 	 */
 	public static function slug_problem( string $slug ): string {
-		if ( strlen( $slug ) < self::SLUG_MIN || strlen( $slug ) > self::SLUG_MAX || 1 !== preg_match( '/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/', $slug ) ) {
+		if ( strlen( $slug ) < self::SLUG_MIN || strlen( $slug ) > self::SLUG_MAX || 1 !== preg_match( '/^[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?$/D', $slug ) ) {
 			return 'format';
 		}
 		if ( 0 === strpos( $slug, 'wp-' ) || false !== strpos( $slug, 'wp-login' ) || false !== strpos( $slug, 'wp-admin' ) || in_array( $slug, self::RESERVED, true ) ) {
 			return 'reserved';
 		}
-		if ( in_array( $slug, self::query_vars(), true ) ) {
-			return 'reserved';
+		return in_array( $slug, self::query_vars(), true ) ? 'reserved' : self::usable_problem( $slug );
+	}
+
+	/**
+	 * 設定頁、WP-CLI 收到的代稱：跟存著的一樣就照用，換新的才照新規則查。空字串＝可以存；否則 format、reserved、exists。
+	 */
+	public static function change_problem( string $slug ): string {
+		if ( self::get()['slug'] === $slug ) {
+			return self::usable_problem( $slug );
 		}
-		if ( function_exists( 'rest_get_url_prefix' ) && strtolower( (string) rest_get_url_prefix() ) === $slug ) {
-			return 'reserved';
-		}
-		return '';
+		$problem = self::slug_problem( $slug );
+		return '' !== $problem ? $problem : self::conflict_problem( $slug );
 	}
 
 	/**
@@ -555,41 +583,54 @@ final class YSLoginUrl {
 
 	/* ─────────────────────────── 請求 ─────────────────────────── */
 
-	/** 這個請求的路徑（解碼後）。 */
-	private static function request_path(): string {
-		$uri = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- 只拿來比對路徑
+	/** 這個請求網址的一段（PHP_URL_PATH、PHP_URL_QUERY），原樣。 */
+	private static function request_part( int $part ): string {
+		$uri = isset( $_SERVER['REQUEST_URI'] ) && is_string( $_SERVER['REQUEST_URI'] ) ? $_SERVER['REQUEST_URI'] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- 只拿來比對
 		if ( '' === $uri ) {
 			return '';
 		}
-		$path = 1 === preg_match( '#^https?://#i', $uri ) ? wp_parse_url( $uri, PHP_URL_PATH ) : wp_parse_url( 'http://placeholder' . ( '/' === $uri[0] ? '' : '/' ) . $uri, PHP_URL_PATH );
-		return is_string( $path ) ? rawurldecode( $path ) : '';
+		$text = wp_parse_url( 1 === preg_match( '#^https?://#i', $uri ) ? $uri : 'http://placeholder' . ( '/' === $uri[0] ? '' : '/' ) . $uri, $part );
+		return is_string( $text ) ? $text : '';
 	}
 
-	/** 這個請求是不是新網址：slug、slug_alias（大小寫或結尾斜線不同）、空字串。 */
-	private static function classify(): string {
-		return self::match_url( self::request_path(), $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只判斷是不是登入網址
+	/** 這個請求的路徑（解碼後）。 */
+	private static function request_path(): string {
+		return rawurldecode( self::request_part( PHP_URL_PATH ) );
 	}
 
 	/**
-	 * 這個路徑（解碼後）與查詢參數是不是新網址：slug、slug_alias（大小寫或結尾斜線不同）、空字串。
-	 *
-	 * @param array<mixed> $query
+	 * 這個路徑（解碼後）與查詢字串是不是新網址：slug、slug_alias（其他寫法：大小寫、結尾斜線、/index.php 或 ? 換成 /代稱/）、空字串。
 	 */
-	private static function match_url( string $path, array $query ): string {
+	private static function match_url( string $path, string $query ): string {
 		if ( '' === $path ) {
 			return '';
 		}
 		// 路徑已經解碼，網站網址的路徑也解碼再比（裝在中文名稱的子目錄時）。
-		if ( ! self::pretty() ) {
-			$home = rawurldecode( self::home_path() );
-			$flag = isset( $query[ self::$slug ] ) && '' === $query[ self::$slug ];
-			return $flag && in_array( $path, [ $home, $home . '/', $home . '/index.php' ], true ) ? 'slug' : '';
-		}
+		$home      = rawurldecode( self::home_path() );
 		$canonical = rawurldecode( self::login_path() );
-		if ( $path === $canonical ) {
+		if ( self::pretty() && $path === $canonical ) {
 			return 'slug';
 		}
-		return strtolower( untrailingslashit( $path ) ) === untrailingslashit( $canonical ) ? 'slug_alias' : '';
+		if ( ! self::pretty() && in_array( $path, [ $home, $home . '/', $home . '/index.php' ], true ) ) {
+			return self::match_query( $query );
+		}
+		$path = strtolower( untrailingslashit( $path ) );
+		return strtolower( untrailingslashit( $canonical ) ) === $path || strtolower( $home . '/' . self::$slug ) === $path ? 'slug_alias' : '';
+	}
+
+	/**
+	 * 沒用固定網址時（/?代稱）：查詢字串是不是新網址。只看第一個參數，不然一個網址就能試一大串。代稱剛好是 WordPress 的查詢變數時
+	 * 不可以有等號（代稱是 s 的站，/?s= 是空的搜尋）。
+	 */
+	private static function match_query( string $query ): string {
+		$first = urldecode( explode( '&', $query, 2 )[0] );
+		if ( '=' === substr( $first, -1 ) && ! in_array( self::$slug, self::query_vars(), true ) ) {
+			$first = substr( $first, 0, -1 );
+		}
+		if ( $first === self::$slug ) {
+			return 'slug';
+		}
+		return strtolower( $first ) === self::$slug ? 'slug_alias' : '';
 	}
 
 	private static function method(): string {
@@ -747,6 +788,11 @@ final class YSLoginUrl {
 	 * @return mixed
 	 */
 	public static function filter_redirect( $location ) {
+		// 代稱是 login 又沒用固定網址：重設密碼那一步，wp-login.php 拿掉網址上的帳號（login）與金鑰時會連代稱一起拿掉，補回去。
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只看有沒有
+		if ( 'login' === self::$slug && 'slug' === self::$kind && ! self::pretty() && isset( $_GET['key'] ) && remove_query_arg( [ 'key', 'login' ] ) === $location ) {
+			return self::login_url( 'relative' ) . '&' . (string) wp_parse_url( $location, PHP_URL_QUERY );
+		}
 		$new = self::filter_url( $location );
 		$raw = $new !== $location; // 目的地寫的是 wp-login.php
 		if ( ! $raw && ! self::is_new_url( $location ) ) {
@@ -784,10 +830,14 @@ final class YSLoginUrl {
 		return '' !== $where && ! self::trusted( $where );
 	}
 
-	/** 來源頁或表單欄位就是新網址：這個人已經知道了（例如別的外掛放在登入頁上、送到 admin-post.php 的表單）。 */
+	/**
+	 * 來源頁或表單欄位就是新網址：這個人已經知道了（例如別的外掛放在登入頁上、送到 admin-post.php 的表單）。
+	 * 欄位裡的網址只看前 5 個：全部都看的話，一個請求帶一長串猜的網址就試得出來。
+	 */
 	private static function came_from_new_url(): bool {
 		// phpcs:ignore WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- 只拿來比對
-		foreach ( array_merge( [ $_SERVER['HTTP_REFERER'] ?? '' ], array_values( $_GET ), array_values( $_POST ) ) as $value ) {
+		$given = array_filter( array_merge( array_values( $_GET ), array_values( $_POST ) ), static fn( $value ): bool => is_string( $value ) && 1 === preg_match( '#^(?:https?:/)?/#i', $value ) );
+		foreach ( array_merge( [ $_SERVER['HTTP_REFERER'] ?? '' ], array_slice( $given, 0, 5 ) ) as $value ) { // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- 只拿來比對
 			if ( self::is_new_url( $value ) ) {
 				return true;
 			}
@@ -883,8 +933,7 @@ final class YSLoginUrl {
 		if ( ! is_array( $parts ) || ( isset( $parts['host'] ) && ! in_array( strtolower( $parts['host'] ), self::own_hosts(), true ) ) ) {
 			return false;
 		}
-		parse_str( $parts['query'] ?? '', $query );
-		return '' !== self::match_url( rawurldecode( $parts['path'] ?? '' ), $query );
+		return '' !== self::match_url( rawurldecode( $parts['path'] ?? '' ), $parts['query'] ?? '' );
 	}
 
 	/** 新網址換回 wp-login.php，其他參數與 #片段原樣。 */
@@ -894,8 +943,8 @@ final class YSLoginUrl {
 		$url      = false === $hash ? $url : substr( $url, 0, $hash );
 		$question = strpos( $url, '?' );
 		$query    = false === $question ? [] : explode( '&', substr( $url, $question + 1 ) );
-		if ( ! self::pretty() ) { // 沒用固定網址時代稱本身就是一個參數
-			$query = array_filter( $query, static fn( string $pair ): bool => self::$slug !== rawurldecode( explode( '=', $pair )[0] ) );
+		if ( ! self::pretty() && [] !== $query && '' !== self::match_query( $query[0] ) ) { // 沒用固定網址時第一個參數就是代稱
+			array_shift( $query );
 		}
 		return self::raw_wp_login_url() . ( [] !== $query ? '?' . implode( '&', $query ) : '' ) . $fragment;
 	}
@@ -965,10 +1014,10 @@ final class YSLoginUrl {
 		wp_die( esc_html__( '找不到這個頁面。', 'ys-admin-menu' ), '', [ 'response' => 404 ] );
 	}
 
-	/** 新網址的其他寫法（大小寫、結尾斜線）轉到正式的寫法，查詢字串照帶（重設密碼的 cookie 綁在網址的路徑上，寫法要一致）。 */
+	/** 新網址的其他寫法（見 match_url()）轉到正式的寫法，查詢字串照帶（重設密碼的 cookie 綁在網址的路徑上，寫法要一致）。 */
 	private static function redirect_to_canonical(): void {
 		$query = isset( $_SERVER['QUERY_STRING'] ) && is_string( $_SERVER['QUERY_STRING'] ) ? $_SERVER['QUERY_STRING'] : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- wp_safe_redirect 會清理
-		wp_safe_redirect( self::login_url( null ) . ( '' !== $query ? '?' . $query : '' ), 302 );
+		wp_safe_redirect( self::login_url( null ) . ( '' !== $query ? ( self::pretty() ? '?' : '&' ) . $query : '' ), 302 );
 		exit;
 	}
 
@@ -1039,10 +1088,7 @@ final class YSLoginUrl {
 		$redirect = 'redirect' === ( $post['login_url_blocked'] ?? '' ) ? self::normalize_redirect_input( $post['login_url_redirect'] ?? '' ) : '';
 
 		if ( '' !== $slug ) {
-			$problem = self::slug_problem( $slug );
-			if ( '' === $problem && $slug !== $current['slug'] ) {
-				$problem = self::conflict_problem( $slug );
-			}
+			$problem = self::change_problem( $slug );
 			if ( '' !== $problem ) {
 				$errors[] = 'login_url_' . $problem;
 				$slug     = $current['slug'];
@@ -1054,6 +1100,28 @@ final class YSLoginUrl {
 		}
 		self::store( $slug, $redirect );
 		return $errors;
+	}
+
+	/**
+	 * 從別的登入網址外掛搬過來：代稱照原樣存（只轉成小寫），原本的書籤才能繼續用。好猜的、跟頁面撞名的也收（原本那支外掛一樣會蓋住
+	 * 那一頁），只擋真的會壞的（見 usable_problem()）。原本那支還在作用時可以先存：YS 這邊不作用，等它停用才接手。
+	 *
+	 * @param mixed  $slug     對方存的代稱。
+	 * @param string $redirect 被擋下時轉去的本站路徑（空白＝404）。
+	 * @param bool   $dry_run  只檢查，不寫入。
+	 * @return string 空字串＝可以（已經寫入）；否則 format、reserved、redirect，什麼都沒寫。有沒有真的寫進資料庫請呼叫端自己讀回來看。
+	 */
+	public static function adopt( $slug, string $redirect = '', bool $dry_run = false ): string {
+		$slug    = is_string( $slug ) ? strtolower( $slug ) : '';
+		$problem = self::usable_problem( $slug );
+		if ( '' === $problem ) {
+			$problem = self::redirect_problem( $redirect, $slug );
+		}
+		if ( '' === $problem && ! $dry_run ) {
+			self::store( $slug, $redirect );
+			YSAccess::heal_autoload( self::OPTION ); // 內容相同、但被改成不自動載入的，存了也讀不到。
+		}
+		return $problem;
 	}
 
 	/** 存起來（空白代稱＝刪掉，回到 wp-login.php）。 */
@@ -1081,11 +1149,16 @@ final class YSLoginUrl {
 		$healed = YSAccess::heal_autoload( self::OPTION );
 		$status = self::status();
 		$active = 'active' === $status['state'];
+		$usable = '' === self::usable_problem( $status['slug'] );
+		$new    = '[a-z0-9][a-z0-9_\\-]{' . ( self::SLUG_MIN - 2 ) . ',' . ( self::SLUG_MAX - 2 ) . '}[a-z0-9]';
 		return [
 			'slug'     => $status['slug'],
 			'redirect' => $status['redirect'],
 			'state'    => $status['state'],
-			'url'      => '' !== $status['slug'] && '' === self::slug_problem( $status['slug'] ) ? self::login_url( 'login', $status['slug'] ) : '',
+			'url'      => $usable ? self::login_url( 'login', $status['slug'] ) : '',
+			'weak'     => $usable && '' !== self::slug_problem( $status['slug'] ),
+			'max'      => self::SLUG_MAX,
+			'pattern'  => $usable ? $new . '|' . $status['slug'] : $new, // 存著的照新規則不合格時，瀏覽器也不可以擋住送出
 			'prefix'   => self::url_prefix(),
 			'conflict' => $active ? self::conflict_problem( $status['slug'] ) : '',
 			'healed'   => $healed,

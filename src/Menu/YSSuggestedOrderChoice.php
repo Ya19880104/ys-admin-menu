@@ -10,6 +10,9 @@
 
 namespace YangSheep\AdminMenu\Menu;
 
+use YangSheep\AdminMenu\Access\YSAccess;
+use YangSheep\AdminMenu\Takeover\YSTakeoverGate;
+
 defined( 'ABSPATH' ) || exit;
 
 final class YSSuggestedOrderChoice {
@@ -29,11 +32,12 @@ final class YSSuggestedOrderChoice {
 	}
 
 	/**
-	 * 左側選單現在照哪一份。
+	 * 左側選單現在照哪一份。設定頁與 WP-CLI 都從這裡看：店家的選擇被別的工具改成不自動載入時，先改回來。
 	 *
-	 * @param array<string, mixed> $config 真正存下的選單設定（YSMenuRouter::get_config()）。
+	 * @param array<string, mixed> $config 真正存下的選單設定（YSSettingsInUse::stored_config()）。
 	 */
 	public static function source( array $config ): string {
+		YSAccess::heal_autoload( YSSuggestedOrder::OPTION );
 		if ( YSMenuRouter::has_saved_top_order( $config ) ) {
 			return self::SAVED;
 		}
@@ -46,7 +50,10 @@ final class YSSuggestedOrderChoice {
 			case 'old_cart':
 				return '要用建議排序，請先把 YS CART 更新到 3.0.0 以上。';
 			case 'other_editor':
-				return 'Admin Menu Editor 有自訂選單，先不要停用它，停用的話它設的限制會消失。';
+				// v1.15.0：被 Admin Menu Editor 限制的管理員，不告訴他是哪一支。
+				return ( defined( 'WP_CLI' ) && WP_CLI ) || '' === YSTakeoverGate::problem()
+					? '側欄目前由 Admin Menu Editor 控制。請先搬過來，再換順序；不要直接停用它，隱藏與權限會跟著消失。'
+					: '側欄目前由別的外掛控制，不能用建議排序。';
 		}
 		return '';
 	}
@@ -85,7 +92,7 @@ final class YSSuggestedOrderChoice {
 	 */
 	public static function run( string $action ): array {
 		$refused = 'off' === $action ? '' : self::blocked_reason();
-		if ( '' === $refused && 'on' === $action && self::SAVED === self::source( YSMenuRouter::get_config() ) ) {
+		if ( '' === $refused && 'on' === $action && self::SAVED === self::source( YSSettingsInUse::stored_config() ) ) {
 			$refused = '這個網站存過自己的順序，左側選單照它排。要換成建議排序，請用「還原成建議排序」。';
 		}
 		if ( '' !== $refused ) {
@@ -103,6 +110,7 @@ final class YSSuggestedOrderChoice {
 			delete_option( YSSuggestedOrder::OPTION );
 		} else {
 			update_option( YSSuggestedOrder::OPTION, $choice, true );
+			YSAccess::heal_autoload( YSSuggestedOrder::OPTION ); // 內容相同、但被改成不自動載入的，update_option() 不會動它。
 		}
 		return self::choice() === $choice;
 	}
@@ -115,7 +123,7 @@ final class YSSuggestedOrderChoice {
 		if ( ! self::choose( 'on' ) ) {
 			return false;
 		}
-		$config = YSMenuRouter::get_config();
+		$config = YSSettingsInUse::stored_config();
 		$bare   = self::without_order( $config );
 		if ( $bare !== $config && ! YSMenuConfigBridge::save_authoritative( $bare ) ) {
 			self::choose( $was );

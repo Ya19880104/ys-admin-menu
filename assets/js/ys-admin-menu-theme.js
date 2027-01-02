@@ -238,12 +238,53 @@
 	 * @returns {string}
 	 */
 	function softHoverText( c ) {
-		var over = rgb( c.menu_hover_bg );
-		var back = rgb( c.menu_bg ).map( function ( v, i ) {
-			return Math.round( v + ( over[ i ] - v ) * 0.22 );
-		} );
+		var back = mix( c.menu_bg, c.menu_hover_bg, 0.22 );
 		var now = contrast( rgb( c.menu_hover_text_color ), back );
 		return now < 4.5 && contrast( rgb( c.menu_text_color ), back ) > now ? c.menu_text_color : c.menu_hover_text_color;
+	}
+
+	/**
+	 * v1.15.0：目前頁、展開的那一列、子選單滑過與目前子選單的字色，跟 YSAdminThemeRenderer::output() 同一套算法。一律輸出，理由同上。
+	 *
+	 * @param {Object} c
+	 * @returns {string[]}
+	 */
+	function solidTexts( c ) {
+		var subHover = getValue( 'submenu_hover_bg' );
+		return [
+			[ 'current-text', rgb( getValue( 'current_bg' ) || c.menu_hover_bg ), c.menu_text_color ],
+			[ 'opensub-text', rgb( getValue( 'opensub_bg' ) || c.menu_hover_bg ), c.menu_text_color ],
+			[ 'submenu-hover-text', subHover ? rgb( subHover ) : mix( c.submenu_bg, c.menu_hover_bg, 0.28 ), c.submenu_text_color ],
+			[ 'submenu-current-text', mix( c.submenu_bg, c.menu_hover_bg, 0.36 ), c.submenu_text_color ],
+		].map( function ( row ) {
+			return '    --ys-theme-' + row[ 0 ] + ': ' + readableText( row[ 1 ], c.menu_hover_text_color, row[ 2 ] ) + ';';
+		} );
+	}
+
+	/**
+	 * 在 back 這個底色上看得清楚的字色（YSAdminThemeRenderer::readable_text()）
+	 */
+	function readableText( back, hoverText, own ) {
+		var texts = [ hoverText, own ];
+		var steps = [ [ 4.5, texts ], [ 3, texts ], [ 4.5, [ '#1d2327', '#ffffff', '#000000' ] ] ];
+		for ( var i = 0; i < steps.length; i++ ) {
+			for ( var j = 0; j < steps[ i ][ 1 ].length; j++ ) {
+				if ( contrast( rgb( steps[ i ][ 1 ][ j ] ), back ) >= steps[ i ][ 0 ] ) {
+					return steps[ i ][ 1 ][ j ];
+				}
+			}
+		}
+		return hoverText;
+	}
+
+	/**
+	 * over 以 part 的比例疊在 under 上面
+	 */
+	function mix( under, over, part ) {
+		var top = rgb( over );
+		return rgb( under ).map( function ( v, i ) {
+			return Math.round( v + ( top[ i ] - v ) * part );
+		} );
 	}
 
 	/**
@@ -294,6 +335,7 @@
 			'    --ys-theme-hover-bg: ' + c.menu_hover_bg + ';',
 			'    --ys-theme-hover-text: ' + c.menu_hover_text_color + ';',
 			'    --ys-theme-hover-soft-text: ' + softHoverText( c ) + ';',
+			solidTexts( c ).join( '\n' ),
 			'    --ys-theme-menu-font-size: ' + c.menu_font_size + 'px;',
 			'    --ys-theme-menu-line-height: ' + c.menu_line_height + ';',
 			'    --ys-theme-submenu-font-size: ' + c.submenu_font_size + 'px;',

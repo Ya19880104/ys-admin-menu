@@ -15,6 +15,7 @@ use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Comments\YSCommentsDisabler;
 use YangSheep\AdminMenu\Content\YSRandomContent;
 use YangSheep\AdminMenu\Dashboard\YSDashboardWidgets;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -71,7 +72,7 @@ final class YSDeclutterAdmin {
 		if ( 'GET' === strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ) ) {
 			YSDashboardWidgets::collect_now();
 		}
-		$dashboard = YSDashboardWidgets::settings();
+		$dashboard = YSSettingsInUse::stored_widgets();
 		$seen      = YSDashboardWidgets::seen();
 		$random    = YSRandomContent::status();
 		$saved     = ! empty( $_GET['saved'] ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只顯示提示

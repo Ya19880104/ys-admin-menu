@@ -265,6 +265,7 @@
 /* v1.7.0：角色面板（列出站上全部角色）。收合時只顯示摘要，展開是浮在表格上的勾選清單。 */
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles {
     position: relative;
+    min-width: 108px; /* v1.15.0：摘要可以換行之後，視窗窄的時候不擠成一個字一行 */
 }
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__sum {
     display: inline-flex;
@@ -273,14 +274,12 @@
     max-width: 150px;
     padding: 2px 8px;
     border: 1px solid #d1d5db;
-    border-radius: 999px;
+    border-radius: 14px;
     background: #fff;
     color: #374151;
     font-size: 13px;
     line-height: 1.6;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
     cursor: pointer;
     list-style: none;
 }
@@ -614,6 +613,18 @@
 
 /* Responsive */
 @media (max-width: 782px) {
+    /* v1.15.0：每一格自己一行，不留桌面的最小寬度，不用左右捲；表頭收起來了，只有勾選框的那兩格自己寫名稱 */
+    .ys-ec-permission-admin .ys-ec-permission-table {
+        min-width: 0;
+    }
+    .ys-ec-permission-admin .ys-ec-permission-table td.ys-ec-hide-cb::before {
+        content: "隱藏";
+        margin-right: 8px;
+    }
+    .ys-ec-permission-admin .ys-ec-permission-table td.ys-ec-promote-cell::before {
+        content: "升頂層";
+        margin-right: 8px;
+    }
     .ys-ec-permission-admin .ys-ec-permission-table thead {
         display: none;
     }
@@ -1376,7 +1387,7 @@
     color: #9a3412;
 }
 
-/* v1.7.0：面板摘要的文字太長時省略（inline-flex 時文字是匿名項目，省略號不會出現；箭頭貼在右側，不被擠出去） */
+/* v1.15.0：面板摘要的文字太長時換行（以前不換行、用省略號，會把這一欄撐寬，右邊的按鈕被擠出表格外）；箭頭貼在右側，不被擠出去 */
 .ys-ec-permission-admin .ys-ec-permission-table .ys-ec-roles__sum {
     position: relative;
     display: inline-block;
@@ -1389,4 +1400,73 @@
     top: calc(50% - 8px);
     right: 4px;
     font-size: 12px;
+}
+
+/* v1.15.0：從別的外掛搬過來（YSTakeoverBar）：那一行底下的說明、清單與進度 */
+.ys-ec-permission-admin #ys-ec-takeover {
+    scroll-margin-top: 56px; /* 不要被上方工具列蓋住 */
+}
+.ys-ec-permission-admin #ys-ec-takeover > .description {
+    margin: var(--ysca-space-1, 4px) 0 0;
+    overflow-wrap: anywhere;
+}
+.ys-ec-permission-admin #ys-ec-takeover .ysca-btn {
+    max-width: 100%;
+    height: auto;
+    padding-block: 6px;
+    line-height: 1.4; /* 手機上字會折成兩行 */
+    white-space: normal;
+    text-align: left;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel > :focus:not(:focus-visible) {
+    outline: none;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel {
+    box-sizing: border-box;
+    max-width: 760px;
+    margin: var(--ysca-space-2, 8px) 0 var(--ysca-space-3, 12px);
+    padding: var(--ysca-space-3, 12px) var(--ysca-space-4, 16px);
+    border: 1px solid var(--ysca-line-strong, #dbe2ee);
+    border-radius: var(--ysca-radius-input, 8px);
+    background: var(--ysca-bg, #f8f9fb);
+    overflow-wrap: anywhere;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel > :first-child {
+    margin-top: 0;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel h3,
+.ys-ec-permission-admin .ys-ec-takeover__panel h4 {
+    margin: var(--ysca-space-3, 12px) 0 var(--ysca-space-1, 4px);
+    font-size: 14px;
+    font-weight: 700;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel h4 {
+    font-size: 13px;
+    font-weight: 600;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel ul {
+    margin: 0 0 0 18px;
+    list-style: disc;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel li {
+    margin: 0 0 2px;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel p {
+    margin: var(--ysca-space-2, 8px) 0 0;
+}
+.ys-ec-permission-admin .ys-ec-takeover__panel .ys-ec-takeover__all {
+    margin: var(--ysca-space-1, 4px) 0 var(--ysca-space-2, 8px);
+    background: #ffffff; /* 外面那一框已經是淺底 */
+}
+.ys-ec-permission-admin .ys-ec-takeover__busy {
+    display: flex;
+    align-items: center;
+    gap: var(--ysca-space-2, 8px);
+}
+.ys-ec-permission-admin .ys-ec-takeover__busy .spinner {
+    float: none;
+    margin: 0;
+}
+.ys-ec-permission-admin .ys-ec-takeover__error {
+    color: var(--ysca-danger, #b80b0b);
 }

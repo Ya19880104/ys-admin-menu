@@ -211,6 +211,14 @@ $ys_admin_menu_options = [
 	'ys_admin_menu_2fa',
 	// v1.14.0：左側選單用不用建議排序。
 	'ys_admin_menu_suggested_order',
+	// v1.15.0：從別的外掛搬過來的記錄、鎖，以及搬之前的備份。
+	'ys_admin_menu_takeover',
+	'ys_admin_menu_takeover_lock',
+	'ys_admin_menu_takeover_held',
+	'ys_admin_menu_takeover_backup_hide_login',
+	'ys_admin_menu_takeover_backup_menu_editor',
+	'ys_admin_menu_takeover_backup_loginpress',
+	'ys_admin_menu_takeover_backup_simple_history',
 ];
 
 // ys_ec_menu_config 是給 YS CART 接手用的設定副本。站上沒有 YS CART 時它只是本外掛留下的複本，一起刪；

@@ -119,24 +119,29 @@ final class YSCartTwoFactor {
 		return [ 'redirect' => wp_validate_redirect( $to, self::page( 'dashboard_url' ) ) ];
 	}
 
-	/** 挑戰已經不在時，「重新登入」去 YS CART 的登入頁；本來就從那裡登入的，網址上的情境（例如從結帳來的）留著。 @param mixed $url @param mixed $shell @param mixed $login @return mixed */
+	/** 挑戰已經不在時，「重新登入」去 YS CART 的登入頁；本來就從登入頁或會員中心登入的回那一頁，網址上的情境（例如從結帳來的、哪一個分頁）留著。 @param mixed $url @param mixed $shell @param mixed $login @return mixed */
 	public static function restart_url( $url, $shell = 'front', $login = [] ) {
 		if ( 'front' !== $shell ) {
 			return $url;
 		}
 		$from = is_array( $login ) ? $login['redirect_to'] ?? '' : '';
-		return self::is_login_page( $from ) ? $from : self::page( 'login_url' );
+		return self::has_login_form( $from ) ? $from : self::page( 'login_url' );
 	}
 
 	/** 這次登入是不是從 YS CART 開始的。 @param array<string,mixed> $login */
 	public static function is_from_cart( array $login ): bool {
-		return YSCartLogin::active() && ( ! empty( $login['context']['mark'] ) || self::is_login_page( $login['redirect_to'] ?? '' ) );
+		return YSCartLogin::active() && ( ! empty( $login['context']['mark'] ) || self::has_login_form( $login['redirect_to'] ?? '' ) );
 	}
 
-	/** YS CART 的登入頁，網址可以多帶參數。 @param mixed $url */
-	private static function is_login_page( $url ): bool {
-		$page = self::page( 'login_url' );
-		return is_string( $url ) && ( $url === $page || str_starts_with( $url, $page . ( str_contains( $page, '?' ) ? '&' : '?' ) ) );
+	/** YS CART 有登入表單的那兩頁：登入頁、會員中心（還沒登入時表單就在頁內）。網址可以多帶參數。 @param mixed $url */
+	private static function has_login_form( $url ): bool {
+		foreach ( is_string( $url ) ? [ 'login_url', 'dashboard_url' ] : [] as $name ) {
+			$page = self::page( $name );
+			if ( $url === $page || str_starts_with( $url, $page . ( str_contains( $page, '?' ) ? '&' : '?' ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

@@ -33,6 +33,9 @@ final class YSSuggestedOrderBar {
 	 * @param array<string, mixed> $config 真正存下的選單設定。
 	 */
 	public static function render( array $config ): void {
+		if ( YSTakeoverBar::render() ) {
+			return; // v1.15.0：側欄或登入頁還由別的外掛控制，先說那個，不疊兩條。
+		}
 		$now     = YSSuggestedOrderChoice::source( $config );
 		$blocked = YSSuggestedOrderChoice::blocked_reason();
 		echo '<div id="ys-ec-order-source">';

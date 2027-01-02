@@ -65,6 +65,7 @@ final class YSSecurityHistory implements YSHistorySource {
 				[ 'application_password_failed_authentication', 'app_password_failed', 1 ],
 				[ 'ys_admin_menu_login_guard_locked', 'locked', 1 ],
 				[ 'ys_admin_menu_login_guard_unlocked', 'unlocked', 2 ],
+				[ 'ys_admin_menu_login_guard_cleared', 'records_cleared', 1 ],
 				[ 'lostpassword_post', 'reset_asked', 0 ],
 				[ 'retrieve_password_key', 'reset_link_made', 1 ],
 				[ 'password_reset', 'password_reset', 1 ],

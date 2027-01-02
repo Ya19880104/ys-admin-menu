@@ -136,9 +136,10 @@ final class YSAdminMenuApi {
 	/**
 	 * v1.12.0：url_allows() 收到 <檔名>.php?page=X&k=v… 時，page 以外的參數（跟 guard_pages_of() 同一套前處理）；不是這種寫法回 []。
 	 *
+	 * @internal v1.15.0 起本外掛的搬家試算也用，不是給其他外掛的介面。
 	 * @return array<string,mixed>
 	 */
-	private static function request_params_of( string $page ): array {
+	public static function request_params_of( string $page ): array {
 		$page = trim( function_exists( 'wp_specialchars_decode' ) ? (string) wp_specialchars_decode( $page ) : str_replace( '&amp;', '&', $page ) );
 		$page = (string) preg_replace( '#^https?://[^/?\#]*#i', '', $page );
 		$page = (string) preg_replace( '/#.*$/s', '', $page );
@@ -189,10 +190,10 @@ final class YSAdminMenuApi {
 	 *   - 認不得（空字串、只有參數、wp-admin 以外的路徑帶參數、javascript: 這種其他通訊協定）回 []；page 是空的回 [ '' ]，也是進不去。
 	 *   - v1.14.0：外掛頁可能不只一個（登記了名稱相同的兩頁）：網址帶檔名時只給從那裡開會載入的，只有代稱時不知道從哪裡開，全部都給。
 	 *
-	 * @param array<string,mixed> $config
+	 * @param array<string,mixed>|null $config null＝照網址上寫的那一個代稱，不找名稱相同的頁（見 guard_page_of()）。
 	 * @return array<int,string>
 	 */
-	private static function guard_pages_of( string $page, array $config ): array {
+	private static function guard_pages_of( string $page, ?array $config ): array {
 		$page = trim( function_exists( 'wp_specialchars_decode' ) ? (string) wp_specialchars_decode( $page ) : str_replace( '&amp;', '&', $page ) );
 		$page = (string) preg_replace( '#^https?://[^/?\#]*#i', '', $page );
 		if ( '' === $page || 1 === preg_match( '#^[a-z][a-z0-9+.\-]*:#i', $page ) ) {
@@ -216,7 +217,7 @@ final class YSAdminMenuApi {
 				return [];
 			}
 			$name = trim( str_replace( '\\', '/', $name ), '/' );
-			if ( ! method_exists( YSMenuRouter::class, 'loaded_pages_at' ) ) {
+			if ( null === $config || ! method_exists( YSMenuRouter::class, 'loaded_pages_at' ) ) {
 				return [ $name ]; // 見 url_allows()；舊的照名稱本身判斷。
 			}
 			return '' === $from ? YSMenuRouter::loaded_pages( $name, $config ) : YSMenuRouter::loaded_pages_at( $name, $config, $from, is_string( $type ) && '' !== $type && post_type_exists( $type ) ? $type : '' );
@@ -248,6 +249,15 @@ final class YSAdminMenuApi {
 		$args = [];
 		wp_parse_str( 'page=' . $file, $args );
 		return $plugin( $args['page'] ?? null );
+	}
+
+	/**
+	 * v1.15.0：這個網址寫的是哪一頁（跟 guard_pages_of() 同一套寫法，不找名稱相同的頁）；認不得回空字串。
+	 *
+	 * @internal 本外掛的搬家試算用，不是給其他外掛的介面。
+	 */
+	public static function guard_page_of( string $page ): string {
+		return self::guard_pages_of( $page, null )[0] ?? '';
 	}
 
 	/**

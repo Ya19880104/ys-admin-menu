@@ -14,6 +14,7 @@
 namespace YangSheep\AdminMenu\Rest;
 
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 use YangSheep\AdminMenu\Menu\YSSuggestedOrderChoice;
 
 defined( 'ABSPATH' ) || exit;
@@ -36,7 +37,7 @@ final class YSSuggestedOrderController {
 			return new \WP_REST_Response( [ 'success' => false, 'error' => '沒有這個動作。' ], 400 );
 		}
 
-		$items = YSMenuRouter::get_config()['wp_native']['items'] ?? [];
+		$items = YSSettingsInUse::stored_config()['wp_native']['items'] ?? [];
 		$state = YSTopOrder::state( is_array( $items ) ? $items : [] );
 		if ( ! YSPermissionController::is_current_page( $sent ) || ! hash_equals( $state, is_string( $sent['state'] ?? null ) ? $sent['state'] : '' ) ) {
 			return new \WP_REST_Response(

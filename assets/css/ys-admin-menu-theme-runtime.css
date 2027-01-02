@@ -66,10 +66,14 @@ body.ys-theme-active #adminmenu .wp-submenu a {
     padding: var( --ys-theme-submenu-item-pt ) var( --ys-theme-submenu-item-pr ) var( --ys-theme-submenu-item-pb ) var( --ys-theme-submenu-item-pl );
     border-radius: var( --ys-theme-menu-item-radius );
     box-sizing: border-box;
-    color: var( --ys-theme-submenu-text );
     font-weight: var( --ys-theme-submenu-font-weight );
     font-size: var( --ys-theme-submenu-font-size );
     line-height: var( --ys-theme-submenu-line-height );
+}
+
+/* v1.15.0：收合時飛出小選單最上面的選單名稱，跟子選單同一個字色。目前那一組 WordPress 有自己的底色與白字，不動。 */
+body.ys-theme-active #adminmenu .wp-not-current-submenu .wp-submenu-head {
+    color: var( --ys-theme-submenu-text );
 }
 
 /* v1.14.0：子選單的項目之間也留 2px，跟主選單一樣，選到的與滑過的不會黏成一塊。 */
@@ -114,13 +118,13 @@ body.ys-theme-active #adminmenu .wp-submenu li {
         width: 16px;
         height: 16px;
         margin-left: auto;
-        color: var( --ys-theme-menu-icon-color );
+        color: inherit; /* v1.15.0：跟著那一列的字色，底色換了也看得到。 */
         background: transparent;
         border: 0;
         font-family: dashicons;
         font-size: 12px;
         line-height: 1;
-        opacity: 0.45;
+        opacity: 0.5;
         transform: rotate(-90deg);
         transition: opacity 120ms ease, transform 120ms ease;
     }
@@ -128,18 +132,20 @@ body.ys-theme-active #adminmenu .wp-submenu li {
     /* JS 未載入（漸進增強 fallback）：當前頁的選單是展開的，箭頭朝下。 */
     body.ys-theme-active:not(.ys-am-js) #adminmenu li.wp-has-submenu.wp-has-current-submenu > a.menu-top::after,
     body.ys-theme-active:not(.ys-am-js) #adminmenu li.wp-has-submenu.wp-menu-open > a.menu-top::after {
-        color: var( --ys-theme-menu-text );
         background: transparent;
         opacity: 0.8;
         transform: none;
     }
 
-    /* JS 載入後：箭頭即可點收放控制。hover 提亮，展開(.ys-am-open)時朝下。 */
-    body.ys-theme-active.ys-am-js #adminmenu li.wp-has-submenu > a.menu-top:hover::after {
+    /* JS 載入後：箭頭即可點收放控制。目前頁、hover 與聚焦提亮，展開(.ys-am-open)時朝下。 */
+    body.ys-theme-active #adminmenu li.wp-has-submenu.wp-has-current-submenu > a.menu-top::after {
+        opacity: 0.8;
+    }
+    body.ys-theme-active.ys-am-js #adminmenu li.wp-has-submenu > a.menu-top:hover::after,
+    body.ys-theme-active.ys-am-js #adminmenu li.wp-has-submenu > a.menu-top:focus::after {
         opacity: 0.85;
     }
     body.ys-theme-active.ys-am-js #adminmenu li.wp-has-submenu.ys-am-open > a.menu-top::after {
-        color: var( --ys-theme-menu-text );
         background: transparent;
         opacity: 0.8;
         transform: none;
@@ -290,6 +296,11 @@ body.ys-theme-active #wpadminbar > #wp-toolbar span.noticon {
     color: var( --ys-theme-admin-bar-text );
 }
 
+/* v1.15.0：沒滑過的「收合選單」跟其他項目同一個字色（WordPress 配色檔固定是淺色字）。 */
+body.ys-theme-active #collapse-button {
+    color: var( --ys-theme-menu-text );
+}
+
 /* hover：只有整列 a 變背景色（淡色），文字與圖示僅變色。
    v1.14.0：WordPress 7.1 滑過時連 li 也塗上它自己的亮藍，疊起來比目前頁還亮，所以 li 的底色拿掉；聚焦與「收合選單」用同一個淡色。 */
 body.ys-theme-active #adminmenu li.menu-top:hover {
@@ -315,7 +326,7 @@ body.ys-theme-active #adminmenu li.wp-has-submenu.ys-am-open > a.menu-top,
 body.ys-theme-active #adminmenu li.menu-top.opensub > a,
 body.ys-theme-active #adminmenu li.wp-has-submenu.opensub > a.menu-top {
     background: var( --ys-theme-opensub-bg );
-    color: var( --ys-theme-hover-text );
+    color: var( --ys-theme-opensub-text, var( --ys-theme-hover-text ) );
 }
 body.ys-theme-active #adminmenu li.menu-top:hover .wp-menu-name,
 body.ys-theme-active #adminmenu li.menu-top:hover .wp-menu-image::before,
@@ -324,11 +335,11 @@ body.ys-theme-active #adminmenu li.menu-top.ys-am-open .wp-menu-image::before,
 body.ys-theme-active #adminmenu li.menu-top.opensub .wp-menu-name,
 body.ys-theme-active #adminmenu li.menu-top.opensub .wp-menu-image::before {
     background: transparent;
-    color: var( --ys-theme-hover-text );
+    color: var( --ys-theme-opensub-text, var( --ys-theme-hover-text ) );
 }
 
 /* v1.14.0：沒展開、也不是目前頁的那一列是淡色底，名稱與圖示用在淡色底上看得清楚的顏色（選單設成淺底時，白字會看不見）。
-   展開的與目前頁是實心底，照用 Hover 文字顏色。 */
+   展開的與目前頁是實心底，各有自己的字色（沒印變數時就是 Hover 文字顏色）。 */
 body.ys-theme-active #adminmenu li.menu-top:not(.ys-am-open, .opensub, .current, .wp-has-current-submenu):hover .wp-menu-name,
 body.ys-theme-active #adminmenu li.menu-top:not(.ys-am-open, .opensub, .current, .wp-has-current-submenu):hover .wp-menu-image::before,
 body.ys-theme-active #adminmenu li.menu-top:not(.ys-am-open, .opensub, .current, .wp-has-current-submenu) > a:focus .wp-menu-name,
@@ -336,29 +347,40 @@ body.ys-theme-active #adminmenu li.menu-top:not(.ys-am-open, .opensub, .current,
     color: var( --ys-theme-hover-soft-text, var( --ys-theme-hover-text ) );
 }
 
-/* 運作中（current 當前頁所屬選單）：獨立的「運作中選單背景色」，與展開態不同色以資區隔。!important 確保勝過展開規則。 */
+/* 運作中（current 當前頁所屬選單）：獨立的「運作中選單背景色」，與展開態不同色以資區隔。!important 確保勝過展開規則，字色也一樣。 */
 body.ys-theme-active #adminmenu li.wp-has-current-submenu > a.wp-has-current-submenu,
 body.ys-theme-active #adminmenu li.current > a.menu-top {
     background: var( --ys-theme-current-bg ) !important;
-    color: var( --ys-theme-hover-text );
+    color: var( --ys-theme-current-text, var( --ys-theme-hover-text ) ) !important;
 }
+body.ys-theme-active #adminmenu li.current > a .wp-menu-name,
 body.ys-theme-active #adminmenu li.menu-top.current .wp-menu-image::before,
 body.ys-theme-active #adminmenu li.wp-has-current-submenu > a .wp-menu-name,
 body.ys-theme-active #adminmenu li.wp-has-current-submenu > a .wp-menu-image::before {
     background: transparent;
-    color: var( --ys-theme-hover-text );
+    color: var( --ys-theme-current-text, var( --ys-theme-hover-text ) ) !important;
 }
 
 /* 子選單項 hover / focus：背景是「子選項 hover 背景色」，沒設時是淡一點的 Hover 背景色（YSAdminThemeRenderer::output() 決定）。 */
 body.ys-theme-active #adminmenu .wp-submenu a:hover,
 body.ys-theme-active #adminmenu .wp-submenu a:focus {
     background: var( --ys-theme-submenu-hover-bg );
-    color: var( --ys-theme-hover-text );
 }
 
 body.ys-theme-active #adminmenu .wp-submenu li.current a {
     background: color-mix(in srgb, var( --ys-theme-hover-bg ) 36%, transparent);
-    color: var( --ys-theme-hover-text );
+}
+
+/* v1.15.0：子選單的字色。收合飛出與手機抽屜裡，WordPress 配色檔替目前那一組另外指定了字色，所以用兩個 id 的選擇器蓋過去。 */
+body.ys-theme-active #adminmenuwrap #adminmenu .wp-submenu a {
+    color: var( --ys-theme-submenu-text );
+}
+body.ys-theme-active #adminmenuwrap #adminmenu .wp-submenu a:hover,
+body.ys-theme-active #adminmenuwrap #adminmenu .wp-submenu a:focus {
+    color: var( --ys-theme-submenu-hover-text, var( --ys-theme-hover-text ) );
+}
+body.ys-theme-active #adminmenuwrap #adminmenu .wp-submenu li.current a {
+    color: var( --ys-theme-submenu-current-text, var( --ys-theme-hover-text ) );
 }
 
 /* v1.14.0：WordPress 替滑過與聚焦的項目在左緣畫一道 4px 的線，配上圓角會變成一塊白色月牙。滑過已經有底色，線拿掉；

@@ -38,6 +38,15 @@ class YSMenuRouter {
 	/** wp_options key — 選單設定（JSON / array） */
 	public const OPTION_KEY = 'ys_admin_menu_config';
 
+	/** v1.15.0：with_preview() 做完要還原的全域變數。 */
+	private const PREVIEW_GLOBALS = [
+		'menu', 'submenu', '_wp_menu_nopriv', '_wp_submenu_nopriv', '_wp_real_parent_file', '_registered_pages', '_parent_pages', 'admin_page_hooks',
+		'pagenow', 'plugin_page', 'typenow', 'parent_file', 'submenu_file', 'self', 'current_user',
+	];
+
+	/** v1.15.0：with_preview() 裡，從設定整理出來的表、這個人是不是管理員，都只算一次（試算要問幾萬次）：名稱 => [ 依據, 結果 ]。平常是 null，每次照舊重新整理。 @var array<string,array{0:array,1:mixed}>|null */
+	private static ?array $preview_tables = null;
+
 	/** v1.13.0：每個後台帳號自己的兩步驟登入頁（YSTwoFactorProfile::PAGE_SLUG），直接開網址一律放行。 */
 	private const OWN_TWO_FACTOR_PAGE = 'ys-admin-menu-my-two-factor';
 
@@ -52,6 +61,8 @@ class YSMenuRouter {
 		// v2.39.0：擋直接訪問 hidden slugs（非 super-admin）。v1.14.0：最前面先判斷一次（guard_before_others()），原本的時間再判斷一次。
 		add_action( 'admin_init', [ self::class, 'guard_before_others' ], PHP_INT_MIN );
 		add_action( 'admin_init', [ self::class, 'guard_hidden_pages' ] );
+		// v1.15.0：有的外掛在 init、wp_loaded 就處理表單，這時就能確定會擋的先擋（guard_before_init()）。
+		add_action( 'init', [ self::class, 'guard_before_init' ], PHP_INT_MIN );
 		// v1.1.0：造訪「已提升至頂層」的頁面時，把側欄高亮指到提升後的頂層項。
 		add_filter( 'parent_file', [ self::class, 'fix_promoted_highlight' ] );
 		// v1.1.1：hook 型提升頁，WP 核心以 $self（請求檔名）比對仍會讓原父層帶
@@ -292,11 +303,14 @@ class YSMenuRouter {
 	 *
 	 * v1.11.0：對外介面（供 YS CART 呼叫），簽章與語意不改。讀 ys_admin_menu_config（陣列照原樣；舊站存成 JSON 字串的
 	 * 解開；其他回空陣列）。新寫的外掛請用 YangSheep\AdminMenu\Api\YSAdminMenuApi。
+	 * v1.15.0：給的是網站現在真正照的那一份。從 Admin Menu Editor 搬過來、它還沒停用時，是搬之前的（YSSettingsInUse）；
+	 * 要存著的那一份（設定頁、匯出、存檔）用 YSSettingsInUse::stored_config()。
 	 *
 	 * @return array<string, mixed>
 	 */
 	public static function get_config(): array {
-		return self::decode_config( get_option( self::OPTION_KEY, [] ) ) ?? [];
+		$before = class_exists( 'WPMenuEditor', false ) ? YSSettingsInUse::before() : null;
+		return self::decode_config( null === $before ? get_option( self::OPTION_KEY, [] ) : ( $before[ self::OPTION_KEY ] ?? [] ) ) ?? [];
 	}
 
 	/**
@@ -320,6 +334,112 @@ class YSMenuRouter {
 		}
 		$decoded = json_decode( $value, true );
 		return is_array( $decoded ) ? $decoded : null;
+	}
+
+	/** v1.15.0：問的是目前這個人，就用目前的帳號物件（試算時可能是站上沒有的人）。 */
+	private static function person( int $user_id ) {
+		return $user_id > 0 && get_current_user_id() === $user_id ? wp_get_current_user() : get_userdata( $user_id );
+	}
+
+	/** v1.15.0：同上，問的是不是超級管理員。試算時同一個人只問一次。 */
+	private static function person_is_admin( int $user_id ): bool {
+		if ( get_current_user_id() !== $user_id ) {
+			return is_super_admin( $user_id );
+		}
+		return self::preview_table( 'admin', [ $user_id ], static fn(): bool => is_super_admin() );
+	}
+
+	/** v1.15.0：見 $preview_tables。 @param array<int|string,mixed> $from 結果的依據，不同就重算。 @return mixed */
+	private static function preview_table( string $name, array $from, callable $make ) {
+		if ( null === self::$preview_tables ) {
+			return $make();
+		}
+		$known                         = self::$preview_tables[ $name ] ?? null;
+		self::$preview_tables[ $name ] = [ $from, null !== $known && $known[0] === $from ? $known[1] : $make() ];
+		return self::$preview_tables[ $name ][1];
+	}
+
+	/** v1.15.0：rule_rows()；試算時只給代稱是 $slug 的列（呼叫的地方本來就只看這幾列）。 @param array<string,mixed> $config @return array<int|string,mixed> */
+	private static function rule_rows_of( string $slug, array $config, string $tab ): array {
+		if ( null === self::$preview_tables ) {
+			return self::rule_rows( $config, $tab );
+		}
+		$make = static function () use ( $config, $tab ): array {
+			$out = [];
+			foreach ( self::rule_rows( $config, $tab ) as $row ) {
+				if ( is_array( $row ) ) {
+					$out[ self::normalize_admin_slug( (string) ( $row['slug'] ?? '' ) ) ][] = $row;
+				}
+			}
+			return $out;
+		};
+		return self::preview_table( 'rows_' . $tab, $config, $make )[ $slug ] ?? [];
+	}
+
+	/**
+	 * v1.15.0：用一份還沒存的設定、替某個帳號做一件事（搬家前的試算）。不寫資料庫，也不登入成那個帳號。
+	 * 選單、全部的過濾器、目前帳號、本類別的靜態屬性，做完全部還原；$work 丟例外也會。
+	 *
+	 * @param array<string,mixed> $config 當成 ys_admin_menu_config。
+	 * @param array<string,mixed> $access 當成 ys_admin_menu_access；空陣列＝沒存過。
+	 * @param \WP_User            $user   可以是站上沒有的帳號（編號自己取，不可以是 0）。
+	 * @return mixed $work 的結果。
+	 */
+	public static function with_preview( array $config, array $access, \WP_User $user, callable $work ) {
+		global $wp_filter;
+		$globals = [];
+		foreach ( self::PREVIEW_GLOBALS as $name ) {
+			if ( array_key_exists( $name, $GLOBALS ) ) {
+				$globals[ $name ] = $GLOBALS[ $name ];
+			}
+		}
+		$filters = $wp_filter;
+		$statics = ( new \ReflectionClass( self::class ) )->getStaticProperties();
+		$on_site = false !== get_userdata( $user->ID );
+		$option  = \YangSheep\AdminMenu\Access\YSAccess::OPTION;
+		try {
+			// phpcs:disable WordPress.WP.GlobalVariablesOverride.Prohibited -- 在複本上做，finally 放回原本那一份。
+			foreach ( $filters as $tag => $hook ) {
+				$wp_filter[ $tag ] = is_object( $hook ) ? clone $hook : $hook;
+			}
+			add_filter( 'pre_option_' . self::OPTION_KEY, static fn() => $config, PHP_INT_MAX );
+			add_filter( 'pre_option_' . $option, static fn() => $access, PHP_INT_MAX );
+			// YSAccess::get() 先看自動載入的清單裡有沒有這個選項，才決定要不要讀。
+			add_filter(
+				'alloptions',
+				static function ( $all ) use ( $access, $option ) {
+					if ( is_array( $all ) && array_key_exists( $option, $all ) !== ( [] !== $access ) ) {
+						unset( $all[ $option ] );
+						$all += [] === $access ? [] : [ $option => $access ];
+					}
+					return $all;
+				},
+				PHP_INT_MAX
+			);
+			// 用編號問這個帳號的能力（user_can( 編號, … )）時也照 $user 的；站上沒有的帳號，WordPress 會當成 0 號來問。
+			add_filter(
+				'user_has_cap',
+				static fn( $caps, $needs, $args ) => (int) ( $args[1] ?? -1 ) === ( $on_site ? $user->ID : 0 ) || (int) ( $args[1] ?? -1 ) === $user->ID ? $user->allcaps : $caps,
+				PHP_INT_MIN,
+				3
+			);
+			$GLOBALS['current_user'] = $user;
+			self::$preview_tables    = [];
+			return YSSettingsInUse::plain( $work );
+		} finally {
+			$wp_filter = $filters;
+			foreach ( $statics as $name => $value ) {
+				self::$$name = $value;
+			}
+			foreach ( self::PREVIEW_GLOBALS as $name ) {
+				if ( array_key_exists( $name, $globals ) ) {
+					$GLOBALS[ $name ] = $globals[ $name ];
+				} else {
+					unset( $GLOBALS[ $name ] );
+				}
+			}
+			// phpcs:enable
+		}
 	}
 
 	/**
@@ -409,7 +529,7 @@ class YSMenuRouter {
 		//    v2.39.0：優先讀新 user_overrides.items[]，回退 v2.37.1 wp_native.user_overrides
 		// ─────────────────────────────────────────────
 		$visible_slugs = self::resolve_visible_slugs_for_user( $config, $current_user_id );
-		if ( null !== $visible_slugs && ! is_super_admin( $current_user_id ) ) {
+		if ( null !== $visible_slugs && ! self::person_is_admin( $current_user_id ) ) {
 			self::apply_user_override_whitelist( self::with_moved_links( $visible_slugs, $config ) );
 		}
 
@@ -417,7 +537,7 @@ class YSMenuRouter {
 		// 4. v2.39.0：套用 hide flag — 從 sidebar 移除（含 sub-page）
 		//     super-admin 不受影響
 		// ─────────────────────────────────────────────
-		if ( ! is_super_admin( $current_user_id ) ) {
+		if ( ! self::person_is_admin( $current_user_id ) ) {
 			self::apply_hide_flags( $config );
 			self::filter_menus_by_current_access( $config, $current_user_id );
 		}
@@ -889,7 +1009,7 @@ class YSMenuRouter {
 			$replaced = $parent !== $stored_parent && self::replaced_parent( $stored_parent ) === $parent;
 			// v1.13.0：上層被 WordPress 換過代稱時，不移：這一頁就是換成的那一項（已經在主選單上）；或子選單這一列自己擋這個帳號
 			// （留在原位，跟 1.12.6 以前一樣由後面的規則拿掉）。
-			if ( $replaced && ( $raw === $parent || self::promote_row_denies( $item, $user_id, $user_roles, is_super_admin( $user_id ) ) ) ) {
+			if ( $replaced && ( $raw === $parent || self::promote_row_denies( $item, $user_id, $user_roles, self::person_is_admin( $user_id ) ) ) ) {
 				continue;
 			}
 			$promoted[ $parent . "\0" . $raw ] = true;
@@ -1241,7 +1361,7 @@ class YSMenuRouter {
 			}
 		}
 
-		$is_super   = is_super_admin( $user_id );
+		$is_super   = self::person_is_admin( $user_id );
 		$last_after = []; // 父選單鍵 => 最後一個插在它後面的鍵（同一個父選單的多個複製項依設定順序排）。
 
 		foreach ( $copies as $copy ) {
@@ -2171,9 +2291,9 @@ class YSMenuRouter {
 	 * v1.3.0：目前請求是不是複製來源的那一頁（只在原位置看不到、要改標複製項時用）。
 	 *
 	 * 外掛頁比 page 參數；.php 頁比檔名，代稱帶的查詢參數也要相同（edit.php／post-new.php 沒帶
-	 * post_type 時視為 post，與 WordPress 一致）。v1.13.0：WordPress 標成目前所在的也算（is_marked_submenu()）。
+	 * post_type 時視為 post，與 WordPress 一致）。v1.13.0：WordPress 標成目前所在的也算（is_marked_submenu()）。v1.15.0：搬家前的試算也問它。
 	 */
-	private static function copy_matches_request( string $slug ): bool {
+	public static function copy_matches_request( string $slug ): bool {
 		global $pagenow, $plugin_page;
 
 		if ( self::is_marked_submenu( $slug ) ) {
@@ -2391,7 +2511,7 @@ class YSMenuRouter {
 		if ( ! is_array( $menu ) ) {
 			return;
 		}
-		if ( is_super_admin( $current_user_id ) ) {
+		if ( self::person_is_admin( $current_user_id ) ) {
 			return;
 		}
 
@@ -2529,7 +2649,7 @@ class YSMenuRouter {
 			return $self_only_uid === $user_id;
 		}
 
-		if ( is_super_admin( $user_id ) || user_can( $user_id, 'manage_network' ) ) {
+		if ( self::is_super_user( $user_id ) ) {
 			return true;
 		}
 
@@ -2537,7 +2657,7 @@ class YSMenuRouter {
 			return true;
 		}
 
-		$user       = get_userdata( $user_id );
+		$user       = self::person( $user_id );
 		$user_roles = $user ? array_map( 'sanitize_key', (array) $user->roles ) : [];
 
 		return self::user_can_access_admin_slug( $slug, $config, $user_id, $user_roles );
@@ -2641,13 +2761,13 @@ class YSMenuRouter {
 		if ( $self_only_uid > 0 && ! $is_target ) {
 			return true;
 		}
-		if ( is_super_admin( $user_id ) || user_can( $user_id, 'manage_network' ) ) {
+		if ( self::is_super_user( $user_id ) ) {
 			return true;
 		}
 		if ( empty( $config ) ) {
 			return true;
 		}
-		$user       = get_userdata( $user_id );
+		$user       = self::person( $user_id );
 		$user_roles = $user ? array_map( 'sanitize_key', (array) $user->roles ) : [];
 
 		return ( ! $is_target || self::passes_user_overrides( $slug, $config, $user_id ) )
@@ -2684,10 +2804,10 @@ class YSMenuRouter {
 		if ( ! $top && null !== $parent ) {
 			$kept = self::kept_promote_rows( $config )[ $slug . "\0" . self::slug_key( (string) $parent ) ] ?? [];
 			if ( [] !== $kept ) {
-				$kept_user  = get_userdata( $user_id );
+				$kept_user  = self::person( $user_id );
 				$kept_roles = $kept_user ? array_map( 'sanitize_key', (array) $kept_user->roles ) : [];
 				foreach ( $kept as $row ) {
-					if ( self::promote_row_denies( $row, $user_id, $kept_roles, is_super_admin( $user_id ) ) ) {
+					if ( self::promote_row_denies( $row, $user_id, $kept_roles, self::person_is_admin( $user_id ) ) ) {
 						return false;
 					}
 				}
@@ -2697,14 +2817,14 @@ class YSMenuRouter {
 		if ( self::access_denies( $slug, $config, $user_id, false, $under ) ) {
 			return false;
 		}
-		if ( is_super_admin( $user_id ) ) {
+		if ( self::person_is_admin( $user_id ) ) {
 			return true;
 		}
 		if ( ! empty( $also_listed ) ) {
 			$config = self::with_listed_slugs( $config, $user_id, $also_listed );
 		}
 
-		$user       = get_userdata( $user_id );
+		$user       = self::person( $user_id );
 		$user_roles = $user ? array_map( 'sanitize_key', (array) $user->roles ) : [];
 
 		// v1.5.1：$slug 已經是鍵，存下的那邊也換成鍵再比（跟 apply_config() 對存檔時會被改掉的 slug 一樣）。
@@ -2775,7 +2895,7 @@ class YSMenuRouter {
 		if ( self::row_denies_link( $own, $user_id, self::user_roles_of( $user_id ) ) ) {
 			return false;
 		}
-		if ( is_super_admin( $user_id ) ) {
+		if ( self::person_is_admin( $user_id ) ) {
 			return true;
 		}
 		if ( ! empty( $own['hide'] ) ) {
@@ -2785,7 +2905,7 @@ class YSMenuRouter {
 		if ( empty( $allowed ) ) {
 			return true;
 		}
-		$user = get_userdata( $user_id );
+		$user = self::person( $user_id );
 		return ! empty( array_intersect( $user ? array_map( 'sanitize_key', (array) $user->roles ) : [], $allowed ) );
 	}
 
@@ -2801,7 +2921,7 @@ class YSMenuRouter {
 	 * @param array<string,mixed> $config
 	 */
 	public static function url_allows( string $page, array $config, int $user_id ): bool {
-		return self::page_access_decision( self::normalize_admin_slug( $page ), $config, $user_id, is_super_admin( $user_id ) || user_can( $user_id, 'manage_network' ) );
+		return self::page_access_decision( self::normalize_admin_slug( $page ), $config, $user_id, self::is_super_user( $user_id ) );
 	}
 
 	/**
@@ -2863,7 +2983,7 @@ class YSMenuRouter {
 	 */
 	private static function passes_user_overrides( string $slug, array $config, int $user_id ): bool {
 		$legacy_ys_cart_only_ids = array_map( 'absint', (array) ( $config['ys_cart']['hide_for_user_ids'] ?? [] ) );
-		if ( in_array( $user_id, $legacy_ys_cart_only_ids, true ) && ! self::is_ys_cart_admin_slug( $slug ) ) {
+		if ( ! self::$before_menu && in_array( $user_id, $legacy_ys_cart_only_ids, true ) && ! self::is_ys_cart_admin_slug( $slug ) ) { // 哪些頁受保護，其他外掛可能還沒登記完。
 			return false;
 		}
 
@@ -2873,7 +2993,7 @@ class YSMenuRouter {
 			}
 
 			$ys_cart_only = ! empty( $uo['ys_cart_only'] ) || ! empty( $uo['hide_ys_cart'] );
-			if ( $ys_cart_only && ! self::is_ys_cart_admin_slug( $slug ) ) {
+			if ( ! self::$before_menu && $ys_cart_only && ! self::is_ys_cart_admin_slug( $slug ) ) {
 				return false;
 			}
 
@@ -2904,7 +3024,7 @@ class YSMenuRouter {
 	 */
 	private static function passes_item_rules( string $slug, array $config, array $user_roles ): bool {
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
-			foreach ( self::rule_rows( $config, $tab ) as $item ) {
+			foreach ( self::rule_rows_of( $slug, $config, $tab ) as $item ) {
 				if ( ! is_array( $item ) || ! empty( $item['separator'] ) ) {
 					continue;
 				}
@@ -3072,7 +3192,7 @@ class YSMenuRouter {
 	private static function self_only_uid_for_slug( string $slug, array $config ): int {
 		$slug = self::normalize_admin_slug( $slug );
 		foreach ( [ 'wp_native', 'ys_cart' ] as $section ) {
-			$items = self::rule_rows( $config, $section );
+			$items = self::rule_rows_of( $slug, $config, $section );
 			foreach ( $items as $item ) {
 				if ( ! is_array( $item ) || empty( $item['slug'] ) ) {
 					continue;
@@ -3504,7 +3624,7 @@ class YSMenuRouter {
 		if ( [] === $kept || ! is_array( $submenu ) ) {
 			return;
 		}
-		$is_super = is_super_admin( $user_id );
+		$is_super = self::person_is_admin( $user_id );
 		foreach ( $submenu as $parent => $rows ) {
 			if ( ! is_array( $rows ) ) {
 				continue;
@@ -3650,18 +3770,34 @@ class YSMenuRouter {
 		}
 
 		self::$moves_site = null;
-		$config           = self::get_config();
+		$page             = self::denied_page( self::get_config() );
+		if ( null !== $page ) {
+			self::deny_access( $page );
+		}
+	}
+
+	/**
+	 * v1.15.0：這次請求要判斷的頁面（current_guard_pages()）裡，第一個擋目前帳號的；都放行是 null。
+	 * 搬家前的試算把每個網址擺成真的請求再問這一支，結果才會跟 guard_hidden_pages() 一樣。
+	 *
+	 * @internal 不是給其他外掛的介面。
+	 * @param array<string,mixed>    $config
+	 * @param array<int,string>|null $pages v1.15.0：只看這幾頁；null＝照 current_guard_pages()。
+	 */
+	public static function denied_page( array $config, ?array $pages = null ): ?string {
+		$user_id  = get_current_user_id();
+		$is_super = self::preview_table( 'super', [ $user_id ], static fn(): bool => current_user_can( 'manage_network' ) || is_super_admin() );
 		// v1.12.0：這次請求的參數（帶參數網址的子集規則用；只用來挑要多套用哪幾條擋的規則，不寫資料）。
 		$request = [
 			'get'  => (array) wp_unslash( $_GET ), // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- 只決定要比對哪幾條規則。
 			'post' => (array) wp_unslash( $_POST ), // phpcs:ignore WordPress.Security.NonceVerification.Missing -- 同上。
 		];
-		foreach ( self::current_guard_pages( $config ) as $page ) {
-			if ( ! self::page_access_decision( $page, $config, get_current_user_id(), current_user_can( 'manage_network' ) || is_super_admin(), $request ) ) {
-				self::deny_access( $page );
-				return;
+		foreach ( $pages ?? self::current_guard_pages( $config ) as $page ) {
+			if ( ! self::page_access_decision( $page, $config, $user_id, $is_super, $request ) ) {
+				return $page;
 			}
 		}
+		return null;
 	}
 
 	/**
@@ -3679,9 +3815,85 @@ class YSMenuRouter {
 		self::guard_hidden_pages();
 	}
 
+	/** v1.15.0：選單還沒建好（guard_before_init() 判斷時）：要等選單、或等其他外掛登記完才知道的規則先不算。 */
+	private static bool $before_menu = false;
+
+	/**
+	 * v1.15.0：init 一開始先看一次。有的外掛在 init、wp_loaded 就處理表單（例：WooCommerce 的設定），等到 admin_init 已經存好了。
+	 * 只看寫明是哪一頁（page）的後台請求，而且只擋現在就能確定的（surely_denied_page()）；其他的照舊等 admin_init。
+	 * page 寫在表單裡的也看：有的外掛照它決定要不要存檔。表單裡的 page 可能是別的意思，所以只看設定裡有的頁。
+	 *
+	 * 只是打開一頁時照舊等 admin_init：有的外掛在那之前把舊的頁轉到新的頁。
+	 */
+	public static function guard_before_init(): void {
+		global $pagenow;
+		$in_form = self::names_page( $_POST['page'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput -- 只看有沒有寫。
+		if ( ! is_admin() || ( ! $in_form && ( ! self::url_names_page() || self::only_opens_page() ) ) || ( defined( 'WP_CLI' ) && WP_CLI ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+			return;
+		}
+		// 後台頁面都由 admin.php 載入，這時已經知道是哪一種後台；另外三支自己載入 WordPress。其他外掛自己的檔案不會走到 admin_init，不看。
+		if ( ! is_blog_admin() && ! is_network_admin() && ! is_user_admin() && ! in_array( $pagenow, [ 'admin-ajax.php', 'admin-post.php', 'async-upload.php' ], true ) ) {
+			return;
+		}
+		// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- names_page() 看過是文字；只拿來比對設定。
+		$page = self::url_names_page() ? self::surely_denied_page( (string) wp_unslash( $_GET['page'] ), self::get_config(), 'admin-ajax.php' === $pagenow ) : null;
+		if ( null === $page && $in_form ) {
+			$page = self::surely_denied_page( (string) wp_unslash( $_POST['page'] ), self::get_config(), true );
+		}
+		// phpcs:enable
+		if ( null !== $page ) {
+			self::deny_access( $page );
+		}
+	}
+
+	/** v1.15.0：只是打開一頁：GET，網址上除了頁面、文章類型、分頁與區段沒有別的。 */
+	private static function only_opens_page(): bool {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.NonceVerification.Missing -- 只看有沒有帶參數。
+		return [] === $_POST && [] === array_diff( array_keys( $_GET ), [ 'page', 'post_type', 'tab', 'section' ] )
+			&& in_array( strtoupper( (string) ( $_SERVER['REQUEST_METHOD'] ?? 'GET' ) ), [ 'GET', 'HEAD' ], true );
+	}
+
+	/**
+	 * v1.15.0：這次請求寫的那一頁（$page），選單還沒建好就能確定會擋目前帳號的；不擋或還不能確定是 null。
+	 *   - 設定裡有這一頁：之後載入哪一頁，loaded_pages() 都會算它。
+	 *   - 設定裡沒有、也沒有名稱只差 .php 的：之後載入哪一頁都是「設定裡沒有的頁」，結果一樣（可見清單）。本外掛自己的頁有例外，不算。
+	 *
+	 * @param array<string,mixed> $config
+	 * @param bool                $listed_only 只看設定裡有的頁（背景請求與表單裡的 page 可能是別的意思）。
+	 */
+	private static function surely_denied_page( string $page, array $config, bool $listed_only ): ?string {
+		$key = self::normalize_admin_slug( $page );
+		if ( '' === $key || plugin_basename( $page ) !== $page || false !== strpbrk( $page, '?&#' ) || ! self::is_plugin_page( $key ) ) {
+			return null;
+		}
+		$known = self::configured_pages( $config );
+		if ( ! in_array( $key, $known, true ) && ( $listed_only || self::is_own_page( self::page_name( $key ) ) || [] !== self::same_name( $known, $key ) ) ) {
+			return null;
+		}
+		self::$before_menu = true;
+		try {
+			return self::denied_page( $config, [ $key ] );
+		} finally {
+			self::$before_menu = false;
+		}
+	}
+
+	/** v1.15.0：這個代稱是外掛頁，不是跟 wp-admin 底下的檔案同名的。 */
+	private static function is_plugin_page( string $slug ): bool {
+		return ! ( str_ends_with( $slug, '.php' ) && false === strpos( $slug, '/' ) && is_file( ABSPATH . 'wp-admin/' . $slug ) );
+	}
+
 	/** v1.14.0：已經登入，而且網址的 page 寫的是後台頁面的代稱（只有數字的是第幾頁，不算）。 */
 	private static function url_names_page(): bool {
-		$page = $_GET['page'] ?? ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- 只看有沒有寫。
+		return self::names_page( $_GET['page'] ?? '' ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- 只看有沒有寫。
+	}
+
+	/**
+	 * v1.15.0：url_names_page() 的判斷，網址與表單裡的 page 都用這一支。
+	 *
+	 * @param mixed $page
+	 */
+	private static function names_page( $page ): bool {
 		return is_string( $page ) && '' !== $page && ! ctype_digit( $page ) && get_current_user_id() > 0;
 	}
 
@@ -3731,16 +3943,16 @@ class YSMenuRouter {
 	public static function loaded_pages( string $page, array $config, string $from = '' ): array {
 		$key     = self::normalize_admin_slug( $page );
 		$parents = $GLOBALS['_parent_pages'] ?? null;
-		$pages   = self::same_name( is_array( $parents ) ? array_keys( $parents ) : [], $page );
+		$pages   = self::registered_as( is_array( $parents ) ? $parents : [], $page );
 		if ( count( $pages ) > 1 && '' !== $from ) {
 			$pages = self::pages_on_hook( $pages, $page, $from );
 		}
-		$plugin = static fn( string $slug ): bool => ! ( str_ends_with( $slug, '.php' ) && false === strpos( $slug, '/' ) && is_file( ABSPATH . 'wp-admin/' . $slug ) );
+		$plugin = [ self::class, 'is_plugin_page' ];
 		if ( [] === array_filter( $pages, $plugin ) ) {
 			$pages = array_merge( $pages, array_filter( self::same_name( self::configured_pages( $config ), $key ), $plugin ) );
 		}
 		$pages = array_map( [ self::class, 'normalize_admin_slug' ], $pages ) ?: [ $key ];
-		if ( isset( $parents[ $page ] ) || ( $plugin( $key ) && in_array( $key, self::configured_pages( $config ), true ) ) ) {
+		if ( isset( $parents[ $page ] ) || ( self::is_plugin_page( $key ) && in_array( $key, self::configured_pages( $config ), true ) ) ) {
 			$pages[] = $key;
 		}
 		$link  = substr( $page, 0, strcspn( $page, '&#' ) );
@@ -3778,6 +3990,21 @@ class YSMenuRouter {
 				$GLOBALS[ $name ] = $value; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- 放回原本的。
 			}
 		}
+	}
+
+	/** v1.15.0：登記過的頁（$_parent_pages）裡名稱跟 $page 相同的；試算要問幾萬次，照名稱排好一次。 @param array<int|string,mixed> $parents @return array<int,string> */
+	private static function registered_as( array $parents, string $page ): array {
+		if ( null === self::$preview_tables ) {
+			return self::same_name( array_keys( $parents ), $page );
+		}
+		$make = static function () use ( $parents ): array {
+			$out = [];
+			foreach ( array_keys( $parents ) as $slug ) {
+				$out[ self::page_name( (string) $slug ) ][] = (string) $slug;
+			}
+			return $out;
+		};
+		return self::preview_table( 'registered', $parents, $make )[ self::page_name( $page ) ] ?? [];
 	}
 
 	/**
@@ -3822,6 +4049,11 @@ class YSMenuRouter {
 	 * @return array<int,string>
 	 */
 	private static function configured_pages( array $config ): array {
+		return self::preview_table( 'configured', $config, static fn(): array => self::read_configured_pages( $config ) );
+	}
+
+	/** v1.15.0：configured_pages() 的本體。 @param array<string,mixed> $config @return array<int,string> */
+	private static function read_configured_pages( array $config ): array {
 		$slugs = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			$slugs = array_merge( $slugs, array_column( array_filter( (array) ( $config[ $tab ]['items'] ?? [] ), 'is_array' ), 'slug' ) );
@@ -4800,6 +5032,11 @@ class YSMenuRouter {
 	 * @return array<string, array<int, array<string,mixed>>>
 	 */
 	private static function access_rows( array $config, bool $own_only = false ): array {
+		return self::preview_table( $own_only ? 'own_access' : 'access', $config, static fn(): array => self::read_access_rows( $config, $own_only ) );
+	}
+
+	/** v1.15.0：access_rows() 的本體。 @param array<string,mixed> $config @return array<string, array<int, array<string,mixed>>> */
+	private static function read_access_rows( array $config, bool $own_only ): array {
 		$out       = [];
 		$copy_keys = null;
 		$promoted  = null; // 移到主選單的頂層連結的鍵 => 那一頁的鍵
@@ -5089,6 +5326,9 @@ class YSMenuRouter {
 	 * @return array<int,string>
 	 */
 	private static function filtered_parents( string $key ): array {
+		if ( self::$before_menu ) {
+			return [];
+		}
 		if ( ! array_key_exists( $key, self::$filtered_parents ) ) {
 			try {
 				$raw = apply_filters( 'ys_admin_menu_page_parents', [], $key );
@@ -5226,7 +5466,7 @@ class YSMenuRouter {
 	 * @param array<string,mixed> $request page_access_decision() 的 $request。
 	 */
 	private static function cascade_link_denies( string $page, array $config, int $user_id, bool $is_super, array $request ): bool {
-		$cascade = self::is_own_page( $page ) ? null : self::cascade_context( $config );
+		$cascade = self::$before_menu || self::is_own_page( $page ) ? null : self::cascade_context( $config ); // 側欄上有沒有別的連結也是這一頁，要等選單。
 		if ( null === $cascade ) {
 			return false;
 		}
@@ -5265,31 +5505,7 @@ class YSMenuRouter {
 	 * @return array<int,array{slug:string,key:string,parent:?string,cap:string,params:array<string,mixed>,flags:array<string,bool>,first:bool,live:bool}>
 	 */
 	private static function links_to( string $page, array $config ): array {
-		global $submenu;
-		$rows  = self::$page_links;
-		$known = [];
-		$tops  = [];
-		foreach ( $rows as [ $slug, $parent ] ) {
-			$known[ self::slug_key( $slug ) ] = true;
-			if ( null === $parent ) {
-				$tops[ $slug ] = true;
-			}
-		}
-		$moved = array_fill_keys( array_column( self::$display_moves, 'link' ), true ); // 換了上層顯示的那一列是原本連結的另一種寫法。
-		foreach ( is_array( $submenu ) ? $submenu : [] as $parent => $subs ) {
-			foreach ( is_array( $subs ) ? $subs : [] as $sub ) {
-				$slug = is_array( $sub ) ? (string) ( $sub[2] ?? '' ) : '';
-				if ( ! isset( $known[ self::slug_key( $slug ) ] ) && ! isset( $moved[ $slug ] ) ) {
-					$rows[] = [ $slug, (string) $parent, (string) ( $sub[1] ?? '' ) ];
-				}
-			}
-		}
-		$live = count( $rows );
-		foreach ( is_array( $config['ys_cart']['items'] ?? null ) ? $config['ys_cart']['items'] : [] as $item ) {
-			if ( is_array( $item ) && 'sub' === ( $item['level'] ?? 'top' ) && is_string( $item['slug'] ?? null ) && ! isset( $known[ self::slug_key( $item['slug'] ) ] ) ) {
-				$rows[] = [ $item['slug'], is_string( $item['parent_slug'] ?? null ) ? $item['parent_slug'] : '', '' ];
-			}
-		}
+		[ $rows, $live, $tops ] = self::preview_table( 'links', [ self::$page_links, $GLOBALS['submenu'] ?? null, self::$display_moves, $config ], static fn(): array => self::link_rows( $config ) );
 		$out = [];
 		foreach ( $rows as $i => [ $slug, $parent, $cap ] ) {
 			if ( $slug === $page ) {
@@ -5315,6 +5531,36 @@ class YSMenuRouter {
 			];
 		}
 		return $out;
+	}
+
+	/** links_to() 要看的全部連結：[ 列（同 $page_links 的寫法）、前幾列是現在選單上有的、頂層的代稱 ]。 @param array<string,mixed> $config @return array{0:array,1:int,2:array<string,bool>} */
+	private static function link_rows( array $config ): array {
+		global $submenu;
+		$rows  = self::$page_links;
+		$known = [];
+		$tops  = [];
+		foreach ( $rows as [ $slug, $parent ] ) {
+			$known[ self::slug_key( $slug ) ] = true;
+			if ( null === $parent ) {
+				$tops[ $slug ] = true;
+			}
+		}
+		$moved = array_fill_keys( array_column( self::$display_moves, 'link' ), true ); // 換了上層顯示的那一列是原本連結的另一種寫法。
+		foreach ( is_array( $submenu ) ? $submenu : [] as $parent => $subs ) {
+			foreach ( is_array( $subs ) ? $subs : [] as $sub ) {
+				$slug = is_array( $sub ) ? (string) ( $sub[2] ?? '' ) : '';
+				if ( ! isset( $known[ self::slug_key( $slug ) ] ) && ! isset( $moved[ $slug ] ) ) {
+					$rows[] = [ $slug, (string) $parent, (string) ( $sub[1] ?? '' ) ];
+				}
+			}
+		}
+		$live = count( $rows );
+		foreach ( is_array( $config['ys_cart']['items'] ?? null ) ? $config['ys_cart']['items'] : [] as $item ) {
+			if ( is_array( $item ) && 'sub' === ( $item['level'] ?? 'top' ) && is_string( $item['slug'] ?? null ) && ! isset( $known[ self::slug_key( $item['slug'] ) ] ) ) {
+				$rows[] = [ $item['slug'], is_string( $item['parent_slug'] ?? null ) ? $item['parent_slug'] : '', '' ];
+			}
+		}
+		return [ $rows, $live, $tops ];
 	}
 
 	/**
@@ -5571,6 +5817,11 @@ class YSMenuRouter {
 	 * @return array<string,array<int,array{params:array<string,string>,access:array<string,mixed>}>>
 	 */
 	private static function subset_rows( array $config ): array {
+		return self::preview_table( 'subset', $config, static fn(): array => self::read_subset_rows( $config ) );
+	}
+
+	/** v1.15.0：subset_rows() 的本體。 @param array<string,mixed> $config @return array<string,array<int,array{params:array<string,string>,access:array<string,mixed>}>> */
+	private static function read_subset_rows( array $config ): array {
 		$out = [];
 		foreach ( [ 'wp_native', 'ys_cart' ] as $tab ) {
 			foreach ( is_array( $config[ $tab ]['items'] ?? null ) ? $config[ $tab ]['items'] : [] as $item ) {
@@ -5674,7 +5925,7 @@ class YSMenuRouter {
 	 * @param array<string,mixed> $config
 	 */
 	public static function url_allows_with_params( string $page, array $params, array $config, int $user_id ): bool {
-		return self::page_access_decision( self::normalize_admin_slug( $page ), $config, $user_id, is_super_admin( $user_id ) || user_can( $user_id, 'manage_network' ), [ 'get' => $params, 'post' => [] ] );
+		return self::page_access_decision( self::normalize_admin_slug( $page ), $config, $user_id, self::is_super_user( $user_id ), [ 'get' => $params, 'post' => [] ] );
 	}
 
 	/**
@@ -5731,12 +5982,15 @@ class YSMenuRouter {
 
 	/** @return array<int,string> */
 	private static function user_roles_of( int $user_id ): array {
-		$user = $user_id > 0 ? get_userdata( $user_id ) : false;
+		$user = $user_id > 0 ? self::person( $user_id ) : false;
 		return $user ? array_map( 'sanitize_key', (array) $user->roles ) : [];
 	}
 
-	/** v1.7.0：access 的「管理員」（跟 access_decision() 的放行條件相同）。 */
+	/** v1.7.0：access 的「管理員」（跟 access_decision() 的放行條件相同）。v1.15.0：試算時直接問目前這個人（站上沒有的帳號用編號問，每問一次就查一次資料庫），只問一次。 */
 	private static function is_super_user( int $user_id ): bool {
+		if ( null !== self::$preview_tables && get_current_user_id() === $user_id ) {
+			return self::preview_table( 'super', [ $user_id ], static fn(): bool => is_super_admin() || current_user_can( 'manage_network' ) );
+		}
 		return is_super_admin( $user_id ) || user_can( $user_id, 'manage_network' );
 	}
 

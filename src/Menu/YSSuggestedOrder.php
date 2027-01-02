@@ -46,13 +46,14 @@ final class YSSuggestedOrder {
 	/**
 	 * 這個站現在用不用建議排序。店家沒選過時：有 YS CART 的站用；沒有 YS CART 的，有 WooCommerce、沒有別的原因（left_to()）才用。
 	 *
-	 * @param array<string, mixed> $config 真正存下的選單設定（YSMenuRouter::get_config()）。
+	 * @param array<string, mixed> $config 真正存下的選單設定。
 	 */
 	public static function applies( array $config ): bool {
 		if ( YSMenuRouter::has_saved_top_order( $config ) || '' !== self::blocked_by() ) {
 			return false;
 		}
-		$choice = get_option( self::OPTION );
+		// v1.15.0：這個選項一律自動載入，不在那一份裡就是沒選過，不另外查（每個後台頁面都會來這裡）。被別的工具改成不自動載入的，見 YSSuggestedOrderChoice::source()。
+		$choice = function_exists( 'wp_load_alloptions' ) && ! array_key_exists( self::OPTION, (array) wp_load_alloptions() ) ? false : get_option( self::OPTION );
 		if ( 'on' === $choice || 'off' === $choice ) {
 			return 'on' === $choice;
 		}
@@ -109,7 +110,7 @@ final class YSSuggestedOrder {
 	 * Admin Menu Editor 啟用中，而且有自訂選單。設定存在哪裡、是不是壓縮過，只有它自己知道，所以問它；問不到的當成有。
 	 * 多站網路選了各站分開設定時，自訂選單在這個站自己的選項裡，它的 get_plugin_option() 讀的是整個網路共用的那一份。
 	 */
-	private static function has_other_editor(): bool {
+	public static function has_other_editor(): bool {
 		if ( ! class_exists( 'WPMenuEditor', false ) ) {
 			return false;
 		}

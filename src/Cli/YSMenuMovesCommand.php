@@ -16,6 +16,7 @@ namespace YangSheep\AdminMenu\Cli;
 
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -190,7 +191,7 @@ final class YSMenuMovesCommand {
 			return;
 		}
 
-		$plan = YSMenuMovesMigrator::plan( YSMenuRouter::get_config(), $core['moves'], $marker['applied'] );
+		$plan = YSMenuMovesMigrator::plan( YSSettingsInUse::stored_config(), $core['moves'], $marker['applied'] );
 
 		if ( 'json' === $format ) {
 			\WP_CLI::line(

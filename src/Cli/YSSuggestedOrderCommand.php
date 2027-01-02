@@ -14,6 +14,7 @@
 namespace YangSheep\AdminMenu\Cli;
 
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 use YangSheep\AdminMenu\Menu\YSSuggestedOrder;
 use YangSheep\AdminMenu\Menu\YSSuggestedOrderChoice;
 
@@ -63,7 +64,7 @@ final class YSSuggestedOrderCommand {
 	 * @param array<string,string> $assoc_args
 	 */
 	public function status( $args, $assoc_args ): void {
-		$config = YSMenuRouter::get_config();
+		$config = YSSettingsInUse::stored_config();
 		$now    = [
 			'source'  => YSSuggestedOrderChoice::source( $config ), // saved、suggested、original
 			'choice'  => YSSuggestedOrderChoice::choice(), // auto、on、off
@@ -79,7 +80,7 @@ final class YSSuggestedOrderCommand {
 		\WP_CLI::line( '選擇：' . self::CHOICES[ $now['choice'] ] );
 		\WP_CLI::line( '建議排序：' . self::SETS[ $now['set'] ] );
 		if ( '' !== $now['blocked'] ) {
-			\WP_CLI::line( '不能套用：' . YSSuggestedOrderChoice::blocked_reason() );
+			\WP_CLI::line( '不能套用：' . self::with_hint( YSSuggestedOrderChoice::blocked_reason() ) );
 		}
 		if ( '' !== $now['left_to'] ) {
 			\WP_CLI::line( '沒有自動套用：' . YSSuggestedOrderChoice::left_reason( $config ) );
@@ -132,17 +133,22 @@ final class YSSuggestedOrderCommand {
 	public function restore( $args, $assoc_args ): void {
 		$blocked = YSSuggestedOrderChoice::blocked_reason();
 		if ( '' !== $blocked ) {
-			\WP_CLI::error( $blocked );
+			\WP_CLI::error( self::with_hint( $blocked ) );
 		}
 		\WP_CLI::confirm( '會清掉目前的順序與分組標題；改名、權限、隱藏不變。確定要還原成建議排序嗎？', $assoc_args );
 		self::run( 'restore' );
 	}
 
+	/** v1.15.0：由 Admin Menu Editor 控制的站，告訴他怎麼搬過來。 */
+	private static function with_hint( string $reason ): string {
+		return $reason . ( 'other_editor' === YSSuggestedOrder::blocked_by() ? '執行 wp ys-admin-menu takeover plan 看會搬什麼。' : '' );
+	}
+
 	private static function run( string $action ): void {
 		$did = YSSuggestedOrderChoice::run( $action );
 		if ( 'done' !== $did['result'] ) {
-			\WP_CLI::error( $did['error'] );
+			\WP_CLI::error( 'refused' === $did['result'] ? self::with_hint( $did['error'] ) : $did['error'] );
 		}
-		\WP_CLI::success( '左側選單現在用：' . self::SOURCES[ YSSuggestedOrderChoice::source( YSMenuRouter::get_config() ) ] . '。' );
+		\WP_CLI::success( '左側選單現在用：' . self::SOURCES[ YSSuggestedOrderChoice::source( YSSettingsInUse::stored_config() ) ] . '。' );
 	}
 }

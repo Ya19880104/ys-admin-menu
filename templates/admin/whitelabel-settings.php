@@ -99,7 +99,7 @@ $log_labels = [
 	<?php
 	// v1.9.0：登入網址存檔時擋下的欄位。
 	$login_url_errors = [
-		'login_url_format'   => '登入網址的代稱只能用小寫英文、數字與連字號（不能在頭尾），3～50 個字。',
+		'login_url_format'   => '登入網址的代稱只能用小寫英文、數字、連字號與底線（頭尾要是英文或數字），3～200 個字。',
 		'login_url_reserved' => '登入網址的代稱是 WordPress 自己用的路徑或查詢變數（例如 wp- 開頭、admin、login、feed、page），請換一個。',
 		'login_url_exists'   => '站上已經有頁面、文章或網址用這個代稱，請換一個登入網址。',
 		'login_url_redirect' => '「轉到本站的這個路徑」要是本站的路徑（/ 開頭，例如 / 或 /contact/），不能有空白，也不能轉回登入、後台或新的登入網址。',
@@ -470,11 +470,14 @@ $log_labels = [
 						<label for="ys-am-login-url-slug" class="ysca-field__label">新的登入網址</label>
 						<div class="ys-admin-actions">
 							<span class="ysca-field__hint"><?php echo esc_html( (string) ( $lu_view['prefix'] ?? '' ) ); ?></span>
-							<input type="text" id="ys-am-login-url-slug" name="login_url_slug" maxlength="50" class="ysca-input ys-admin-w-md"
+							<input type="text" id="ys-am-login-url-slug" name="login_url_slug" maxlength="<?php echo esc_attr( (string) ( $lu_view['max'] ?? 200 ) ); ?>" class="ysca-input ys-admin-w-md"
 								value="<?php echo esc_attr( $lu_slug ); ?>" placeholder="例如：adminlogin"
-								autocomplete="off" autocapitalize="off" spellcheck="false" pattern="[a-z0-9][a-z0-9\-]{1,48}[a-z0-9]">
+								autocomplete="off" autocapitalize="off" spellcheck="false" pattern="<?php echo esc_attr( (string) ( $lu_view['pattern'] ?? '' ) ); ?>">
 						</div>
-						<p class="ysca-field__hint">小寫英文、數字與連字號，3～50 個字。不能用 WordPress 自己的路徑（例如 wp- 開頭、admin、login、dashboard、feed、page），也不能跟站上的頁面、文章一樣。留空＝不使用。</p>
+						<?php if ( ! empty( $lu_view['weak'] ) ) : ?>
+							<p class="ysca-field__hint">現在的代稱可以繼續用，但比較容易被猜到，建議換一個。換了之後，原本的登入書籤要跟著改。</p>
+						<?php endif; ?>
+						<p class="ysca-field__hint">小寫英文、數字、連字號與底線，3～200 個字。不能用 WordPress 自己的路徑（例如 wp- 開頭、admin、login、dashboard、feed、page），也不能跟站上的頁面、文章一樣。留空＝不使用。</p>
 					</div>
 
 					<fieldset class="ysca-field ys-admin-fieldset">

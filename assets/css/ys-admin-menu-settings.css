@@ -23,7 +23,7 @@
 .ys-admin-page .ys-admin-details > summary::after,
 .ys-admin-page .ys-ec-roles > summary::after,
 .ys-admin-page .ysca-btn[aria-expanded]::after,
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details) > summary::before {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all) > summary::before {
     content: "\f347";
     content: "\f347" / "";
     flex: 0 0 auto;
@@ -41,23 +41,23 @@
 .ys-admin-page .ys-admin-details[open] > summary::after,
 .ys-admin-page .ys-ec-roles[open] > summary::after,
 .ys-admin-page .ysca-btn[aria-expanded="true"]::after,
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details)[open] > summary::before {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all)[open] > summary::before {
     transform: none;
 }
 
 /* 按一行字展開的一段：整段放在淺底細框裡，跟上下的設定分得開 */
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details) {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all) {
     padding: 0 14px;
     border: 1px solid var(--ysca-line-strong, #dbe2ee);
     border-radius: var(--ysca-radius-input, 8px);
     background: var(--ysca-bg, #f8f9fb);
 }
 
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details)[open] {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all)[open] {
     padding-bottom: 12px;
 }
 
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details) > summary {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all) > summary {
     position: relative;
     display: block;
     margin: 0 -14px;
@@ -70,22 +70,22 @@
     cursor: pointer;
 }
 
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details) > summary::-webkit-details-marker {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all) > summary::-webkit-details-marker {
     display: none;
 }
 
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details) > summary::before {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all) > summary::before {
     position: absolute;
     top: 12px;
     left: 14px;
 }
 
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details) > summary:focus-visible {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all) > summary:focus-visible {
     outline: 2px solid var(--ysca-primary, #1f5dcf);
     outline-offset: -2px;
 }
 
-.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details)[open] > summary {
+.ys-admin-page :is(.ys-am-lg-limits, .ys-am-google-help, .ys-ec-user-override-card details, .ys-ec-takeover__all)[open] > summary {
     margin-bottom: 10px;
     border-bottom: 1px solid var(--ysca-line-strong, #dbe2ee);
 }

@@ -33,6 +33,7 @@ use YangSheep\AdminMenu\Access\YSAccess;
 use YangSheep\AdminMenu\Menu\YSMenuConfigBridge;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 use YangSheep\AdminMenu\Menu\YSSuggestedOrder;
 use YangSheep\AdminMenu\Menu\YSSuggestedOrderChoice;
 
@@ -360,8 +361,8 @@ class YSPermissionController {
 	 * @param array<string,mixed> $config
 	 * @return array<string,mixed>
 	 */
-	private static function stamp_schema( array $config ): array {
-		$current = YSMenuRouter::get_config();
+	public static function stamp_schema( array $config ): array {
+		$current = YSSettingsInUse::stored_config();
 		if ( [] !== $current && ! isset( $current['schema_version'] ) && false === get_option( self::V1_BACKUP_OPTION, false ) ) {
 			// 存原本的選項值（舊站可能存成 JSON 字串），不是解開後的陣列。
 			update_option( self::V1_BACKUP_OPTION, get_option( YSMenuRouter::OPTION_KEY ), false );
@@ -705,7 +706,7 @@ class YSPermissionController {
 		if ( ! $user || ( is_multisite() && ! is_user_member_of_blog( $uid ) ) ) {
 			return new \WP_REST_Response( [ 'success' => false, 'error' => '找不到這個帳號' ], 404 );
 		}
-		$config = YSMenuRouter::get_config();
+		$config = YSSettingsInUse::stored_config();
 		// v1.12.0：有勾「底下的子選單也照這個設定」的上層時，先把後台選單跑一次（跟列舉 REST 同一個做法），
 		// 試算才看得到這次請求登記的「子頁 → 上層」（設定裡沒有那一頁的列也算得到）。
 		$cascades = YSMenuRouter::has_cascade_rows( $config );
@@ -933,7 +934,7 @@ class YSPermissionController {
 	 * 回傳完整 ys_admin_menu_config（讓 JS 把已存項目套回 UI）
 	 */
 	public static function get_menu_config( \WP_REST_Request $request ): \WP_REST_Response {
-		$config = YSMenuRouter::get_config();
+		$config = YSSettingsInUse::stored_config();
 		return new \WP_REST_Response(
 			[
 				'success' => true,
@@ -996,7 +997,7 @@ class YSPermissionController {
 			}
 		}
 
-		$existing = YSMenuRouter::get_config();
+		$existing = YSSettingsInUse::stored_config();
 		$existing['wp_native'] = (array) ( $existing['wp_native'] ?? [] );
 		$existing['ys_cart']   = (array) ( $existing['ys_cart'] ?? [] );
 		if ( is_array( $existing['ys_cart']['items'] ?? null ) && is_array( $payload['ys_cart']['items'] ?? null ) ) {
@@ -2382,7 +2383,7 @@ class YSPermissionController {
 		$cart    = self::get_all_ys_cart_endpoints();
 		$listed  = array_merge( array_column( $native, 'slug' ), array_column( $cart, 'slug' ) );
 		$omitted = 0;
-		$hidden  = $late ? [] : self::hidden_page_candidates( YSMenuRouter::get_config(), $listed, get_current_user_id(), YSMenuRouter::menu_snapshot(), $omitted );
+		$hidden  = $late ? [] : self::hidden_page_candidates( YSSettingsInUse::stored_config(), $listed, get_current_user_id(), YSMenuRouter::menu_snapshot(), $omitted );
 
 		return new \WP_REST_Response(
 			[
@@ -2890,7 +2891,7 @@ class YSPermissionController {
 	private static function append_promoted_endpoints( array $out ): array {
 		global $menu;
 
-		$cfg_items = (array) ( \YangSheep\AdminMenu\Menu\YSMenuRouter::get_config()['ys_cart']['items'] ?? [] );
+		$cfg_items = (array) ( YSSettingsInUse::stored_config()['ys_cart']['items'] ?? [] );
 		if ( empty( $cfg_items ) ) {
 			return $out;
 		}

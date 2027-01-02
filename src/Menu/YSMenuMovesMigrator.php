@@ -784,6 +784,25 @@ final class YSMenuMovesMigrator {
 	}
 
 	/**
+	 * v1.15.0：拿著同一把鎖做一件事（換外掛時整組改寫選單設定用），搬家遷移不會同時在寫。拿到鎖之後先清掉這個請求的設定快取，
+	 * $work 讀到的就是最新的。做完或丟例外都會放鎖。
+	 *
+	 * @param callable(): mixed $work
+	 * @return mixed $work 的結果；搶不到鎖（別的請求、或這個請求自己正拿著）回 'busy'，$work 沒有執行。
+	 */
+	public static function with_lock( callable $work ) {
+		if ( ! self::acquire_lock() ) {
+			return 'busy';
+		}
+		try {
+			self::refresh_option_cache();
+			return $work();
+		} finally {
+			self::release_lock();
+		}
+	}
+
+	/**
 	 * 只刪自己寫進去的鎖：這個請求卡太久、鎖已經被別的請求接手時，不能刪掉對方的鎖。
 	 */
 	private static function release_lock(): void {

@@ -11,6 +11,7 @@
 namespace YangSheep\AdminMenu\Theme;
 
 use YangSheep\AdminMenu\Login\YSLoginStyle;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -141,6 +142,15 @@ class YSAdminThemeRenderer {
 		$opensub_bg = self::sanitize_color_or_empty( $cfg['opensub_bg'] ?? '' );
 		$current_bg = self::sanitize_color_or_empty( $cfg['current_bg'] ?? '' );
 		$soft_text  = self::soft_hover_text( $hover_color, $hover_bg, $menu_bg, $menu_color );
+
+		// v1.15.0：底色不是淡色的四個地方，各自看底色決定字色（預覽：ys-admin-menu-theme.js 的 solidTexts()）。
+		$sub_back = static fn( float $part ): array => YSLoginStyle::mix( self::rgb( $submenu_bg ), self::rgb( $hover_bg ), $part );
+		$texts    = [
+			'current-text'         => self::readable_text( self::rgb( '' !== $current_bg ? $current_bg : $hover_bg ), $hover_color, $menu_color ),
+			'opensub-text'         => self::readable_text( self::rgb( '' !== $opensub_bg ? $opensub_bg : $hover_bg ), $hover_color, $menu_color ),
+			'submenu-hover-text'   => self::readable_text( '' !== $sub_hover ? self::rgb( $sub_hover ) : $sub_back( 0.28 ), $hover_color, $submenu_color ),
+			'submenu-current-text' => self::readable_text( $sub_back( 0.36 ), $hover_color, $submenu_color ),
+		];
 		?>
 <style id="ys-admin-menu-theme">
 :root {
@@ -159,6 +169,9 @@ class YSAdminThemeRenderer {
 <?php if ( $soft_text !== $hover_color ) : // 一樣時不印，runtime CSS 會用 Hover 文字顏色。 ?>
     --ys-theme-hover-soft-text: <?php echo esc_attr( $soft_text ); ?>;
 <?php endif; ?>
+<?php foreach ( array_diff( $texts, [ $hover_color ] ) as $name => $text ) : // 同上，一樣的不印。 ?>
+    --ys-theme-<?php echo esc_attr( $name ); ?>: <?php echo esc_attr( $text ); ?>;
+<?php endforeach; ?>
     --ys-theme-menu-font-size: <?php echo esc_attr( (string) $m_size ); ?>px;
     --ys-theme-menu-line-height: <?php echo esc_attr( (string) $m_lh ); ?>;
     --ys-theme-submenu-font-size: <?php echo esc_attr( (string) $s_size ); ?>px;
@@ -191,11 +204,33 @@ class YSAdminThemeRenderer {
 	 * 設定頁的即時預覽（ys-admin-menu-theme.js 的 softHoverText()）是同一套算法。
 	 */
 	private static function soft_hover_text( string $hover_text, string $hover_bg, string $menu_bg, string $menu_text ): string {
-		$rgb  = static fn( string $hex ): array => YSLoginStyle::rgb( 4 === strlen( $hex ) ? (string) preg_replace( '/[^#]/', '$0$0', $hex ) : $hex );
-		$back = YSLoginStyle::mix( $rgb( $menu_bg ), $rgb( $hover_bg ), 0.22 );
-		$now  = YSLoginStyle::contrast( $rgb( $hover_text ), $back );
+		$back = YSLoginStyle::mix( self::rgb( $menu_bg ), self::rgb( $hover_bg ), 0.22 );
+		$now  = YSLoginStyle::contrast( self::rgb( $hover_text ), $back );
 
-		return $now < 4.5 && YSLoginStyle::contrast( $rgb( $menu_text ), $back ) > $now ? $menu_text : $hover_text;
+		return $now < 4.5 && YSLoginStyle::contrast( self::rgb( $menu_text ), $back ) > $now ? $menu_text : $hover_text;
+	}
+
+	/**
+	 * v1.15.0：在 $back 這個底色上看得清楚的字色。先用「Hover 文字顏色」，對比不到 4.5 時改用那一列平常的字色 $own；
+	 * 兩個都不到 4.5 時，有 3 的照用（店家自己配的顏色不硬換），連 3 都沒有才換成深字或白字。
+	 *
+	 * @param array{0:int,1:int,2:int} $back 底色。
+	 */
+	private static function readable_text( array $back, string $hover_text, string $own ): string {
+		foreach ( [ [ 4.5, [ $hover_text, $own ] ], [ 3, [ $hover_text, $own ] ], [ 4.5, [ '#1d2327', '#ffffff', '#000000' ] ] ] as [ $need, $texts ] ) {
+			foreach ( $texts as $text ) {
+				if ( YSLoginStyle::contrast( self::rgb( $text ), $back ) >= $need ) {
+					return $text;
+				}
+			}
+		}
+
+		return $hover_text;
+	}
+
+	/** 色碼（3 碼或 6 碼）轉成 [ r, g, b ]。 */
+	private static function rgb( string $hex ): array {
+		return YSLoginStyle::rgb( 4 === strlen( $hex ) ? (string) preg_replace( '/[^#]/', '$0$0', $hex ) : $hex );
 	}
 
 	/**
@@ -325,7 +360,13 @@ class YSAdminThemeRenderer {
 	 * @return array{color:string,bg:string,font_size:int,font_weight:int,padding_y:int,padding_x:int}
 	 */
 	public static function get_section_label_style(): array {
-		$cfg = self::get_config();
+		$cfg    = self::get_config();
+		$before = class_exists( 'WPMenuEditor', false ) ? YSSettingsInUse::before() : null;
+		if ( null !== $before ) { // v1.15.0：搬過來的只有分組標籤這幾項；Admin Menu Editor 還沒停用時照搬之前的。
+			$is_label = static fn( string $key ): bool => 0 === strpos( $key, 'section_label_' );
+			$old      = is_array( $before[ self::OPTION_KEY ] ?? null ) ? $before[ self::OPTION_KEY ] : [];
+			$cfg      = array_filter( wp_parse_args( $old, self::default_config() ), $is_label, ARRAY_FILTER_USE_KEY ) + $cfg;
+		}
 		return [
 			'color'       => self::sanitize_color_or_empty( $cfg['section_label_color'] ?? '' ),
 			'bg'          => self::sanitize_color_or_empty( $cfg['section_label_bg'] ?? '' ),

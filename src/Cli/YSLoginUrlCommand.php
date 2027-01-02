@@ -56,7 +56,7 @@ final class YSLoginUrlCommand {
 	public function get( $args, $assoc_args ): void {
 		self::heal();
 		$status = YSLoginUrl::status();
-		$url    = '' !== $status['slug'] && '' === YSLoginUrl::slug_problem( $status['slug'] ) ? YSLoginUrl::login_url( 'login', $status['slug'] ) : '';
+		$url    = '' === YSLoginUrl::usable_problem( $status['slug'] ) ? YSLoginUrl::login_url( 'login', $status['slug'] ) : '';
 		if ( 'json' === ( $assoc_args['format'] ?? 'table' ) ) {
 			\WP_CLI::line(
 				(string) wp_json_encode(
@@ -81,12 +81,12 @@ final class YSLoginUrlCommand {
 	}
 
 	/**
-	 * 設定新的登入網址（跟設定頁同一套檢查）。
+	 * 設定新的登入網址（跟設定頁同一套檢查；跟現在的代稱一樣時不重驗）。
 	 *
 	 * ## OPTIONS
 	 *
 	 * <slug>
-	 * : 代稱：小寫英文、數字、連字號，3～50 個字，例如 adminlogin。
+	 * : 代稱：小寫英文、數字、連字號與底線，3～200 個字，例如 adminlogin。
 	 *
 	 * [--redirect=<path>]
 	 * : 沒登入的人打開 wp-login.php、wp-admin 時轉到本站的這個路徑（/ 開頭，例如 /）。不給就保留原本的設定。
@@ -104,14 +104,11 @@ final class YSLoginUrlCommand {
 	 */
 	public function set( $args, $assoc_args ): void {
 		self::heal();
-		$slug = YSLoginUrl::normalize_slug_input( (string) ( $args[0] ?? '' ) );
-		$problem = YSLoginUrl::slug_problem( $slug );
+		$slug    = YSLoginUrl::normalize_slug_input( (string) ( $args[0] ?? '' ) );
+		$problem = YSLoginUrl::change_problem( $slug );
 		$current = YSLoginUrl::get();
-		if ( '' === $problem && $slug !== $current['slug'] ) {
-			$problem = YSLoginUrl::conflict_problem( $slug );
-		}
 		if ( 'format' === $problem ) {
-			\WP_CLI::error( '代稱只能用小寫英文、數字與連字號（不能在頭尾），3～50 個字。' );
+			\WP_CLI::error( '代稱只能用小寫英文、數字、連字號與底線（頭尾要是英文或數字），3～200 個字。' );
 		}
 		if ( 'reserved' === $problem ) {
 			\WP_CLI::error( '這個代稱是 WordPress 自己用的路徑或查詢變數（例如 wp- 開頭、admin、login、feed、page），請換一個。' );

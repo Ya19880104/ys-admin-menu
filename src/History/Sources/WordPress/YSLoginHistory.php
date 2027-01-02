@@ -238,6 +238,11 @@ final class YSLoginHistory {
 		}
 	}
 
+	/** 管理員清空登入防護的紀錄。 @param mixed $rows 清掉了幾筆。 */
+	public static function records_cleared( $rows ): void {
+		YSHistory::record( [ 'source' => 'security', 'event' => 'login_log_cleared', 'level' => 'notice', 'people' => 'staff', 'args' => [ 'rows' => (int) $rows ] ] );
+	}
+
 	/* ---------- 重設密碼、登出其他裝置 ---------- */
 
 	public static function reset_asked(): void {

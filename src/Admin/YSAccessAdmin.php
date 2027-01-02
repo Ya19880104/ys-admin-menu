@@ -11,6 +11,7 @@
 namespace YangSheep\AdminMenu\Admin;
 
 use YangSheep\AdminMenu\Access\YSAccess;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,8 +40,8 @@ final class YSAccessAdmin {
 	public static function render_tab( array $tabs ): void {
 		// v1.7.0：選項被別的工具改成不自動載入時，設定會靜默回到預設；打開這一頁時改回來並提示。
 		$healed    = YSAccess::heal_autoload( YSAccess::OPTION );
-		$saved     = YSAccess::get();
-		$effective = YSAccess::effective();
+		$saved     = YSSettingsInUse::stored_access();
+		$effective = YSAccess::effective( $saved );
 		$me        = (int) get_current_user_id();
 		$admins    = get_users(
 			[
@@ -95,6 +96,7 @@ final class YSAccessAdmin {
 						這裡只管「YS 選單管理」這幾頁與它們的設定（選單與權限、原生選單樣式、白牌設定、後台精簡、操作歷史、兩步驟登入），不影響側欄上的其他選單。
 						沒被勾選的管理員在側欄看不到「YS 選單管理」，直接開設定頁或呼叫設定 API 也會被擋。YS 工具箱（外掛市集、Hub 設定）不在這裡的範圍內。
 					</p>
+					<?php YSSettingsInUse::say(); ?>
 				</div></div>
 				<div class="ysca-card__body">
 					<div class="ys-admin-note ys-admin-note--warning">

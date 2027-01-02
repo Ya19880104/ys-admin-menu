@@ -67,6 +67,13 @@ final class YSMenuConfigBridge {
 	}
 
 	public static function deactivate(): void {
+		self::refresh_mirror();
+	}
+
+	/**
+	 * Core 那份與指紋照目前的主設定補一次。v1.15.0：主設定不是由這裡寫的（例如放回備份）之後也要叫。
+	 */
+	public static function refresh_mirror(): void {
 		$config = self::normalize_config( get_option( YSMenuRouter::OPTION_KEY, [] ) );
 		self::mirror_to_core( $config );
 		self::remember_fingerprint( $config );
@@ -294,27 +301,30 @@ final class YSMenuConfigBridge {
 	 *   資料庫確認。讀到原值之後、寫入之前若有別的請求存過設定，這一條就對不到，不會蓋掉別人剛存的（回 conflict）。
 	 * - 主設定寫成之後才補 Core 那份鏡像；鏡像確認寫成才更新指紋。指紋若比鏡像新，重新啟用時會把 Core 那份舊設定
 	 *   當成「Core 改過」蓋回來，所以鏡像沒寫成時指紋維持原值（停用時會再鏡像一次）。
+	 * - v1.15.0：要寫的跟資料庫裡的完全一樣時，UPDATE 影響 0 列，這也算寫成。原本沒有這個 option（$expected_raw 是 null）
+	 *   就用「沒有才新增」；新增時別人已經寫了，內容一樣才算寫成，不一樣回 conflict。
 	 *
 	 * @param array<string, mixed> $config
-	 * @param string               $expected_raw 資料庫裡的原值（option_value 原字串）。
+	 * @param string|null          $expected_raw 資料庫裡的原值（option_value 原字串）；null＝原本沒有這個 option。
 	 * @return array{result:string,mirror:bool} result：saved（已寫入）、conflict（原值已經被改過）、failed（資料庫寫入失敗或讀回不符）。
 	 */
-	public static function save_authoritative_if_unchanged( array $config, string $expected_raw ): array {
+	public static function save_authoritative_if_unchanged( array $config, ?string $expected_raw ): array {
 		global $wpdb;
 
 		$config  = self::normalize_config( $config );
 		$new_raw = (string) maybe_serialize( $config );
 
-		$result = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s", $new_raw, YSMenuRouter::OPTION_KEY, $expected_raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- 比對舊值與寫入要是同一個原子操作。
+		if ( null === $expected_raw ) {
+			$result = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'yes')", YSMenuRouter::OPTION_KEY, $new_raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- 原子的「沒有才新增」。
+		} else {
+			$result = $wpdb->query( $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND BINARY option_value = %s", $new_raw, YSMenuRouter::OPTION_KEY, $expected_raw ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- 比對舊值與寫入要是同一個原子操作。
+		}
 		self::forget_cached( YSMenuRouter::OPTION_KEY );
 		if ( false === $result ) {
 			return [ 'result' => 'failed', 'mirror' => false ];
 		}
-		if ( 1 !== (int) $result ) {
-			return [ 'result' => 'conflict', 'mirror' => false ];
-		}
 		if ( self::db_raw( YSMenuRouter::OPTION_KEY ) !== $new_raw ) {
-			return [ 'result' => 'failed', 'mirror' => false ];
+			return [ 'result' => 1 === (int) $result ? 'failed' : 'conflict', 'mirror' => false ];
 		}
 
 		self::mirror_to_core( $config );

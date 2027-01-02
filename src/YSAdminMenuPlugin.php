@@ -18,6 +18,7 @@
  *  12. v1.11.0 給其他外掛用的對外介面 YangSheep\AdminMenu\Api\YSAdminMenuApi（只讀、不掛 hook；用到時才由 autoloader 載入）
  *  13. v1.13.0 操作歷史 YSHistory（預設開）與遠端備份 YSRemoteBackup＋ WP-CLI `wp ys-admin-menu history`
  *  14. v1.13.0 兩步驟登入 YSTwoFactor（外掛主檔載入時啟動；預設關）＋ WP-CLI `wp ys-admin-menu two-factor`
+ *  15. v1.15.0 換掉 Admin Menu Editor、WPS Hide Login、LoginPress、Simple History（Takeover\YSTakeover；平常不載入）＋ WP-CLI `wp ys-admin-menu takeover`
  *
  * @package YangSheep\AdminMenu
  * @since   1.0.0
@@ -41,6 +42,7 @@ use YangSheep\AdminMenu\Menu\YSMenuConfigBridge;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuOrder;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 use YangSheep\AdminMenu\Cli\YSMenuMovesCommand;
 use YangSheep\AdminMenu\Cli\YSLoginGuardCommand;
 use YangSheep\AdminMenu\Cli\YSClientIpCommand;
@@ -48,11 +50,14 @@ use YangSheep\AdminMenu\Cli\YSLoginUrlCommand;
 use YangSheep\AdminMenu\Cli\YSHistoryCommand;
 use YangSheep\AdminMenu\Cli\YSImportCommand;
 use YangSheep\AdminMenu\Cli\YSSuggestedOrderCommand;
+use YangSheep\AdminMenu\Cli\YSTakeoverCommand;
 use YangSheep\AdminMenu\Cli\YSTwoFactorCommand;
 use YangSheep\AdminMenu\History\YSHistory;
 use YangSheep\AdminMenu\History\YSHistoryPrivacy;
 use YangSheep\AdminMenu\History\YSHistoryRetention;
 use YangSheep\AdminMenu\Remote\YSRemoteBackup;
+use YangSheep\AdminMenu\Takeover\YSLoginCheck;
+use YangSheep\AdminMenu\Takeover\YSTakeoverScreen;
 use YangSheep\AdminMenu\TwoFactor\YSTwoFactor;
 use YangSheep\AdminMenu\Theme\YSAdminThemeRenderer;
 use YangSheep\AdminMenu\Theme\YSThemeConfigBridge;
@@ -91,6 +96,11 @@ final class YSAdminMenuPlugin {
 	private function init(): void {
 		YSMenuConfigBridge::register();
 
+		// v1.15.0：從 Admin Menu Editor 搬到一半、備份又讀不到時，不讓它的選單與借出的能力作用。排在路由引擎前面：路由引擎在 init 一開始就會判斷網址。
+		if ( class_exists( 'WPMenuEditor', false ) ) {
+			add_action( 'init', [ YSSettingsInUse::class, 'quiet' ], PHP_INT_MIN );
+		}
+
 		// 1. 選單路由引擎 — 套用排序/隱藏/重命名/改色/role/per-user/URL guard
 		YSMenuRouter::register();
 		// v1.12.6：存過的頂層順序，不讓其他外掛在 WordPress 最後一步（menu_order）改掉。
@@ -113,6 +123,8 @@ final class YSAdminMenuPlugin {
 			\WP_CLI::add_command( 'ys-admin-menu two-factor', YSTwoFactorCommand::class );
 			// v1.14.0：左側選單用建議排序，還是原本的順序。
 			\WP_CLI::add_command( 'ys-admin-menu suggested-order', YSSuggestedOrderCommand::class );
+			// v1.15.0：把別的選單、登入網址、登入頁外掛的設定搬過來，並停用它們。
+			\WP_CLI::add_command( 'ys-admin-menu takeover', YSTakeoverCommand::class );
 		}
 		// 輸出側欄前的最後整理：拿掉已提升子選單在原父層的那一列、沒有內容的分組標籤。
 		add_filter( 'parent_file', [ YSMenuRouter::class, 'prepare_menu_for_render' ], 9 );
@@ -139,6 +151,11 @@ final class YSAdminMenuPlugin {
 		// 兩者都等到 login_init 才讀設定；其他請求不受影響。
 		YSLoginPage::register();
 		YSTurnstile::register();
+
+		// v1.15.0：換掉登入網址之後，確認登入頁打得開。網址帶這個參數才載入；通行碼不對時什麼都不做。
+		if ( isset( $_GET['ys_takeover_check'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- 沒登入的請求，由通行碼驗。
+			add_action( 'login_init', [ YSLoginCheck::class, 'answer' ], 0 );
+		}
 
 		// v1.7.0：關閉留言（前台、REST、XML-RPC 都要；預設關，關著時一個 hook 都不掛）。
 		YSCommentsDisabler::register();
@@ -170,6 +187,10 @@ final class YSAdminMenuPlugin {
 			YSHistoryAdmin::register();
 			YSRemoteAdmin::register();
 			YSTwoFactorAdmin::register();
+			// v1.15.0：設定頁上「搬過來」的請求。網址帶這個參數才載入。
+			if ( isset( $_GET['ys_takeover'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification -- nonce 在 YSTakeoverScreen::handle() 驗。
+				YSTakeoverScreen::register();
+			}
 		}
 	}
 }

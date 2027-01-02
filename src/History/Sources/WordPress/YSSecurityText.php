@@ -21,7 +21,7 @@ final class YSSecurityText {
 	public static function groups(): array {
 		return [
 			'login'    => [ __( '登入與登出', 'ys-admin-menu' ), [ 'login', 'logout', 'sessions_destroyed' ] ],
-			'failed'   => [ __( '登入失敗與鎖定', 'ys-admin-menu' ), [ 'login_failed', 'login_locked', 'login_unlocked' ] ],
+			'failed'   => [ __( '登入失敗與鎖定', 'ys-admin-menu' ), [ 'login_failed', 'login_locked', 'login_unlocked', 'login_log_cleared' ] ],
 			'password' => [ __( '重設密碼與應用程式密碼', 'ys-admin-menu' ), [ 'password_reset_requested', 'password_reset', 'app_password_created', 'app_password_updated', 'app_password_deleted' ] ],
 			'2fa'      => [
 				__( '兩步驟登入', 'ys-admin-menu' ),
@@ -29,6 +29,7 @@ final class YSSecurityText {
 			],
 			'settings' => [ __( '本外掛的設定', 'ys-admin-menu' ), [ 'plugin_settings', 'menu_config_updated', 'remote_settings', 'remote_connected', 'remote_disconnected', 'remote_upload_now' ] ],
 			'history'  => [ __( '操作歷史', 'ys-admin-menu' ), [ 'history_cleared', 'history_settings', 'history_exported' ] ],
+			'takeover' => [ __( '換掉外掛、改回去', 'ys-admin-menu' ), [ 'takeover' ] ],
 		];
 	}
 
@@ -100,6 +101,9 @@ final class YSSecurityText {
 					? sprintf( __( '解除全部的登入鎖定（%d 個）', 'ys-admin-menu' ), (int) YSSentence::arg( $row, 'rows', 0 ) )
 					/* translators: %s: address */
 					: sprintf( __( '解除登入鎖定：%s', 'ys-admin-menu' ), YSLoginGuardNotices::describe_key( $key ) );
+			case 'login_log_cleared':
+				/* translators: %s: number of records */
+				return sprintf( __( '清空登入防護的紀錄（%s 筆）', 'ys-admin-menu' ), number_format_i18n( (int) YSSentence::arg( $row, 'rows', 0 ) ) );
 			case 'password_reset_requested':
 				/* translators: %s: user */
 				return sprintf( __( '要求重設帳號%s的密碼，已寄出連結', 'ys-admin-menu' ), $name );
@@ -141,6 +145,9 @@ final class YSSecurityText {
 				return __( '解除了 Google 雲端硬碟的連線', 'ys-admin-menu' );
 			case 'remote_upload_now':
 				return __( '按了遠端備份的立即上傳', 'ys-admin-menu' );
+			case 'takeover':
+				$said = trim( (string) ( $row['data']['text'] ?? '' ) ); // 寫的時候就附了哪幾支、結果怎樣。
+				return '' === $said ? __( '換掉外掛，或改回去', 'ys-admin-menu' ) : $said;
 		}
 		return str_starts_with( $event, '2fa_' ) ? self::two_factor( $row, $event, $name, $whose, $labels ) : null;
 	}

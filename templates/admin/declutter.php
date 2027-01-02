@@ -10,6 +10,7 @@
 use YangSheep\AdminMenu\Admin\YSAdminUi;
 use YangSheep\AdminMenu\Admin\YSDeclutterAdmin;
 use YangSheep\AdminMenu\Admin\YSMenuPage;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -139,7 +140,7 @@ echo YSMenuPage::page_open( '後台精簡', '關閉留言與隨機文章網址�
 		</section>
 
 		<section class="ysca-card">
-			<div class="ysca-card__head"><div><h3 class="ysca-card__title">控制台小工具</h3><p class="ysca-card__sub">勾選的小工具，所有人的控制台都不會出現（包括管理員）。清單在打開這一頁時自動讀取，也會合併各管理員在控制台看過的小工具；裝了新外掛，重新整理這一頁就會出現。</p></div></div>
+			<div class="ysca-card__head"><div><h3 class="ysca-card__title">控制台小工具</h3><p class="ysca-card__sub">勾選的小工具，所有人的控制台都不會出現（包括管理員）。清單在打開這一頁時自動讀取，也會合併各管理員在控制台看過的小工具；裝了新外掛，重新整理這一頁就會出現。</p><?php YSSettingsInUse::say(); ?></div></div>
 			<div class="ysca-card__body">
 				<?php if ( [] === $seen['items'] && [] === $ys_am_missing ) : ?>
 					<div class="ys-admin-note ys-admin-note--info"><p>目前沒有讀到任何控制台小工具。剛裝了外掛的話請重新整理這一頁；仍然是空的，可以<a href="<?php echo esc_url( admin_url( 'index.php' ) ); ?>">打開一次控制台</a>再回來。</p></div>

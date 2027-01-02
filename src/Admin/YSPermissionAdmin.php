@@ -89,6 +89,7 @@ use YangSheep\AdminMenu\Rest\YSStrayRows;
 use YangSheep\AdminMenu\Rest\YSTopOrder;
 use YangSheep\AdminMenu\Menu\YSMenuMovesMigrator;
 use YangSheep\AdminMenu\Menu\YSMenuRouter;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -324,7 +325,7 @@ class YSPermissionAdmin {
 		$items        = ( 'wp_native' === $tab )
 			? YSPermissionController::get_all_admin_menu_items()
 			: YSPermissionController::get_all_ys_cart_endpoints();
-		$saved_config = YSMenuRouter::get_config();
+		$saved_config = YSSettingsInUse::stored_config();
 		if ( 'ys_cart' === $tab && is_array( $saved_config['ys_cart']['items'] ?? null ) ) {
 			$saved_config['ys_cart']['items'] = YSStrayRows::bring_home( $saved_config['ys_cart']['items'], YSAllMenusTable::at_home( $items ), (array) ( $saved_config['wp_native']['items'] ?? [] ) ); // v1.14.0：存檔時也這樣搬。
 		}
@@ -441,6 +442,7 @@ class YSPermissionAdmin {
 					</div>
 
 					<?php YSSuggestedOrderBar::render( $saved_config ); // v1.14.0：左側選單用哪一份順序。 ?>
+					<?php YSSettingsInUse::say(); ?>
 
 					<?php // v1.12.2：工具列只放編輯動作（左）與匯出、匯入（右，檔案操作另成一組、進度寫在旁邊）；儲存在分頁最下面的固定儲存列（savebar_html()）。 ?>
 					<div class="ys-ec-edit-toolbar">
@@ -1018,7 +1020,7 @@ class YSPermissionAdmin {
 		// v1.7.0：自訂連結（側欄上的代稱＝YSMenuRouter::custom_menu_key()）。只認側欄上真的是自訂連結的那一項：
 		// 網址跟現有選單相同而沒加進側欄的，不會把那個真的選單畫成自訂連結。
 		$custom_by_key = [];
-		foreach ( YSPermissionController::sanitize_custom_items( (array) ( YSMenuRouter::get_config()['custom_items']['items'] ?? [] ) ) as $ci ) {
+		foreach ( YSPermissionController::sanitize_custom_items( (array) ( YSSettingsInUse::stored_config()['custom_items']['items'] ?? [] ) ) as $ci ) {
 			$custom_by_key[ YSMenuRouter::slug_key( YSMenuRouter::custom_menu_key( $ci['url'] ) ) ] = $ci;
 		}
 
@@ -2015,7 +2017,7 @@ class YSPermissionAdmin {
 	 */
 	private static function render_user_overrides(): void {
 		$base_url        = admin_url( 'admin.php?page=' . YSMenuPage::SLUG_PERMISSIONS );
-		$config          = YSMenuRouter::get_config();
+		$config          = YSSettingsInUse::stored_config();
 		$saved_overrides = self::normalize_user_overrides_for_render( $config );
 		$all_slugs       = self::collect_all_known_slugs();
 
@@ -2034,6 +2036,7 @@ class YSPermissionAdmin {
 						<strong>看不到</strong>且<strong>無法直接訪問</strong>。<br>
 						勾選「僅允許存取受保護的管理選單」後，該使用者只看得到、進得去 YS CART 的頁面（含 YS CART 附加外掛登記給 YS CART 的頁面，例如分潤）、本外掛的頁面，以及透過 <code>ys_admin_menu_extra_admin_slugs</code> filter 指定的頁面（側欄與直接開網址都是）；綁給這位使用者的「僅限本人」選單照樣看得到。控制台、個人資料，以及 Rank Math 這類跟 YS CART 無關的外掛頁面都進不去。
 					</p>
+					<?php YSSettingsInUse::say(); ?>
 				</div></div>
 				<div class="inside">
 

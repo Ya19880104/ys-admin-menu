@@ -838,9 +838,12 @@ final class YSLoginGuardStore {
 	 */
 	public static function clear_records( int $now ): void {
 		global $wpdb;
-		$wpdb->query( 'DELETE FROM ' . YSLoginGuardSchema::log_table() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- 表名是系統產生的
+		$rows = $wpdb->query( 'DELETE FROM ' . YSLoginGuardSchema::log_table() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- 表名是系統產生的
 		$wpdb->query( 'DELETE FROM ' . YSLoginGuardSchema::acct_table() ); // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared -- 表名是系統產生的
 		$wpdb->query( $wpdb->prepare( 'UPDATE ' . YSLoginGuardSchema::counter_table() . " SET fail_count = 0, updated_at = %d WHERE ip_key = '~rows_acct'", $now ) ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- 表名是系統產生的
+		if ( (int) $rows > 0 ) {
+			do_action( 'ys_admin_menu_login_guard_cleared', (int) $rows ); // v1.15.0：管理員清空了紀錄，給操作歷史。
+		}
 	}
 
 	/**

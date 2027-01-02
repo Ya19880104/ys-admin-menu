@@ -13,6 +13,7 @@
 namespace YangSheep\AdminMenu\Cli;
 
 use YangSheep\AdminMenu\Access\YSAccess;
+use YangSheep\AdminMenu\Menu\YSSettingsInUse;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -33,12 +34,13 @@ final class YSAccessCommand {
 	 */
 	public function status( $args, $assoc_args ): void {
 		self::heal();
-		$saved     = YSAccess::get();
+		$saved     = YSSettingsInUse::stored_access();
 		$effective = YSAccess::effective();
 		\WP_CLI::line( '設定：' . ( 'users' === $saved['mode'] ? '只有指定的帳號' : '所有能管理網站的管理員（預設）' ) );
 		\WP_CLI::line( '實際：' . ( 'users' === $effective['mode'] ? '只有指定的帳號' : '所有能管理網站的管理員' )
 			. ( $effective['reset_constant'] && 'users' === $saved['mode'] ? '（wp-config 定義了 ' . YSAccess::RESET_CONSTANT . '）' : '' )
-			. ( $effective['fallback'] && ! $effective['reset_constant'] ? '（清單裡沒有還能管理網站的帳號，自動改回所有管理員）' : '' ) );
+			. ( $effective['fallback'] && ! $effective['reset_constant'] ? '（清單裡沒有還能管理網站的帳號，自動改回所有管理員）' : '' )
+			. ( null !== YSSettingsInUse::before() ? '（從 Admin Menu Editor 搬過來、它還沒停用：現在照搬之前的）' : '' ) );
 		\WP_CLI::line( '外掛清單對其他人隱藏：' . ( $saved['hide_plugin_row'] ? '是' : '否' ) );
 		if ( [] === $saved['user_ids'] ) {
 			\WP_CLI::line( '清單：（空）' );
@@ -68,7 +70,7 @@ final class YSAccessCommand {
 	 */
 	public function reset( $args, $assoc_args ): void {
 		self::heal();
-		$cfg                    = YSAccess::get();
+		$cfg                    = YSSettingsInUse::stored_access();
 		$cfg['mode']            = 'capability';
 		$cfg['hide_plugin_row'] = false;
 		update_option( YSAccess::OPTION, $cfg, true );
@@ -92,7 +94,7 @@ final class YSAccessCommand {
 	 */
 	public function allow( $args, $assoc_args ): void {
 		self::heal();
-		$cfg   = YSAccess::get();
+		$cfg   = YSSettingsInUse::stored_access();
 		$added = [];
 		foreach ( (array) $args as $who ) {
 			$who  = (string) $who;
